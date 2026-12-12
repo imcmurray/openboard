@@ -1,0 +1,10 @@
+**/target
+.git
+Sources
+Tests
+windows
+site
+linux
+web/dist
+dist
+server/team.json

@@ -1,0 +1,21 @@
+# 🐳 OpenBoard for a team: `docker compose up -d --build` (the first build takes about 7 minutes),
+# then send each person their link,
+# http://<host>:8080/u/<their token>/
+#
+# Put the team in server/team.json (copy server/team.example.json; tokens from
+# `docker compose run --rm openboard new-token`). The board's data lives in the `openboard-data` volume.
+services:
+  openboard:
+    build:
+      context: .
+      dockerfile: server/Dockerfile
+    image: openboard-server
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - openboard-data:/data
+      - ./server/team.json:/config/team.json:ro
+
+volumes:
+  openboard-data:

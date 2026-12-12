@@ -17,3 +17,9 @@
 /.claude/
 /site/clips/
 /tools/rename.sh
+/server/target/
+/web/target/
+/web/dist/
+
+# Personal links for the team server: never commit them
+/server/team.json

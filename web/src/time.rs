@@ -1,0 +1,70 @@
+//! 🕒 Times in History: "5 min ago", then a date.
+
+const MINUTE: i64 = 60_000;
+const HOUR: i64 = 60 * MINUTE;
+const DAY: i64 = 24 * HOUR;
+
+/// How long before `now` the moment `at` was (both milliseconds since 1970, UTC).
+pub fn relative(now: i64, at: i64) -> String {
+    let elapsed = now - at;
+    match elapsed {
+        _ if elapsed < MINUTE => "just now".to_string(),
+        _ if elapsed < HOUR => format!("{} min ago", elapsed / MINUTE),
+        _ if elapsed < DAY => format!("{} h ago", elapsed / HOUR),
+        _ if elapsed < 7 * DAY => format!("{} d ago", elapsed / DAY),
+        _ => date(at),
+    }
+}
+
+/// `YYYY-MM-DD` of `at` (milliseconds since 1970, UTC).
+pub fn date(at: i64) -> String {
+    let (year, month, day) = civil_from_days(at.div_euclid(DAY));
+    format!("{year:04}-{month:02}-{day:02}")
+}
+
+/// Howard Hinnant's `civil_from_days`: days since 1970-01-01 to a calendar date.
+fn civil_from_days(days: i64) -> (i64, i64, i64) {
+    let shifted = days + 719_468;
+    let era = shifted.div_euclid(146_097);
+    let day_of_era = shifted.rem_euclid(146_097);
+    let year_of_era = (day_of_era - day_of_era / 1460 + day_of_era / 36_524 - day_of_era / 146_096) / 365;
+    let day_of_year = day_of_era - (365 * year_of_era + year_of_era / 4 - year_of_era / 100);
+    let month_index = (5 * day_of_year + 2) / 153;
+    let day = day_of_year - (153 * month_index + 2) / 5 + 1;
+    let month = if month_index < 10 { month_index + 3 } else { month_index - 9 };
+    let year = year_of_era + era * 400 + i64::from(month <= 2);
+    (year, month, day)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const NOW: i64 = 1_797_105_339_621;
+
+    #[test]
+    fn should_say_just_now_within_a_minute() {
+        assert_eq!(relative(NOW, NOW - 59_000), "just now");
+        assert_eq!(relative(NOW, NOW + 5_000), "just now");
+    }
+
+    #[test]
+    fn should_count_minutes_hours_and_days() {
+        assert_eq!(relative(NOW, NOW - 5 * MINUTE), "5 min ago");
+        assert_eq!(relative(NOW, NOW - 3 * HOUR - 1), "3 h ago");
+        assert_eq!(relative(NOW, NOW - 6 * DAY), "6 d ago");
+    }
+
+    #[test]
+    fn should_give_a_date_after_a_week() {
+        assert_eq!(relative(NOW, 1_765_000_000_000), "2025-12-06");
+    }
+
+    #[test]
+    fn should_read_dates_across_leap_years_and_the_epoch() {
+        assert_eq!(date(0), "1970-01-01");
+        assert_eq!(date(951_782_400_000), "2000-02-29");
+        assert_eq!(date(-DAY), "1969-12-31");
+        assert_eq!(date(1_798_675_200_000), "2026-12-31");
+    }
+}

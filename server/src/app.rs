@@ -1,0 +1,151 @@
+//! 🧭 Routes:
+//!
+//! - `GET /healthz` answers `ok`, for Docker's health check.
+//! - `GET /u/<token>/` is the person's page; `/u/<token>` sends them there.
+//! - `GET /u/<token>/api/me` names them: `{"ok": {"name": "Ada", "role": "admin"}}`.
+//! - `POST /u/<token>/api/call/<method>` runs a store method with the JSON body as its arguments and
+//!   answers as the core's bridge does (`{"ok": …}` or `{"error": {"kind", "message"}}`).
+//! - `GET /assets/…` serves the web app's files, which hold no secrets.
+//!
+//! Answers are gzipped for browsers that accept it: the WebAssembly app goes from about 600 KB to 260 KB.
+//!
+//! Each person has their own store connection with their name as its actor, so History shows who made
+//! each change. The core takes the file's write lock at the start of every write, so the
+//! connections never undo each other.
+
+use std::collections::HashMap;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use axum::Json;
+use axum::Router;
+use axum::extract::{Path as UrlPath, State};
+use axum::http::{HeaderValue, StatusCode, header};
+use axum::response::{Html, IntoResponse, Redirect, Response};
+use axum::routing::{get, post};
+use openboard_core::ProjectStore;
+use openboard_core::ffi;
+use serde_json::{Value, json};
+use tower_http::compression::CompressionLayer;
+use tower_http::services::ServeDir;
+use tower_http::set_header::SetResponseHeaderLayer;
+
+use crate::access;
+use crate::team::{Role, Team};
+
+struct Member {
+    name: String,
+    role: Role,
+    store: Arc<ProjectStore>,
+}
+
+#[derive(Clone)]
+pub struct Server {
+    members: Arc<HashMap<String, Member>>,
+    web_directory: PathBuf,
+}
+
+impl Server {
+    /// Opens one connection to the store at `store_path` per person.
+    pub fn open(team: &Team, store_path: &str, web_directory: &Path) -> Result<Self, String> {
+        let mut members = HashMap::new();
+        for person in team.people() {
+            let store = ProjectStore::open(store_path.to_string())
+                .map_err(|error| format!("Can't open the store at {store_path}: {error}"))?;
+            store.set_actor(person.name.clone());
+            members.insert(person.token.clone(), Member { name: person.name.clone(), role: person.role, store });
+        }
+        Ok(Self { members: Arc::new(members), web_directory: web_directory.to_path_buf() })
+    }
+
+    fn member(&self, token: &str) -> Result<&Member, Response> {
+        self.members.get(token).ok_or_else(|| error(StatusCode::NOT_FOUND, "not_found", "This link is not valid."))
+    }
+}
+
+pub fn router(server: Server) -> Router {
+    let assets = ServeDir::new(&server.web_directory);
+    let personal = Router::new()
+        .route("/u/{token}", get(redirect_to_page))
+        .route("/u/{token}/", get(page))
+        .route("/u/{token}/api/me", get(me))
+        .route("/u/{token}/api/call/{method}", post(call))
+        .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-store")));
+    Router::new()
+        .route("/healthz", get(|| async { "ok" }))
+        .merge(personal)
+        .nest_service("/assets", assets)
+        .layer(SetResponseHeaderLayer::overriding(header::REFERRER_POLICY, HeaderValue::from_static("no-referrer")))
+        .layer(SetResponseHeaderLayer::overriding(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff")))
+        .layer(CompressionLayer::new())
+        .with_state(server)
+}
+
+async fn redirect_to_page(State(server): State<Server>, UrlPath(token): UrlPath<String>) -> Response {
+    match server.member(&token) {
+        Ok(_) => Redirect::permanent(&format!("/u/{token}/")).into_response(),
+        Err(response) => response,
+    }
+}
+
+async fn page(State(server): State<Server>, UrlPath(token): UrlPath<String>) -> Response {
+    if let Err(response) = server.member(&token) {
+        return response;
+    }
+    let index = server.web_directory.join("index.html");
+    match tokio::fs::read_to_string(&index).await {
+        Ok(html) => Html(html).into_response(),
+        Err(failure) => {
+            eprintln!("Can't read {}: {failure}", index.display());
+            error(StatusCode::INTERNAL_SERVER_ERROR, "storage", "The web app is missing from the server.")
+        }
+    }
+}
+
+async fn me(State(server): State<Server>, UrlPath(token): UrlPath<String>) -> Response {
+    match server.member(&token) {
+        Ok(member) => Json(json!({ "ok": { "name": member.name, "role": member.role } })).into_response(),
+        Err(response) => response,
+    }
+}
+
+async fn call(
+    State(server): State<Server>,
+    UrlPath((token, method)): UrlPath<(String, String)>,
+    Json(arguments): Json<Value>,
+) -> Response {
+    let member = match server.member(&token) {
+        Ok(member) => member,
+        Err(response) => return response,
+    };
+    if !access::allows(member.role, &method) {
+        return error(StatusCode::FORBIDDEN, "forbidden", &format!("Only an admin can use '{method}'."));
+    }
+    let store = Arc::clone(&member.store);
+    let name = member.name.clone();
+    let answer = tokio::task::spawn_blocking({
+        let method = method.clone();
+        move || ffi::call(&store, &method, &arguments)
+    })
+    .await
+    .unwrap_or_else(|_| json!({ "error": { "kind": "panic", "message": "The store panicked." } }));
+    let status = status_for(&answer);
+    if status.is_server_error() {
+        eprintln!("{name} called {method}: {answer}");
+    }
+    (status, Json(answer)).into_response()
+}
+
+fn status_for(answer: &Value) -> StatusCode {
+    match answer.pointer("/error/kind").and_then(Value::as_str) {
+        None => StatusCode::OK,
+        Some("bad_call") => StatusCode::BAD_REQUEST,
+        Some("not_found") => StatusCode::NOT_FOUND,
+        Some("invalid_input" | "import") => StatusCode::UNPROCESSABLE_ENTITY,
+        Some(_) => StatusCode::INTERNAL_SERVER_ERROR,
+    }
+}
+
+fn error(status: StatusCode, kind: &str, message: &str) -> Response {
+    (status, Json(json!({ "error": { "kind": kind, "message": message } }))).into_response()
+}

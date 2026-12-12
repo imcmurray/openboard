@@ -1,0 +1,7 @@
+# 🦀 `trunk build --release` writes the app to dist/. The server sends index.html at /u/<token>/ and
+# everything else from /assets/, so the files are addressed from there.
+[build]
+target = "index.html"
+dist = "dist"
+public_url = "/assets/"
+filehash = true

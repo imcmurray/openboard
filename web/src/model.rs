@@ -1,0 +1,372 @@
+//! 📦 What the server sends, as the web app reads it.
+//!
+//! A task keeps the exact JSON it arrived as. The store saves a task whole (`update_task`), so an edit
+//! starts from that JSON and changes one field: fields this app doesn't show (cycle, agent, archive
+//! time, ones added to the core later) go back as they came.
+
+use serde::Deserialize;
+use serde_json::Value;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Role {
+    Member,
+    Admin,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Me {
+    pub name: String,
+    pub role: Role,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Project {
+    pub id: String,
+    pub name: String,
+    pub key: String,
+    #[serde(default)]
+    pub color: String,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Backlog,
+    Todo,
+    Doing,
+    Done,
+}
+
+impl Status {
+    pub fn css_class(self) -> &'static str {
+        match self {
+            Status::Backlog => "status-backlog",
+            Status::Todo => "status-todo",
+            Status::Doing => "status-doing",
+            Status::Done => "status-done",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Priority {
+    None,
+    Low,
+    Medium,
+    High,
+    Urgent,
+}
+
+impl Priority {
+    pub const ALL: [Priority; 5] = [Priority::None, Priority::Low, Priority::Medium, Priority::High, Priority::Urgent];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Priority::None => "none",
+            Priority::Low => "low",
+            Priority::Medium => "medium",
+            Priority::High => "high",
+            Priority::Urgent => "urgent",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Priority::None => "No priority",
+            Priority::Low => "Low",
+            Priority::Medium => "Medium",
+            Priority::High => "High",
+            Priority::Urgent => "Urgent",
+        }
+    }
+
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|priority| priority.word() == word)
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Kind {
+    Task,
+    Bug,
+    Feature,
+    Improvement,
+}
+
+impl Kind {
+    pub const ALL: [Kind; 4] = [Kind::Task, Kind::Bug, Kind::Feature, Kind::Improvement];
+
+    pub fn word(self) -> &'static str {
+        match self {
+            Kind::Task => "task",
+            Kind::Bug => "bug",
+            Kind::Feature => "feature",
+            Kind::Improvement => "improvement",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Kind::Task => "Task",
+            Kind::Bug => "Bug",
+            Kind::Feature => "Feature",
+            Kind::Improvement => "Improvement",
+        }
+    }
+
+    pub fn from_word(word: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|kind| kind.word() == word)
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Lane {
+    pub id: String,
+    pub name: String,
+    pub status: Status,
+    pub sort_order: i64,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Label {
+    pub id: String,
+    pub name: String,
+    pub color: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Module {
+    pub id: String,
+    pub name: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Change {
+    pub at: i64,
+    pub field: String,
+    #[serde(default)]
+    pub old_value: String,
+    #[serde(default)]
+    pub new_value: String,
+    #[serde(default)]
+    pub actor: String,
+}
+
+impl Change {
+    /// "Status: To Do → In Progress", or "Created" for the first entry.
+    pub fn describe(&self) -> String {
+        let field = capitalized(&self.field);
+        match (self.old_value.is_empty(), self.new_value.is_empty()) {
+            _ if self.field == "created" => field,
+            _ if self.field == "notes" => "Notes edited".to_string(),
+            (true, true) => field,
+            (true, false) => format!("{field}: {}", self.new_value),
+            (false, true) => format!("{field}: {} → none", self.old_value),
+            (false, false) => format!("{field}: {} → {}", self.old_value, self.new_value),
+        }
+    }
+
+    /// Who made the change: a name, or "the app" for edits from a desktop app, which record none.
+    pub fn who(&self) -> &str {
+        if self.actor.is_empty() { "the app" } else { &self.actor }
+    }
+}
+
+fn capitalized(text: &str) -> String {
+    let mut characters = text.chars();
+    match characters.next() {
+        Some(first) => first.to_uppercase().chain(characters).collect(),
+        None => String::new(),
+    }
+}
+
+/// The fields the web app reads. The rest of the task stays in [`Task::raw`].
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct TaskData {
+    pub id: String,
+    pub project_id: String,
+    pub lane_id: String,
+    pub number: i64,
+    pub title: String,
+    #[serde(default)]
+    pub notes: String,
+    pub status: Status,
+    pub priority: Priority,
+    #[serde(default)]
+    pub due_date: Option<String>,
+    pub sort_order: i64,
+    pub created_at: i64,
+    #[serde(default)]
+    pub completed_at: Option<i64>,
+    #[serde(default)]
+    pub label_ids: Vec<String>,
+    pub kind: Kind,
+    #[serde(default)]
+    pub module_id: Option<String>,
+    #[serde(default)]
+    pub agent: String,
+    #[serde(default)]
+    pub agent_session: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(try_from = "Value")]
+pub struct Task {
+    pub data: TaskData,
+    raw: Value,
+}
+
+impl TryFrom<Value> for Task {
+    type Error = serde_json::Error;
+
+    fn try_from(raw: Value) -> Result<Self, Self::Error> {
+        Ok(Self { data: TaskData::deserialize(&raw)?, raw })
+    }
+}
+
+/// One change to a task's own fields. Lane, order, and labels have their own store calls.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Edit {
+    Title(String),
+    Notes(String),
+    Priority(Priority),
+    Kind(Kind),
+    Due(Option<String>),
+    Module(Option<String>),
+}
+
+impl Task {
+    /// `HELP-12`.
+    pub fn display_id(&self, project_key: &str) -> String {
+        format!("{project_key}-{}", self.data.number)
+    }
+
+    /// Arguments for `update_task`: the task as it arrived with one field changed.
+    ///
+    /// The commit fields are left out, which tells the store to keep the linked commit: sent back, a
+    /// linked commit would be looked up again in a Git repository the server may not have.
+    pub fn update_arguments(&self, edit: &Edit) -> Value {
+        let mut task = self.raw.clone();
+        let fields = task.as_object_mut().expect("A task arrives as a JSON object.");
+        let (name, value) = match edit {
+            Edit::Title(title) => ("title", Value::from(title.as_str())),
+            Edit::Notes(notes) => ("notes", Value::from(notes.as_str())),
+            Edit::Priority(priority) => ("priority", Value::from(priority.word())),
+            Edit::Kind(kind) => ("kind", Value::from(kind.word())),
+            Edit::Due(due) => ("due_date", due.as_deref().map_or(Value::Null, Value::from)),
+            Edit::Module(module) => ("module_id", module.as_deref().map_or(Value::Null, Value::from)),
+        };
+        fields.insert(name.to_string(), value);
+        fields.remove("commit_id");
+        fields.remove("commit_date");
+        serde_json::json!({ "task": task })
+    }
+}
+
+#[cfg(test)]
+pub(crate) mod tests {
+    use super::*;
+    use serde_json::json;
+
+    pub(crate) fn task_json(id: &str, lane_id: &str, number: i64, sort_order: i64) -> Value {
+        json!({
+            "id": id, "project_id": "p1", "lane_id": lane_id, "number": number, "title": format!("Task {number}"),
+            "notes": "", "status": "todo", "priority": "none", "due_date": null, "sort_order": sort_order,
+            "created_at": 1_700_000_000_000_i64, "completed_at": null, "commit_id": "abc1234",
+            "commit_date": "2026-01-01T00:00:00+00:00", "label_ids": [], "kind": "task", "cycle_id": "c1",
+            "module_id": null, "archived_at": null, "agent": "", "agent_session": "", "a_field_added_later": 7
+        })
+    }
+
+    pub(crate) fn task(id: &str, lane_id: &str, number: i64, sort_order: i64) -> Task {
+        serde_json::from_value(task_json(id, lane_id, number, sort_order)).unwrap()
+    }
+
+    #[test]
+    fn should_read_the_fields_the_app_shows() {
+        let task = task("t1", "l1", 12, 3);
+
+        assert_eq!(task.data.title, "Task 12");
+        assert_eq!(task.data.status, Status::Todo);
+        assert_eq!(task.data.priority, Priority::None);
+        assert_eq!(task.display_id("HELP"), "HELP-12");
+    }
+
+    #[test]
+    fn should_send_back_every_field_it_does_not_show_when_editing() {
+        let task = task("t1", "l1", 12, 3);
+
+        let arguments = task.update_arguments(&Edit::Title("Reset printer".into()));
+
+        let mut expected = task_json("t1", "l1", 12, 3);
+        expected["title"] = json!("Reset printer");
+        let fields = expected.as_object_mut().unwrap();
+        fields.remove("commit_id");
+        fields.remove("commit_date");
+        assert_eq!(arguments, json!({ "task": expected }));
+    }
+
+    #[test]
+    fn should_leave_the_commit_out_so_the_store_keeps_it() {
+        let task = task("t1", "l1", 12, 3);
+
+        let arguments = task.update_arguments(&Edit::Priority(Priority::High));
+
+        assert_eq!(arguments["task"].get("commit_id"), None);
+        assert_eq!(arguments["task"].get("commit_date"), None);
+        assert_eq!(arguments["task"]["priority"], json!("high"));
+    }
+
+    #[test]
+    fn should_clear_a_due_date_and_module_with_null() {
+        let task = task("t1", "l1", 12, 3);
+
+        assert_eq!(task.update_arguments(&Edit::Due(None))["task"]["due_date"], Value::Null);
+        assert_eq!(task.update_arguments(&Edit::Module(None))["task"]["module_id"], Value::Null);
+        assert_eq!(
+            task.update_arguments(&Edit::Due(Some("2026-12-24".into())))["task"]["due_date"],
+            json!("2026-12-24")
+        );
+    }
+
+    #[test]
+    fn should_write_priority_and_kind_as_the_store_reads_them() {
+        for priority in Priority::ALL {
+            assert_eq!(serde_json::from_value::<Priority>(json!(priority.word())).unwrap(), priority);
+            assert_eq!(Priority::from_word(priority.word()), Some(priority));
+        }
+        for kind in Kind::ALL {
+            assert_eq!(serde_json::from_value::<Kind>(json!(kind.word())).unwrap(), kind);
+            assert_eq!(Kind::from_word(kind.word()), Some(kind));
+        }
+        assert_eq!(Priority::from_word("normal"), None);
+    }
+
+    fn change(field: &str, old_value: &str, new_value: &str, actor: &str) -> Change {
+        Change {
+            at: 0,
+            field: field.into(),
+            old_value: old_value.into(),
+            new_value: new_value.into(),
+            actor: actor.into(),
+        }
+    }
+
+    #[test]
+    fn should_describe_history_entries() {
+        assert_eq!(change("created", "", "", "Sam").describe(), "Created");
+        assert_eq!(change("status", "To Do", "In Progress", "Sam").describe(), "Status: To Do → In Progress");
+        assert_eq!(change("due date", "", "2026-12-24", "Sam").describe(), "Due date: 2026-12-24");
+        assert_eq!(change("module", "Launch", "", "Sam").describe(), "Module: Launch → none");
+        assert_eq!(change("notes", "old text", "new text", "Sam").describe(), "Notes edited");
+    }
+
+    #[test]
+    fn should_name_the_app_when_a_change_has_no_actor() {
+        assert_eq!(change("title", "a", "b", "").who(), "the app");
+        assert_eq!(change("title", "a", "b", "Sam").who(), "Sam");
+    }
+}

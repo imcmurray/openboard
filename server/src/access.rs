@@ -1,0 +1,80 @@
+//! 🔐 Which store methods each role may call.
+//!
+//! Members get a fixed list, so a method added to the store later stays admin-only until it's added
+//! here. They work on items; project setup (lanes, labels, modules, settings, the shared pins),
+//! deleting, importing, and agent claims stay with admins.
+
+use crate::team::Role;
+
+const MEMBER_METHODS: &[&str] = &[
+    "projects",
+    "labels",
+    "lanes",
+    "modules",
+    "cycles",
+    "pins",
+    "tasks",
+    "archived_tasks",
+    "task_history",
+    "search",
+    "search_tasks",
+    "data_version",
+    "export_json",
+    "export_project_json",
+    "create_task",
+    "update_task",
+    "update_task_from",
+    "move_task",
+    "set_task_status",
+    "set_task_labels",
+    "archive_task",
+    "restore_task",
+];
+
+pub fn allows(role: Role, method: &str) -> bool {
+    match role {
+        Role::Admin => true,
+        Role::Member => MEMBER_METHODS.contains(&method),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_let_a_member_work_on_items() {
+        for method in ["tasks", "create_task", "update_task", "move_task", "archive_task", "task_history"] {
+            assert!(allows(Role::Member, method), "{method}");
+        }
+    }
+
+    #[test]
+    fn should_keep_setup_deleting_and_importing_from_a_member() {
+        for method in [
+            "create_project",
+            "delete_project",
+            "save_project_settings",
+            "delete_task",
+            "create_lane",
+            "delete_lane",
+            "create_label",
+            "import_json",
+            "pin_item",
+            "claim_task",
+        ] {
+            assert!(!allows(Role::Member, method), "{method}");
+        }
+    }
+
+    #[test]
+    fn should_keep_an_unknown_method_from_a_member() {
+        assert!(!allows(Role::Member, "a_method_added_later"));
+    }
+
+    #[test]
+    fn should_let_an_admin_call_anything() {
+        assert!(allows(Role::Admin, "delete_project"));
+        assert!(allows(Role::Admin, "import_json"));
+    }
+}

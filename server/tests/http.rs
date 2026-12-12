@@ -1,0 +1,265 @@
+use axum::Router;
+use axum::body::Body;
+use axum::http::{Request, StatusCode, header};
+use http_body_util::BodyExt;
+use openboard_server::app::{Server, router};
+use openboard_server::team::Team;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use tower::ServiceExt;
+
+const ADMIN_TOKEN: &str = "admin-token-0123456789abcdefghijklmnop";
+const MEMBER_TOKEN: &str = "member-token-0123456789abcdefghijklmno";
+
+struct Fixture {
+    app: Router,
+    _directory: TempDir,
+}
+
+fn fixture() -> Fixture {
+    let directory = TempDir::new().unwrap();
+    let web = directory.path().join("web");
+    std::fs::create_dir(&web).unwrap();
+    std::fs::write(web.join("index.html"), "<title>OpenBoard</title>").unwrap();
+    std::fs::write(web.join("app.js"), "console.log('board')").unwrap();
+    std::fs::write(web.join("app.wasm"), vec![0_u8; 4096]).unwrap();
+    let team = Team::from_json(
+        &json!({ "people": [
+            { "name": "Ada", "token": ADMIN_TOKEN, "role": "admin" },
+            { "name": "Grace", "token": MEMBER_TOKEN, "role": "member" },
+        ] })
+        .to_string(),
+    )
+    .unwrap();
+    let store = directory.path().join("OpenBoard.sqlite");
+    let server = Server::open(&team, store.to_str().unwrap(), &web).unwrap();
+    Fixture { app: router(server), _directory: directory }
+}
+
+async fn send(app: &Router, request: Request<Body>) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let response = app.clone().oneshot(request).await.unwrap();
+    let status = response.status();
+    let headers = response.headers().clone();
+    let body = response.into_body().collect().await.unwrap().to_bytes().to_vec();
+    (status, headers, body)
+}
+
+async fn get(app: &Router, uri: &str) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    send(app, Request::get(uri).body(Body::empty()).unwrap()).await
+}
+
+async fn call(app: &Router, token: &str, method: &str, arguments: Value) -> (StatusCode, Value) {
+    let request = Request::post(format!("/u/{token}/api/call/{method}"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(arguments.to_string()))
+        .unwrap();
+    let (status, _, body) = send(app, request).await;
+    (status, serde_json::from_slice(&body).unwrap())
+}
+
+async fn first_lane(app: &Router, project_id: &str) -> String {
+    let (_, lanes) = call(app, ADMIN_TOKEN, "lanes", json!({ "project_id": project_id })).await;
+    lanes["ok"].as_array().unwrap().iter().find(|lane| lane["status"] == "todo").unwrap()["id"]
+        .as_str()
+        .unwrap()
+        .to_string()
+}
+
+async fn project(app: &Router) -> String {
+    let (status, created) = call(app, ADMIN_TOKEN, "create_project", json!({ "name": "Help Desk" })).await;
+    assert_eq!(status, StatusCode::OK);
+    created["ok"]["id"].as_str().unwrap().to_string()
+}
+
+#[tokio::test]
+async fn should_answer_health_check_without_a_token() {
+    let fixture = fixture();
+
+    let (status, _, body) = get(&fixture.app, "/healthz").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"ok");
+}
+
+#[tokio::test]
+async fn should_name_the_person_behind_a_token() {
+    let fixture = fixture();
+
+    let (status, _, body) = get(&fixture.app, &format!("/u/{MEMBER_TOKEN}/api/me")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({ "ok": { "name": "Grace", "role": "member" } }));
+}
+
+#[tokio::test]
+async fn should_answer_not_found_for_an_unknown_token() {
+    let fixture = fixture();
+    let unknown = "unknown-token-0123456789abcdefghijklmn";
+
+    let (me_status, _, _) = get(&fixture.app, &format!("/u/{unknown}/api/me")).await;
+    let (page_status, _, _) = get(&fixture.app, &format!("/u/{unknown}/")).await;
+    let (call_status, answer) = call(&fixture.app, unknown, "projects", json!({ "include_archived": false })).await;
+
+    assert_eq!(me_status, StatusCode::NOT_FOUND);
+    assert_eq!(page_status, StatusCode::NOT_FOUND);
+    assert_eq!(call_status, StatusCode::NOT_FOUND);
+    assert_eq!(answer, json!({ "error": { "kind": "not_found", "message": "This link is not valid." } }));
+}
+
+#[tokio::test]
+async fn should_serve_the_page_for_a_known_token_without_leaking_it_as_a_referrer() {
+    let fixture = fixture();
+
+    let (status, headers, body) = get(&fixture.app, &format!("/u/{MEMBER_TOKEN}/")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"<title>OpenBoard</title>");
+    assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+}
+
+#[tokio::test]
+async fn should_serve_static_assets_outside_the_personal_path() {
+    let fixture = fixture();
+
+    let (status, _, body) = get(&fixture.app, "/assets/app.js").await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body, b"console.log('board')");
+}
+
+#[tokio::test]
+async fn should_record_the_member_as_the_actor_of_their_changes() {
+    let fixture = fixture();
+    let project_id = project(&fixture.app).await;
+    let lane_id = first_lane(&fixture.app, &project_id).await;
+
+    let (status, created) = call(
+        &fixture.app,
+        MEMBER_TOKEN,
+        "create_task",
+        json!({ "lane_id": lane_id, "title": "Reset printer", "at_top": false }),
+    )
+    .await;
+    let task_id = created["ok"]["id"].as_str().unwrap();
+    let (_, history) = call(&fixture.app, ADMIN_TOKEN, "task_history", json!({ "task_id": task_id })).await;
+
+    assert_eq!(status, StatusCode::OK);
+    let actors: Vec<&str> =
+        history["ok"].as_array().unwrap().iter().map(|change| change["actor"].as_str().unwrap()).collect();
+    assert_eq!(actors, vec!["Grace"]);
+}
+
+#[tokio::test]
+async fn should_keep_each_person_as_the_actor_when_both_edit() {
+    let fixture = fixture();
+    let project_id = project(&fixture.app).await;
+    let lane_id = first_lane(&fixture.app, &project_id).await;
+    let (_, created) = call(
+        &fixture.app,
+        MEMBER_TOKEN,
+        "create_task",
+        json!({ "lane_id": lane_id, "title": "Reset printer", "at_top": false }),
+    )
+    .await;
+    let mut task = created["ok"].clone();
+    task["title"] = json!("Reset the second floor printer");
+
+    let (status, _) = call(&fixture.app, ADMIN_TOKEN, "update_task", json!({ "task": task })).await;
+    let (_, history) = call(&fixture.app, MEMBER_TOKEN, "task_history", json!({ "task_id": task["id"] })).await;
+
+    assert_eq!(status, StatusCode::OK);
+    let changes: Vec<(&str, &str)> = history["ok"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|change| (change["field"].as_str().unwrap(), change["actor"].as_str().unwrap()))
+        .collect();
+    assert_eq!(changes, vec![("title", "Ada"), ("created", "Grace")]);
+}
+
+#[tokio::test]
+async fn should_refuse_a_member_a_method_reserved_for_admins() {
+    let fixture = fixture();
+    let project_id = project(&fixture.app).await;
+
+    let (status, answer) = call(&fixture.app, MEMBER_TOKEN, "delete_project", json!({ "id": project_id })).await;
+    let (_, projects) = call(&fixture.app, ADMIN_TOKEN, "projects", json!({ "include_archived": false })).await;
+
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(
+        answer,
+        json!({ "error": { "kind": "forbidden", "message": "Only an admin can use 'delete_project'." } })
+    );
+    assert_eq!(projects["ok"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn should_let_an_admin_use_a_method_reserved_for_admins() {
+    let fixture = fixture();
+    let project_id = project(&fixture.app).await;
+
+    let (status, _) = call(&fixture.app, ADMIN_TOKEN, "delete_project", json!({ "id": project_id })).await;
+    let (_, projects) = call(&fixture.app, ADMIN_TOKEN, "projects", json!({ "include_archived": false })).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(projects["ok"], json!([]));
+}
+
+#[tokio::test]
+async fn should_answer_bad_request_for_an_unknown_method() {
+    let fixture = fixture();
+
+    let (status, answer) = call(&fixture.app, ADMIN_TOKEN, "drop_everything", json!({})).await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(
+        answer,
+        json!({ "error": { "kind": "bad_call", "message": "Unknown store method 'drop_everything'." } })
+    );
+}
+
+#[tokio::test]
+async fn should_answer_unprocessable_for_input_the_store_refuses() {
+    let fixture = fixture();
+
+    let (status, answer) = call(&fixture.app, ADMIN_TOKEN, "create_project", json!({ "name": "  " })).await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(answer["error"]["kind"], "invalid_input");
+}
+
+#[tokio::test]
+async fn should_answer_not_found_for_a_missing_task() {
+    let fixture = fixture();
+
+    let (status, answer) = call(&fixture.app, ADMIN_TOKEN, "archive_task", json!({ "id": "missing" })).await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND, "{answer}");
+    assert_eq!(answer["error"]["kind"], "not_found");
+}
+
+#[tokio::test]
+async fn should_answer_bad_request_for_a_body_that_is_not_json() {
+    let fixture = fixture();
+    let request = Request::post(format!("/u/{ADMIN_TOKEN}/api/call/projects"))
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from("{not json"))
+        .unwrap();
+
+    let (status, _, _) = send(&fixture.app, request).await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+}
+
+#[tokio::test]
+async fn should_compress_large_assets_for_browsers_that_accept_gzip() {
+    let fixture = fixture();
+    let request = Request::get("/assets/app.wasm").header(header::ACCEPT_ENCODING, "gzip").body(Body::empty()).unwrap();
+
+    let (status, headers, body) = send(&fixture.app, request).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
+    assert!(body.len() < 4096, "{} bytes", body.len());
+}

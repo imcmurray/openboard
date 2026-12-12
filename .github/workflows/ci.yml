@@ -49,3 +49,43 @@ jobs:
       - name: Tests
         run: cargo test --locked
         working-directory: linux
+
+  # The team web app (Rust compiled to WebAssembly): its logic is tested natively, then linted for the browser.
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: WebAssembly target
+        run: rustup target add wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: web
+      - name: Formatting
+        run: cargo fmt --check
+        working-directory: web
+      - name: Lints
+        run: cargo clippy --locked --target wasm32-unknown-unknown --all-targets -- -D warnings
+        working-directory: web
+      - name: Tests
+        run: cargo test --locked --lib
+        working-directory: web
+
+  # The team server: the same three checks, then the Docker image (server and web app) builds.
+  server:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: server
+      - name: Formatting
+        run: cargo fmt --check
+        working-directory: server
+      - name: Lints
+        run: cargo clippy --locked --all-targets -- -D warnings
+        working-directory: server
+      - name: Tests
+        run: cargo test --locked
+        working-directory: server
+      - name: Docker image
+        run: docker build -f server/Dockerfile -t openboard-server .

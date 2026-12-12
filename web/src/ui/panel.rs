@@ -1,0 +1,277 @@
+//! 📋 The task panel: details on one tab, History (who changed what) on the other.
+
+use leptos::prelude::*;
+use leptos::task::spawn_local;
+use serde_json::json;
+
+use super::State;
+use crate::api;
+use crate::markdown;
+use crate::model::{Change, Edit, Kind, Priority, Task};
+use crate::time;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Tab {
+    Details,
+    History,
+}
+
+#[component]
+pub fn TaskPanel() -> impl IntoView {
+    let state = expect_context::<State>();
+    let task = Memo::new(move |_| {
+        let id = state.selected.get()?;
+        state.tasks.with(|tasks| tasks.iter().find(|task| task.data.id == id).cloned())
+    });
+    let tab = RwSignal::new(Tab::Details);
+    view! {
+        <aside class="panel" aria-label="Work item">
+            {move || match task.get() {
+                None => view! { <p class="empty">"This item is no longer on the board."</p> }.into_any(),
+                Some(current) => {
+                    let key = state.project_key(&current.data.project_id);
+                    view! {
+                        <header class="panel-header">
+                            <span class="task-id">{current.display_id(&key)}</span>
+                            <div class="segmented" role="tablist">
+                                <button role="tab" class:active=move || tab.get() == Tab::Details on:click=move |_| tab.set(Tab::Details)>"Details"</button>
+                                <button role="tab" class:active=move || tab.get() == Tab::History on:click=move |_| tab.set(Tab::History)>"History"</button>
+                            </div>
+                            <button class="icon" aria-label="Close" title="Close (Esc)" on:click=move |_| state.selected.set(None)>"×"</button>
+                        </header>
+                    }.into_any()
+                }
+            }}
+            {move || match (task.get().is_some(), tab.get()) {
+                (false, _) => ().into_any(),
+                (true, Tab::Details) => view! { <Details task=task /> }.into_any(),
+                (true, Tab::History) => view! { <History task=task /> }.into_any(),
+            }}
+        </aside>
+    }
+}
+
+fn save(state: State, task: &Task, edit: Edit) {
+    state.change("update_task", task.update_arguments(&edit), |_| {});
+}
+
+#[component]
+fn Details(task: Memo<Option<Task>>) -> impl IntoView {
+    let state = expect_context::<State>();
+    let current = move || task.get().expect("Details shows only while a task is selected.");
+    let editing_notes = RwSignal::new(false);
+    let draft = RwSignal::new(String::new());
+
+    view! {
+        <div class="details">
+            <input
+                class="title-field"
+                aria-label="Title"
+                prop:value=move || current().data.title
+                on:change=move |event| {
+                    let title = event_target_value(&event);
+                    let task = current();
+                    if title.trim().is_empty() || title == task.data.title { return; }
+                    save(state, &task, Edit::Title(title));
+                }
+                on:keydown=move |event| if event.key() == "Enter" {
+                    event_target::<web_sys::HtmlInputElement>(&event).blur().ok();
+                }
+            />
+            <dl class="fields">
+                <dt>"Lane"</dt>
+                <dd>
+                    <select aria-label="Lane" on:change=move |event| {
+                        let lane_id = event_target_value(&event);
+                        let task = current();
+                        let index = state.tasks.with_untracked(|tasks| tasks.iter().filter(|other| other.data.lane_id == lane_id && other.data.id != task.data.id).count());
+                        state.change("move_task", json!({ "id": task.data.id, "lane_id": lane_id, "index": index }), |_| {});
+                    }>
+                        {move || {
+                            let lane_id = current().data.lane_id;
+                            state.lanes.get().into_iter().map(|lane| {
+                                let selected = lane.id == lane_id;
+                                view! { <option value=lane.id prop:selected=selected>{lane.name}</option> }
+                            }).collect_view()
+                        }}
+                    </select>
+                </dd>
+                <dt>"Priority"</dt>
+                <dd>
+                    <select aria-label="Priority" on:change=move |event| {
+                        if let Some(priority) = Priority::from_word(&event_target_value(&event)) {
+                            save(state, &current(), Edit::Priority(priority));
+                        }
+                    }>
+                        {move || {
+                            let chosen = current().data.priority;
+                            Priority::ALL.into_iter().map(|priority| view! {
+                                <option value=priority.word() prop:selected=priority == chosen>{priority.title()}</option>
+                            }).collect_view()
+                        }}
+                    </select>
+                </dd>
+                <dt>"Type"</dt>
+                <dd>
+                    <select aria-label="Type" on:change=move |event| {
+                        if let Some(kind) = Kind::from_word(&event_target_value(&event)) {
+                            save(state, &current(), Edit::Kind(kind));
+                        }
+                    }>
+                        {move || {
+                            let chosen = current().data.kind;
+                            Kind::ALL.into_iter().map(|kind| view! {
+                                <option value=kind.word() prop:selected=kind == chosen>{kind.title()}</option>
+                            }).collect_view()
+                        }}
+                    </select>
+                </dd>
+                <dt>"Due"</dt>
+                <dd>
+                    <input
+                        type="date"
+                        aria-label="Due date"
+                        prop:value=move || current().data.due_date.unwrap_or_default()
+                        on:change=move |event| {
+                            let due = event_target_value(&event);
+                            save(state, &current(), Edit::Due((!due.is_empty()).then_some(due)));
+                        }
+                    />
+                </dd>
+                <dt>"Module"</dt>
+                <dd>
+                    <select aria-label="Module" on:change=move |event| {
+                        let module = event_target_value(&event);
+                        save(state, &current(), Edit::Module((!module.is_empty()).then_some(module)));
+                    }>
+                        {move || {
+                            let chosen = current().data.module_id.unwrap_or_default();
+                            let none = chosen.is_empty();
+                            view! {
+                                <option value="" prop:selected=none>"None"</option>
+                                {state.modules.get().into_iter().map(|module| {
+                                    let selected = module.id == chosen;
+                                    view! { <option value=module.id prop:selected=selected>{module.name}</option> }
+                                }).collect_view()}
+                            }
+                        }}
+                    </select>
+                </dd>
+            </dl>
+            <div class="labels">
+                {move || {
+                    let task = current();
+                    let labels = state.labels.get();
+                    if labels.is_empty() {
+                        return view! { <span class="muted">"No labels in this project."</span> }.into_any();
+                    }
+                    labels.into_iter().map(|label| {
+                        let on = task.data.label_ids.contains(&label.id);
+                        let task_id = task.data.id.clone();
+                        let current_ids = task.data.label_ids.clone();
+                        let label_id = label.id.clone();
+                        view! {
+                            <button
+                                class=format!("chip label toggle color-{}", label.color)
+                                class:on=on
+                                aria-pressed=on.to_string()
+                                on:click=move |_| {
+                                    let label_ids: Vec<String> = if on {
+                                        current_ids.iter().filter(|id| **id != label_id).cloned().collect()
+                                    } else {
+                                        current_ids.iter().cloned().chain([label_id.clone()]).collect()
+                                    };
+                                    state.change("set_task_labels", json!({ "task_id": task_id, "label_ids": label_ids }), |_| {});
+                                }
+                            >{label.name}</button>
+                        }
+                    }).collect_view().into_any()
+                }}
+            </div>
+            <section class="notes">
+                <header>
+                    <h3>"Notes"</h3>
+                    {move || if editing_notes.get() {
+                        view! {
+                            <button class="button subtle" on:click=move |_| editing_notes.set(false)>"Cancel"</button>
+                            <button class="button primary" on:click=move |_| {
+                                editing_notes.set(false);
+                                let task = current();
+                                let notes = draft.get_untracked();
+                                if notes != task.data.notes {
+                                    save(state, &task, Edit::Notes(notes));
+                                }
+                            }>"Save"</button>
+                        }.into_any()
+                    } else {
+                        view! {
+                            <button class="button subtle" on:click=move |_| {
+                                draft.set(current().data.notes);
+                                editing_notes.set(true);
+                            }>"Edit"</button>
+                        }.into_any()
+                    }}
+                </header>
+                {move || if editing_notes.get() {
+                    view! {
+                        <textarea
+                            class="notes-editor"
+                            aria-label="Notes (Markdown)"
+                            placeholder="Markdown: ## headings, - lists, - [ ] checklists, **bold**"
+                            prop:value=move || draft.get_untracked()
+                            on:input=move |event| draft.set(event_target_value(&event))
+                        ></textarea>
+                    }.into_any()
+                } else {
+                    let notes = current().data.notes;
+                    if notes.trim().is_empty() {
+                        view! { <p class="muted">"No notes."</p> }.into_any()
+                    } else {
+                        view! { <div class="markdown" inner_html=markdown::to_html(&notes)></div> }.into_any()
+                    }
+                }}
+            </section>
+            <footer class="panel-actions">
+                <span class="muted">{move || format!("Created {}", time::date(current().data.created_at))}</span>
+                <button class="button subtle" on:click=move |_| {
+                    let task = current();
+                    state.selected.set(None);
+                    state.change("archive_task", json!({ "id": task.data.id }), |_| {});
+                }>"Archive"</button>
+            </footer>
+        </div>
+    }
+}
+
+#[component]
+fn History(task: Memo<Option<Task>>) -> impl IntoView {
+    let state = expect_context::<State>();
+    let changes = RwSignal::new(None::<Vec<Change>>);
+    Effect::new(move |_| {
+        state.revision.track();
+        let Some(task_id) = task.with(|task| task.as_ref().map(|task| task.data.id.clone())) else { return };
+        spawn_local(async move {
+            match api::call::<Vec<Change>>("task_history", json!({ "task_id": task_id })).await {
+                Ok(loaded) => changes.set(Some(loaded)),
+                Err(error) => state.report(error),
+            }
+        });
+    });
+    view! {
+        <ol class="history">
+            {move || {
+                let now = js_sys::Date::now() as i64;
+                match changes.get() {
+                    None => view! { <li class="muted">"Loading…"</li> }.into_any(),
+                    Some(changes) if changes.is_empty() => view! { <li class="muted">"No changes yet."</li> }.into_any(),
+                    Some(changes) => changes.into_iter().map(|change| view! {
+                        <li>
+                            <span class="what">{change.describe()}</span>
+                            <span class="muted">{format!("{} · {}", change.who(), time::relative(now, change.at))}</span>
+                        </li>
+                    }).collect_view().into_any(),
+                }
+            }}
+        </ol>
+    }
+}
