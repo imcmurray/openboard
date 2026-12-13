@@ -1,6 +1,8 @@
 //! 👥 My work (what's assigned to you, across projects) and Team (who is doing what).
 
 use leptos::prelude::*;
+use serde_json::json;
+use wasm_bindgen::JsCast;
 
 use super::board::{Avatar, TaskSummary};
 use super::{State, today};
@@ -8,21 +10,106 @@ use crate::model::{Status, Task};
 use crate::team::{self, Person, RECENT_DAYS};
 use crate::time;
 
-/// A task as a row that opens it in the panel, with its project's key.
+/// A task as a row that opens it in the panel, with its project's key. On the Team page
+/// (`draggable`) it can be dropped on a person's card to assign it to them. A `div` and not a
+/// `button`, since Firefox starts no drag on a button.
 #[component]
-fn TaskRow(task: Task) -> impl IntoView {
+fn TaskRow(task: Task, #[prop(optional)] draggable: bool) -> impl IntoView {
     let state = expect_context::<State>();
     let key = state.project_key(&task.data.project_id);
-    let selected_id = task.data.id.clone();
-    let opened = task.clone();
+    let (selected_id, dragging_id, drag_id) = (task.data.id.clone(), task.data.id.clone(), task.data.id.clone());
+    let (opened, keyed) = (task.clone(), task.clone());
     view! {
-        <button
+        <div
             class="row"
+            role="button"
+            tabindex="0"
+            draggable=draggable.then_some("true")
+            title=draggable.then_some("Drag onto a person to assign it to them")
             class:selected=move || state.selected.get().as_deref() == Some(selected_id.as_str())
+            class:dragging=move || state.dragging.get().as_deref() == Some(dragging_id.as_str())
             on:click=move |_| state.select_task(&opened)
+            on:keydown=move |event| if matches!(event.key().as_str(), "Enter" | " ") {
+                event.prevent_default();
+                state.select_task(&keyed);
+            }
+            on:dragstart=move |event| {
+                if let Some(transfer) = event.data_transfer() {
+                    let _ = transfer.set_data("text/plain", &drag_id);
+                    transfer.set_effect_allowed("move");
+                }
+                state.drop_person.set(None);
+                state.dragging.set(Some(drag_id.clone()));
+            }
+            on:dragend=move |_| {
+                state.dragging.set(None);
+                state.drop_person.set(None);
+            }
         >
             <TaskSummary task=task project_key=key />
-        </button>
+        </div>
+    }
+}
+
+/// The new assignee if the row being dragged were dropped on `target`'s card, or `None` when that
+/// changes nothing.
+fn reassignment(state: State, target: &str) -> Option<(String, String)> {
+    let id = state.dragging.get_untracked()?;
+    let task = state.all_tasks.with_untracked(|tasks| tasks.iter().find(|task| task.data.id == id).cloned())?;
+    let assignee = state.team.with_untracked(|members| team::reassign(&task, target, members))?;
+    Some((id, assignee))
+}
+
+/// Assigns the dropped row at once on the page, then tells the server (a refusal puts it back).
+fn drop_on(state: State, target: &str) {
+    let change = reassignment(state, target);
+    state.dragging.set(None);
+    state.drop_person.set(None);
+    let Some((id, assignee)) = change else { return };
+    state.all_tasks.update(|tasks| {
+        if let Some(task) = tasks.iter_mut().find(|task| task.data.id == id) {
+            task.data.assignee = assignee.clone();
+        }
+    });
+    state.change("set_task_assignee", json!({ "id": id, "assignee": assignee }), |_| {});
+}
+
+/// A person's card (or Unassigned, with an empty `target`) as a place to drop rows on.
+#[component]
+fn DropZone(target: String, class: &'static str, #[prop(optional)] me: bool, children: Children) -> impl IntoView {
+    let state = expect_context::<State>();
+    let (over, hovered, dropped, left) = (target.clone(), target.clone(), target.clone(), target);
+    view! {
+        <article
+            class=class
+            class:me=me
+            class:drop-target=move || state.drop_person.get().as_deref() == Some(hovered.as_str())
+            on:dragover=move |event| {
+                if reassignment(state, &over).is_none() { return; }
+                event.prevent_default();
+                if let Some(transfer) = event.data_transfer() {
+                    transfer.set_drop_effect("move");
+                }
+                if state.drop_person.get_untracked().as_deref() != Some(over.as_str()) {
+                    state.drop_person.set(Some(over.clone()));
+                }
+            }
+            on:dragleave=move |event| {
+                // Leaving for one of the card's own rows is still over the card.
+                let card = event.current_target().and_then(|target| target.dyn_into::<web_sys::Node>().ok());
+                let into = event.related_target().and_then(|target| target.dyn_into::<web_sys::Node>().ok());
+                let inside = card.zip(into).is_some_and(|(card, into)| card.contains(Some(&into)));
+                if !inside && state.drop_person.get_untracked().as_deref() == Some(left.as_str()) {
+                    state.drop_person.set(None);
+                }
+            }
+            on:drop=move |event| {
+                event.prevent_default();
+                drop_on(state, &dropped);
+            }
+        >
+            {children()}
+        </article>
     }
 }
 
@@ -72,7 +159,7 @@ fn Section(title: &'static str, status: Status, tasks: Vec<Task>, empty: &'stati
                 view! { <p class="muted">{empty}</p> }.into_any()
             } else {
                 view! {
-                    {tasks.into_iter().take(SHOWN).map(|task| view! { <TaskRow task=task /> }).collect_view()}
+                    {tasks.into_iter().take(SHOWN).map(|task| view! { <TaskRow task=task draggable=true /> }).collect_view()}
                     {(hidden > 0).then(|| view! { <p class="muted">{format!("and {hidden} more")}</p> })}
                 }.into_any()
             }}
@@ -91,7 +178,7 @@ fn PersonCard(person: Person) -> impl IntoView {
     };
     let (overdue, stale) = (person.overdue, person.stale);
     view! {
-        <article class="person" class:me=is_me>
+        <DropZone target=person.name.clone() class="person" me=is_me>
             <header>
                 <Avatar name=person.name.clone() />
                 <div>
@@ -107,7 +194,7 @@ fn PersonCard(person: Person) -> impl IntoView {
             </header>
             <Section title="In progress" status=Status::Doing tasks=person.doing empty="Nothing in progress." />
             <Section title="Up next" status=Status::Todo tasks=person.next empty="Nothing to do next." />
-        </article>
+        </DropZone>
     }
 }
 
@@ -174,7 +261,7 @@ pub fn TeamPage() -> impl IntoView {
                     .collect();
                 view! {
                     {summary.people.into_iter().map(|person| view! { <PersonCard person=person /> }).collect_view()}
-                    <article class="person unassigned">
+                    <DropZone target=String::new() class="person unassigned">
                         <header>
                             <span class="avatar empty-avatar" aria-hidden="true">"?"</span>
                             <div>
@@ -183,7 +270,7 @@ pub fn TeamPage() -> impl IntoView {
                             </div>
                         </header>
                         <Section title="Open" status=Status::Todo tasks=unassigned empty="Everything open has an owner." />
-                    </article>
+                    </DropZone>
                     <DoneThisWeek people=finished now=now />
                 }
             }}

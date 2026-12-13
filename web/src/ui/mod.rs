@@ -78,6 +78,9 @@ pub struct State {
     pub dragging: RwSignal<Option<String>>,
     /// Where the dragged card would land; `None` when nowhere new.
     pub drop_target: RwSignal<Option<crate::board::Target>>,
+    /// On the Team page, the card a dragged row would be dropped on: a teammate's name, or empty for
+    /// Unassigned.
+    pub drop_person: RwSignal<Option<String>>,
     /// The dragged card's height, for the gap that opens for it.
     pub drag_height: RwSignal<f64>,
     /// Where the pointer took hold of the dragged card, from its top left corner.
@@ -114,6 +117,7 @@ impl State {
             searching: RwSignal::new(false),
             dragging: RwSignal::new(None),
             drop_target: RwSignal::new(None),
+            drop_person: RwSignal::new(None),
             drag_height: RwSignal::new(0.0),
             grab: RwSignal::new((0.0, 0.0)),
             settle_until: RwSignal::new(0.0),
@@ -292,6 +296,11 @@ impl State {
     /// Loads every project's tasks and labels, for My work and Team.
     pub fn reload_all_tasks(&self) {
         let state = *self;
+        // A redraw would drop a drag in progress on the Team page, so the reload waits.
+        if self.dragging.get_untracked().is_some() {
+            set_timeout(move || state.reload_all_tasks(), Duration::from_millis(200));
+            return;
+        }
         let project_ids: Vec<String> =
             self.projects.with_untracked(|projects| projects.iter().map(|project| project.id.clone()).collect());
         spawn_local(async move {
@@ -339,7 +348,11 @@ impl State {
                     done(answer);
                     state.refresh();
                 }
-                Err(error) => state.report(error),
+                Err(error) => {
+                    state.report(error);
+                    // A change the page already showed (a moved card or row) goes back.
+                    state.refresh();
+                }
             }
         });
     }

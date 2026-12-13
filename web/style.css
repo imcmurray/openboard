@@ -240,6 +240,10 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 .team { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; padding: 0 24px 16px; overflow-y: auto; align-items: start; }
 .person { display: flex; flex-direction: column; gap: 16px; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
 .person.me { border-color: var(--accent); }
+.person { transition: border-color 0.12s, box-shadow 0.12s; }
+.person.drop-target { border-color: var(--accent); box-shadow: 0 0 0 2px var(--accent); }
+.person .row[draggable="true"] { cursor: grab; }
+.person .row.dragging { opacity: 0.4; }
 .person header { display: flex; align-items: center; gap: 12px; }
 .person h2 { font-size: 16px; }
 .person header p { margin: 2px 0 0; font-size: 12px; }

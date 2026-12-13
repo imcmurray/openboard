@@ -118,6 +118,14 @@ pub fn summary(
     TeamSummary { people, unassigned: pick("", &|task| matches!(task.data.status, Status::Doing | Status::Todo)) }
 }
 
+/// The assignee to set when `task` is dropped on `target`'s card on the Team page (an empty
+/// `target` is Unassigned), or `None` when the drop would change nothing or name someone who is not
+/// on the team (the server refuses those).
+pub fn reassign(task: &Task, target: &str, team: &[Teammate]) -> Option<String> {
+    let on_team = target.is_empty() || team.iter().any(|teammate| teammate.name == target);
+    (on_team && task.data.assignee != target).then(|| target.to_string())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -265,5 +273,27 @@ mod tests {
         let summary = summary(&team, &tasks, NOW, TODAY, &activity);
 
         assert_eq!(summary.people.iter().map(|person| person.stale).collect::<Vec<_>>(), vec![0, 1]);
+    }
+
+    #[test]
+    fn should_reassign_a_dropped_item_to_a_teammate_or_nobody() {
+        let team = [teammate("Ian"), teammate("Sam Lee")];
+        let ians = task_with("t1", 1, json!({ "assignee": "Ian" }));
+        let nobodys = task_with("t2", 2, json!({ "assignee": "" }));
+
+        assert_eq!(reassign(&ians, "Sam Lee", &team).as_deref(), Some("Sam Lee"));
+        assert_eq!(reassign(&ians, "", &team).as_deref(), Some(""));
+        assert_eq!(reassign(&nobodys, "Ian", &team).as_deref(), Some("Ian"));
+    }
+
+    #[test]
+    fn should_ignore_a_drop_that_changes_nothing_or_names_someone_off_the_team() {
+        let team = [teammate("Ian")];
+        let ians = task_with("t1", 1, json!({ "assignee": "Ian" }));
+        let nobodys = task_with("t2", 2, json!({ "assignee": "" }));
+
+        assert_eq!(reassign(&ians, "Ian", &team), None);
+        assert_eq!(reassign(&nobodys, "", &team), None);
+        assert_eq!(reassign(&ians, "Former Member", &team), None);
     }
 }
