@@ -4,9 +4,11 @@ use leptos::html;
 use leptos::prelude::*;
 use serde_json::json;
 
-use super::{State, today};
+use super::board_menus::open_menu;
+use super::{MenuKind, State, today};
 use crate::board::{Column, Target, apply_move, columns, drop_index, is_noop, matches};
 use crate::cues::{DueState, due_state, stale_days};
+use crate::menu::{Anchor, Rect};
 use crate::model::{Label, Priority, Task};
 use crate::team::initials;
 
@@ -70,8 +72,62 @@ pub fn Board() -> impl IntoView {
     view! {
         <div class="board">
             {move || visible_columns(state).into_iter().map(|column| view! { <Lane column=column /> }).collect_view()}
+            // Outside the closure above, so a board redraw leaves a half-typed name alone.
+            {move || state.is_admin().then(|| view! { <AddLane /> })}
         </div>
     }
+}
+
+/// The element matching `selector` that an event happened on or in.
+fn event_element(event: &web_sys::Event, selector: &str) -> Option<web_sys::Element> {
+    event_target::<web_sys::Element>(event).closest(selector).ok().flatten()
+}
+
+/// A point just inside `element`, for a menu opened from the keyboard.
+fn inside(element: &web_sys::Element) -> Anchor {
+    let rect = element.get_bounding_client_rect();
+    Anchor::Point { x: rect.left() + (rect.width() / 2.0).min(24.0), y: rect.top() + (rect.height() / 2.0).min(24.0) }
+}
+
+/// Where a `contextmenu` event opens a menu: at the pointer, or inside `element` when the keyboard
+/// sent it.
+fn context_anchor(event: &web_sys::MouseEvent, element: &web_sys::Element) -> Anchor {
+    match (event.client_x(), event.client_y()) {
+        (0, 0) => inside(element),
+        (x, y) => Anchor::Point { x: f64::from(x), y: f64::from(y) },
+    }
+}
+
+fn open_card_menu(state: State, task_id: String, anchor: Anchor) {
+    if state.dragging.get_untracked().is_none() {
+        open_menu(state, MenuKind::Card(task_id), anchor);
+    }
+}
+
+fn card_context_menu(state: State, task_id: String, event: &web_sys::MouseEvent) {
+    event.prevent_default();
+    event.stop_propagation();
+    if let Some(card) = event_element(event, "[data-task-id]") {
+        open_card_menu(state, task_id, context_anchor(event, &card));
+    }
+}
+
+/// Opens the card menu on Shift+F10 or the ContextMenu key.
+fn card_menu_key(state: State, task_id: String, event: &web_sys::KeyboardEvent) {
+    let key = event.key();
+    if key != "ContextMenu" && !(key == "F10" && event.shift_key()) {
+        return;
+    }
+    event.prevent_default();
+    if let Some(card) = event_element(event, "[data-task-id]") {
+        open_card_menu(state, task_id, inside(&card));
+    }
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum AddAt {
+    Top,
+    Bottom,
 }
 
 #[component]
@@ -84,6 +140,8 @@ fn Lane(column: Column) -> impl IntoView {
     let key = state.project().map(|project| project.key).unwrap_or_default();
     let next_ids: Vec<Option<String>> =
         column.tasks.iter().skip(1).map(|task| Some(task.data.id.clone())).chain([None]).collect();
+    let adding = RwSignal::new(None::<AddAt>);
+    let (top_lane, name) = (lane_id.clone(), column.lane.name.clone());
     view! {
         <section
             class=format!("lane {}", column.lane.status.css_class())
@@ -97,11 +155,8 @@ fn Lane(column: Column) -> impl IntoView {
                 finish_drop(state, (f64::from(event.client_x()), f64::from(event.client_y())));
             }
         >
-            <header class="lane-header">
-                <span class="status-dot"></span>
-                <span class="lane-name">{column.lane.name.clone()}</span>
-                <span class="count">{count}</span>
-            </header>
+            <LaneHeader lane_id=top_lane.clone() name=name count=count adding=adding />
+            <AddField lane_id=top_lane adding=adding place=AddAt::Top />
             <div
                 class="cards"
                 on:dragover=move |event| {
@@ -124,8 +179,168 @@ fn Lane(column: Column) -> impl IntoView {
                 }).collect_view()}
                 <Slot lane_id=end_lane before=None />
             </div>
-            <AddTask lane_id=add_lane />
+            <AddField lane_id=add_lane adding=adding place=AddAt::Bottom />
         </section>
+    }
+}
+
+/// The lane's dot, name, and count, with "+" for everyone and the lane menu for admins.
+#[component]
+fn LaneHeader(lane_id: String, name: String, count: usize, adding: RwSignal<Option<AddAt>>) -> impl IntoView {
+    let state = expect_context::<State>();
+    let renaming = {
+        let id = lane_id.clone();
+        Memo::new(move |_| state.renaming_lane.with(|renaming| renaming.as_deref() == Some(id.as_str())))
+    };
+    let add_label = format!("Add a task to {name}");
+    let (context_id, options_id) = (lane_id.clone(), lane_id);
+    view! {
+        <header
+            class="lane-header"
+            on:contextmenu=move |event| {
+                // Members, and the name field, keep the browser's own menu.
+                if !state.is_admin() || event_element(&event, "input").is_some() {
+                    return;
+                }
+                event.prevent_default();
+                if let Some(header) = event_element(&event, ".lane-header") {
+                    open_menu(state, MenuKind::Lane(context_id.clone()), context_anchor(&event, &header));
+                }
+            }
+        >
+            <span class="status-dot"></span>
+            {
+                let id = options_id.clone();
+                move || if renaming.get() {
+                    view! { <RenameLane lane_id=id.clone() name=name.clone() /> }.into_any()
+                } else {
+                    view! { <span class="lane-name" title=name.clone()>{name.clone()}</span> }.into_any()
+                }
+            }
+            <span class="count">{count}</span>
+            <span class="lane-actions">
+                <button
+                    type="button"
+                    class="lane-button"
+                    aria-label=add_label.clone()
+                    title=add_label
+                    on:click=move |_| adding.set(Some(AddAt::Top))
+                ><span aria-hidden="true">"+"</span></button>
+                {move || state.is_admin().then(|| {
+                    let (id, expanded_id) = (options_id.clone(), options_id.clone());
+                    view! {
+                        <button
+                            type="button"
+                            class="lane-button"
+                            aria-label="Lane options"
+                            title="Lane options"
+                            aria-haspopup="menu"
+                            aria-expanded=move || state.menu.with(|menu| {
+                                menu.as_ref().is_some_and(|open| open.kind == MenuKind::Lane(expanded_id.clone()))
+                            }).to_string()
+                            data-lane-options=options_id.clone()
+                            on:click=move |event| {
+                                let kind = MenuKind::Lane(id.clone());
+                                if state.menu.with_untracked(|menu| menu.as_ref().is_some_and(|open| open.kind == kind)) {
+                                    state.menu.set(None);
+                                } else if let Some(button) = event_element(&event, "button") {
+                                    let rect = button.get_bounding_client_rect();
+                                    let below = Rect { left: rect.left(), top: rect.top(), width: rect.width(), height: rect.height() };
+                                    open_menu(state, kind, Anchor::Below(below));
+                                }
+                            }
+                        ><span aria-hidden="true">"…"</span></button>
+                    }
+                })}
+            </span>
+        </header>
+    }
+}
+
+/// The lane's name as a field: Enter saves, Escape or leaving it doesn't.
+#[component]
+fn RenameLane(lane_id: String, name: String) -> impl IntoView {
+    let state = expect_context::<State>();
+    let node = NodeRef::<html::Input>::new();
+    Effect::new(move |_| {
+        if let Some(input) = node.get() {
+            let _ = input.focus();
+            input.select();
+        }
+    });
+    let blurred_id = lane_id.clone();
+    view! {
+        <input
+            node_ref=node
+            class="lane-rename"
+            aria-label="Lane name"
+            value=name.clone()
+            on:keydown=move |event| {
+                let key = event.key();
+                if key != "Enter" && key != "Escape" {
+                    return;
+                }
+                event.stop_propagation();
+                let typed = event_target_value(&event).trim().to_string();
+                state.renaming_lane.set(None);
+                if key == "Enter" && !typed.is_empty() && typed != name {
+                    state.change("rename_lane", json!({ "id": lane_id, "name": typed }), |_| {});
+                }
+            }
+            on:blur=move |_| {
+                if state.renaming_lane.with_untracked(|renaming| renaming.as_ref() == Some(&blurred_id)) {
+                    state.renaming_lane.set(None);
+                }
+            }
+        />
+    }
+}
+
+/// The round button after the last lane, which turns into the new lane's name field.
+#[component]
+fn AddLane() -> impl IntoView {
+    let state = expect_context::<State>();
+    let adding = RwSignal::new(false);
+    let node = NodeRef::<html::Input>::new();
+    Effect::new(move |_| {
+        if let Some(input) = node.get() {
+            let _ = input.focus();
+        }
+    });
+    let create = move |name: String| {
+        adding.set(false);
+        let name = name.trim();
+        if let (false, Some(project_id)) = (name.is_empty(), state.project_id.get_untracked()) {
+            let arguments = json!({ "project_id": project_id, "name": name, "status": "todo" });
+            state.change("create_lane", arguments, |_| {});
+        }
+    };
+    view! {
+        {move || if adding.get() {
+            view! {
+                <input
+                    node_ref=node
+                    class="new-lane"
+                    aria-label="New lane name"
+                    placeholder="Lane name"
+                    on:keydown=move |event| match event.key().as_str() {
+                        "Enter" => create(event_target_value(&event)),
+                        "Escape" => {
+                            event.stop_propagation();
+                            adding.set(false);
+                        }
+                        _ => {}
+                    }
+                    on:blur=move |_| adding.set(false)
+                />
+            }.into_any()
+        } else {
+            view! {
+                <button type="button" class="add-lane" aria-label="Add lane" title="Add lane" on:click=move |_| adding.set(true)>
+                    <span aria-hidden="true">"+"</span>
+                </button>
+            }.into_any()
+        }}
     }
 }
 
@@ -160,6 +375,7 @@ fn Card(task: Task, project_key: String, lane_id: String, next_id: Option<String
     let node = NodeRef::<html::Article>::new();
     let (drag_id, aim_id, open_id, selected_id, dragging_id) =
         (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
+    let (context_id, key_id) = (id.clone(), id.clone());
     view! {
         <article
             node_ref=node
@@ -199,7 +415,12 @@ fn Card(task: Task, project_key: String, lane_id: String, next_id: Option<String
                 let open_id = open_id.clone();
                 move |_| state.selected.set(Some(open_id.clone()))
             }
-            on:keydown=move |event| if event.key() == "Enter" { state.selected.set(Some(open_id.clone())) }
+            on:keydown=move |event| if event.key() == "Enter" {
+                state.selected.set(Some(open_id.clone()));
+            } else {
+                card_menu_key(state, key_id.clone(), &event);
+            }
+            on:contextmenu=move |event| card_context_menu(state, context_id.clone(), &event)
         >
             <TaskSummary task=task project_key=project_key />
         </article>
@@ -337,38 +558,60 @@ pub fn PriorityBars(priority: Priority) -> impl IntoView {
     }
 }
 
+/// A lane's new-task field, at the top (opened by the header's "+") or the bottom (by "+ Add item").
+/// Both share `adding`, so a lane has one open at a time.
 #[component]
-fn AddTask(lane_id: String) -> impl IntoView {
+fn AddField(lane_id: String, adding: RwSignal<Option<AddAt>>, place: AddAt) -> impl IntoView {
     let state = expect_context::<State>();
-    let adding = RwSignal::new(false);
+    let open = Memo::new(move |_| adding.get() == Some(place));
+    let node = NodeRef::<html::Input>::new();
+    Effect::new(move |_| {
+        if let Some(input) = node.get() {
+            let _ = input.focus();
+        }
+    });
+    // Leaving one field must not close the other, and a redraw may already have dropped the signal.
+    let close = move || {
+        if adding.try_get_untracked() == Some(Some(place)) {
+            adding.set(None);
+        }
+    };
     let create = move |title: String| {
         if title.trim().is_empty() {
-            adding.set(false);
+            close();
             return;
         }
-        state.change("create_task", json!({ "lane_id": lane_id.clone(), "title": title, "at_top": false }), |_| {});
+        let at_top = place == AddAt::Top;
+        state.change("create_task", json!({ "lane_id": lane_id.clone(), "title": title, "at_top": at_top }), |_| {});
     };
     view! {
-        {move || if adding.get() {
+        {move || if open.get() {
             let create = create.clone();
             view! {
                 <input
+                    node_ref=node
                     class="add-task"
                     placeholder="Title, then Enter"
-                    autofocus
                     on:keydown=move |event| match event.key().as_str() {
                         "Enter" => {
                             create(event_target_value(&event));
                             event_target::<web_sys::HtmlInputElement>(&event).set_value("");
                         }
-                        "Escape" => adding.set(false),
+                        "Escape" => close(),
                         _ => {}
                     }
-                    on:blur=move |_| adding.set(false)
+                    on:blur=move |_| close()
                 />
             }.into_any()
+        } else if place == AddAt::Bottom {
+            view! {
+                // Taking focus on press would close the top field and move this button before the click.
+                <button class="add" on:mousedown=|event| event.prevent_default() on:click=move |_| adding.set(Some(AddAt::Bottom))>
+                    "+ Add item"
+                </button>
+            }.into_any()
         } else {
-            view! { <button class="add" on:click=move |_| adding.set(true)>"+ Add item"</button> }.into_any()
+            ().into_any()
         }}
     }
 }
@@ -392,11 +635,15 @@ pub fn List() -> impl IntoView {
                             {column.tasks.into_iter().map(|task| {
                                 let id = task.data.id.clone();
                                 let selected_id = id.clone();
+                                let (row_id, context_id, key_id) = (id.clone(), id.clone(), id.clone());
                                 view! {
                                     <button
                                         class="row"
+                                        data-task-id=row_id
                                         class:selected=move || state.selected.get().as_deref() == Some(selected_id.as_str())
                                         on:click=move |_| state.selected.set(Some(id.clone()))
+                                        on:keydown=move |event| card_menu_key(state, key_id.clone(), &event)
+                                        on:contextmenu=move |event| card_context_menu(state, context_id.clone(), &event)
                                     >
                                         <TaskSummary task=task project_key=key.clone() />
                                     </button>

@@ -22,6 +22,41 @@ pub fn columns(lanes: &[Lane], tasks: &[Task]) -> Vec<Column> {
         .collect()
 }
 
+/// The lanes other than Backlog, in board order (by sort_order).
+pub fn board_lanes(lanes: &[Lane]) -> Vec<Lane> {
+    let mut board: Vec<Lane> = lanes.iter().filter(|lane| lane.status != Status::Backlog).cloned().collect();
+    board.sort_by_key(|lane| lane.sort_order);
+    board
+}
+
+/// The `index` argument `move_lane` takes to move `lane_id` by `offset` places (-1 left, +1 right),
+/// counted among board lanes (Backlog not counted, as core's move_lane counts). None when the lane
+/// is Backlog, unknown, or would leave the board lanes' range.
+pub fn lane_move_index(lanes: &[Lane], lane_id: &str, offset: i32) -> Option<u32> {
+    let board = board_lanes(lanes);
+    let current = board.iter().position(|lane| lane.id == lane_id)?;
+    let index = current.checked_add_signed(offset as isize)?;
+    (index < board.len()).then(|| u32::try_from(index).expect("A project holds fewer than 4 billion lanes."))
+}
+
+/// Where a deleted lane's tasks go by default (the Mac's laneReceivingTasks): the board lane to its
+/// left, else the one to its right, else Backlog. None for Backlog or an unknown lane.
+pub fn delete_target(lanes: &[Lane], lane_id: &str) -> Option<String> {
+    let board = board_lanes(lanes);
+    let current = board.iter().position(|lane| lane.id == lane_id)?;
+    current
+        .checked_sub(1)
+        .and_then(|left| board.get(left))
+        .or_else(|| board.get(current + 1))
+        .or_else(|| lanes.iter().find(|lane| lane.status == Status::Backlog))
+        .map(|lane| lane.id.clone())
+}
+
+/// Every other lane of the project in board order (Backlog first): the choices for "move its tasks to".
+pub fn other_lanes(lanes: &[Lane], lane_id: &str) -> Vec<Lane> {
+    columns(lanes, &[]).into_iter().map(|column| column.lane).filter(|lane| lane.id != lane_id).collect()
+}
+
 /// The index `move_task` takes to put `dragged` in `lane_tasks` just before `before`, or at the end
 /// when `before` is `None` or not in the lane. The store counts positions with the dragged task left
 /// out, so it is left out here too. Dropping a card before itself keeps it where it is.
@@ -104,6 +139,68 @@ mod tests {
 
     fn ids(tasks: &[Task]) -> Vec<&str> {
         tasks.iter().map(|task| task.data.id.as_str()).collect()
+    }
+
+    fn lane_ids(lanes: &[Lane]) -> Vec<&str> {
+        lanes.iter().map(|lane| lane.id.as_str()).collect()
+    }
+
+    fn five_lanes() -> [Lane; 5] {
+        [
+            lane("backlog", Status::Backlog, 0),
+            lane("todo", Status::Todo, 1),
+            lane("doing", Status::Doing, 2),
+            lane("review", Status::Doing, 3),
+            lane("done", Status::Done, 4),
+        ]
+    }
+
+    #[test]
+    fn should_list_board_lanes_without_backlog_in_order() {
+        let lanes = [lane("done", Status::Done, 3), lane("backlog", Status::Backlog, 0), lane("todo", Status::Todo, 1)];
+
+        assert_eq!(lane_ids(&board_lanes(&lanes)), vec!["todo", "done"]);
+    }
+
+    #[test]
+    fn should_count_a_lane_move_among_board_lanes() {
+        let lanes = five_lanes();
+
+        assert_eq!(lane_move_index(&lanes, "todo", 1), Some(1));
+        assert_eq!(lane_move_index(&lanes, "done", -1), Some(2));
+    }
+
+    #[test]
+    fn should_not_move_a_lane_off_the_board() {
+        let lanes = five_lanes();
+        let single = [lane("backlog", Status::Backlog, 0), lane("todo", Status::Todo, 1)];
+
+        assert_eq!(lane_move_index(&lanes, "todo", -1), None);
+        assert_eq!(lane_move_index(&lanes, "done", 1), None);
+        assert_eq!(lane_move_index(&lanes, "backlog", -1), None);
+        assert_eq!(lane_move_index(&lanes, "backlog", 1), None);
+        assert_eq!(lane_move_index(&lanes, "missing", 1), None);
+        assert_eq!(lane_move_index(&single, "todo", -1), None);
+        assert_eq!(lane_move_index(&single, "todo", 1), None);
+    }
+
+    #[test]
+    fn should_give_a_deleted_lanes_tasks_to_a_neighbour_or_backlog() {
+        let lanes = five_lanes();
+        let single = [lane("backlog", Status::Backlog, 0), lane("todo", Status::Todo, 1)];
+
+        assert_eq!(delete_target(&lanes, "doing").as_deref(), Some("todo"));
+        assert_eq!(delete_target(&lanes, "todo").as_deref(), Some("doing"));
+        assert_eq!(delete_target(&single, "todo").as_deref(), Some("backlog"));
+        assert_eq!(delete_target(&lanes, "backlog"), None);
+        assert_eq!(delete_target(&lanes, "missing"), None);
+    }
+
+    #[test]
+    fn should_list_every_other_lane_with_backlog_first() {
+        let lanes = [lane("done", Status::Done, 1), lane("todo", Status::Todo, 0), lane("backlog", Status::Backlog, 9)];
+
+        assert_eq!(lane_ids(&other_lanes(&lanes, "todo")), vec!["backlog", "done"]);
     }
 
     #[test]

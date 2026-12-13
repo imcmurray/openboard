@@ -2,6 +2,8 @@
 //! change goes to the server and the board reloads from it, so the server stays the one truth.
 
 mod board;
+mod board_menus;
+mod menu;
 mod panel;
 mod people;
 mod search;
@@ -51,6 +53,26 @@ fn set_address(hash: &str) {
     }
 }
 
+#[derive(Clone, Debug, PartialEq)]
+pub enum MenuKind {
+    /// A lane's menu, by lane id.
+    Lane(String),
+    /// A card's or row's menu, by task id.
+    Card(String),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenMenu {
+    pub kind: MenuKind,
+    pub anchor: crate::menu::Anchor,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Dialog {
+    DeleteLane(String),
+    DeleteTask(String),
+}
+
 #[derive(Clone, Copy)]
 pub struct State {
     pub me: RwSignal<Option<Me>>,
@@ -75,6 +97,12 @@ pub struct State {
     pub filter: RwSignal<String>,
     pub message: RwSignal<Option<String>>,
     pub searching: RwSignal<bool>,
+    /// The one open popup menu.
+    pub menu: RwSignal<Option<OpenMenu>>,
+    /// The one open confirm dialog.
+    pub dialog: RwSignal<Option<Dialog>>,
+    /// The lane whose name field is open.
+    pub renaming_lane: RwSignal<Option<String>>,
     pub dragging: RwSignal<Option<String>>,
     /// Where the dragged card would land; `None` when nowhere new.
     pub drop_target: RwSignal<Option<crate::board::Target>>,
@@ -115,6 +143,9 @@ impl State {
             filter: RwSignal::new(String::new()),
             message: RwSignal::new(None),
             searching: RwSignal::new(false),
+            menu: RwSignal::new(None),
+            dialog: RwSignal::new(None),
+            renaming_lane: RwSignal::new(None),
             dragging: RwSignal::new(None),
             drop_target: RwSignal::new(None),
             drop_person: RwSignal::new(None),
@@ -176,8 +207,30 @@ impl State {
         set_timeout(move || message.set(None), Duration::from_secs(6));
     }
 
+    /// Shows `text` in the toast for about 2 seconds.
+    pub fn notify(&self, text: String) {
+        self.message.set(Some(text.clone()));
+        let message = self.message;
+        set_timeout(
+            move || {
+                if message.with_untracked(|current| current.as_ref() == Some(&text)) {
+                    message.set(None);
+                }
+            },
+            Duration::from_secs(2),
+        );
+    }
+
+    /// Closes what belongs to the page being left.
+    fn close_popups(&self) {
+        self.menu.set(None);
+        self.dialog.set(None);
+        self.renaming_lane.set(None);
+    }
+
     /// Opens a project's board, with its key in the address.
     pub fn open_project(&self, project_id: String) {
+        self.close_popups();
         set_address(&self.project_key(&project_id));
         if self.page.get_untracked() != Page::Project {
             self.selected.set(None);
@@ -188,6 +241,7 @@ impl State {
 
     /// Opens My work or Team.
     pub fn open_page(&self, page: Page) {
+        self.close_popups();
         if let Some(hash) = page.hash() {
             set_address(hash);
         }
@@ -204,6 +258,8 @@ impl State {
                 self.selected.set(None);
             }
             self.filter.set(String::new());
+            // A name field left over from the other project would hold this reload back.
+            self.renaming_lane.set(None);
             self.project_id.set(Some(project_id));
         }
         self.reload_board();
@@ -259,9 +315,10 @@ impl State {
     pub fn reload_board(&self) {
         let state = *self;
         let Some(project_id) = self.project_id.get_untracked() else { return };
-        // A redraw would drop a drag in progress and cut a glide short, so the reload waits.
+        // A redraw would drop a drag in progress, cut a glide short, or lose a lane name being
+        // typed, so the reload waits.
         let wait = self.settle_until.get_untracked() - js_sys::Date::now();
-        if self.dragging.get_untracked().is_some() || wait > 0.0 {
+        if self.dragging.get_untracked().is_some() || self.renaming_lane.get_untracked().is_some() || wait > 0.0 {
             set_timeout(move || state.reload_board(), Duration::from_millis(wait.max(200.0) as u64));
             return;
         }
@@ -279,6 +336,11 @@ impl State {
             match loaded.await {
                 Ok((lanes, tasks, labels, modules, activity)) => {
                     if state.project_id.get_untracked().as_deref() != Some(project_id.as_str()) {
+                        return;
+                    }
+                    // The name field may have opened while this was loading.
+                    if state.renaming_lane.get_untracked().is_some() {
+                        state.reload_board();
                         return;
                     }
                     state.merge_activity(activity);
@@ -408,9 +470,14 @@ pub fn App() -> impl IntoView {
         let command = event.ctrl_key() || event.meta_key();
         if command && event.key().eq_ignore_ascii_case("k") {
             event.prevent_default();
+            state.menu.set(None);
             state.searching.set(true);
         } else if event.key() == "Escape" {
-            if state.searching.get_untracked() {
+            if state.menu.get_untracked().is_some() {
+                board_menus::close_menu(state, true);
+            } else if state.dialog.get_untracked().is_some() {
+                state.dialog.set(None);
+            } else if state.searching.get_untracked() {
                 state.searching.set(false);
             } else {
                 state.selected.set(None);
@@ -440,6 +507,8 @@ pub fn App() -> impl IntoView {
             <Show when=move || state.searching.get()>
                 <search::SearchPalette />
             </Show>
+            <board_menus::MenuHost />
+            <board_menus::DialogHost />
             {move || state.message.get().map(|message| view! {
                 <div class="toast" role="alert">
                     <span>{message}</span>

@@ -46,6 +46,19 @@ pub enum Status {
 }
 
 impl Status {
+    /// The three types a board lane can count as, in menu order.
+    pub const BOARD: [Status; 3] = [Status::Todo, Status::Doing, Status::Done];
+
+    /// "Backlog", "To Do", "In Progress", "Done".
+    pub fn title(self) -> &'static str {
+        match self {
+            Status::Backlog => "Backlog",
+            Status::Todo => "To Do",
+            Status::Doing => "In Progress",
+            Status::Done => "Done",
+        }
+    }
+
     pub fn word(self) -> &'static str {
         match self {
             Status::Backlog => "backlog",
@@ -327,6 +340,19 @@ pub(crate) mod tests {
             json[name] = value.clone();
         }
         serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn should_title_each_status() {
+        assert_eq!(Status::Backlog.title(), "Backlog");
+        assert_eq!(Status::Todo.title(), "To Do");
+        assert_eq!(Status::Doing.title(), "In Progress");
+        assert_eq!(Status::Done.title(), "Done");
+    }
+
+    #[test]
+    fn should_offer_the_board_statuses_in_menu_order() {
+        assert_eq!(Status::BOARD, [Status::Todo, Status::Doing, Status::Done]);
     }
 
     #[test]
