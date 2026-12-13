@@ -246,7 +246,7 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 .person-section { display: flex; flex-direction: column; gap: 4px; }
 .person-section h3 { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .person-section p { margin: 0; font-size: 13px; }
-.person .row { grid-template-columns: 128px 1fr; background: var(--background); }
+.person .row { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "title" "chips"; align-items: start; background: var(--background); }
 .person header .count-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .count-badge { padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; white-space: nowrap; }
 .count-badge.overdue { color: var(--red); font-weight: 600; border-color: color-mix(in srgb, var(--red) 55%, transparent); }
@@ -276,4 +276,9 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 @media (prefers-reduced-motion: reduce) {
   .drop-slot { transition: none; }
   .card.dragging { transition: none; transform: none; }
+}
+
+/* Narrow screens: list rows stack like the Team page rows. */
+@media (max-width: 600px) {
+  .row { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "title" "chips"; align-items: start; }
 }
