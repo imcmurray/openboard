@@ -6,6 +6,7 @@ mod board_menus;
 mod menu;
 mod panel;
 mod people;
+mod planning;
 mod search;
 mod sidebar;
 
@@ -19,6 +20,8 @@ use leptos::task::spawn_local;
 use serde_json::{Value, json};
 use wasm_bindgen::JsCast;
 
+pub use crate::address::Tab;
+use crate::address::{self, Address};
 use crate::api::{self, ApiError};
 use crate::cues;
 use crate::model::{Label, Lane, Me, Module, Pin, Project, Role, Task, Teammate};
@@ -33,7 +36,7 @@ pub enum Layout {
     List,
 }
 
-/// What the page area shows. The address keeps it: `#me`, `#team`, or a project key.
+/// What the page area shows. The address keeps it: `#me`, `#team`, or a project key and tab.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Project,
@@ -79,7 +82,14 @@ pub struct OpenMenu {
 pub enum Dialog {
     DeleteLane(String),
     DeleteTask(String),
-    NewModule,
+    /// New (None) or edit (Some(module id)).
+    ModuleEditor(Option<String>),
+    DeleteModule(String),
+    /// An archived task, which isn't in `state.tasks`, so its title travels with it.
+    DeleteArchived {
+        id: String,
+        title: String,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -87,6 +97,8 @@ pub struct State {
     pub me: RwSignal<Option<Me>>,
     pub team: RwSignal<Vec<Teammate>>,
     pub page: RwSignal<Page>,
+    /// The project tab shown while the page is a project, and returned to from My work and Team.
+    pub tab: RwSignal<Tab>,
     /// Open items in every project, for My work and Team.
     pub all_tasks: RwSignal<Vec<Task>>,
     pub all_labels: RwSignal<Vec<Label>>,
@@ -147,6 +159,7 @@ impl State {
             me: RwSignal::new(None),
             team: RwSignal::new(Vec::new()),
             page: RwSignal::new(Page::Project),
+            tab: RwSignal::new(Tab::Board),
             all_tasks: RwSignal::new(Vec::new()),
             all_labels: RwSignal::new(Vec::new()),
             activity: RwSignal::new(HashMap::new()),
@@ -288,9 +301,9 @@ impl State {
 
     /// Narrows the board to a module or label (or not at all), and shows it.
     pub fn set_scope(&self, scope: Option<Scope>) {
-        if self.page.get_untracked() != Page::Project {
+        if self.page.get_untracked() != Page::Project || self.tab.get_untracked() != Tab::Board {
             let Some(id) = self.project_id.get_untracked() else { return };
-            self.open_project(id);
+            self.open_project_at(id, Tab::Board);
         }
         replace(self.scope, scope);
     }
@@ -299,7 +312,9 @@ impl State {
     fn open_new_project(&self, project: &Value) {
         let (Some(id), Some(key)) = (project["id"].as_str(), project["key"].as_str()) else { return };
         self.close_popups();
-        set_address(key);
+        let tab = self.tab.get_untracked().kept_on_switch();
+        replace(self.tab, tab);
+        set_address(&address::format(key, tab));
         self.selected.set(None);
         self.filter.set(String::new());
         self.scope.set(None);
@@ -308,10 +323,23 @@ impl State {
         self.reload_projects();
     }
 
-    /// Opens a project's board, with its key in the address.
+    /// Opens a project on the tab last used (Board in place of Archived).
     pub fn open_project(&self, project_id: String) {
+        self.open_project_at(project_id, self.tab.get_untracked().kept_on_switch());
+    }
+
+    /// Opens a tab of the current project.
+    pub fn open_tab(&self, tab: Tab) {
+        if let Some(id) = self.project_id.get_untracked() {
+            self.open_project_at(id, tab);
+        }
+    }
+
+    /// Opens a project's tab, with both in the address.
+    pub fn open_project_at(&self, project_id: String, tab: Tab) {
         self.close_popups();
-        set_address(&self.project_key(&project_id));
+        replace(self.tab, tab);
+        set_address(&address::format(&self.project_key(&project_id), tab));
         if self.page.get_untracked() != Page::Project {
             self.selected.set(None);
             self.page.set(Page::Project);
@@ -356,14 +384,17 @@ impl State {
         self.selected.set(Some(task.data.id.clone()));
     }
 
-    /// Reads the page and project from the address, once, when the page opens.
+    /// Reads the page, project, and tab from the address, once, when the page opens.
     fn read_address(&self) {
         let hash = web_sys::window().and_then(|window| window.location().hash().ok()).unwrap_or_default();
-        match hash.trim_start_matches('#') {
-            "me" => self.page.set(Page::MyWork),
-            "team" => self.page.set(Page::Team),
-            "" => {}
-            key => self.wanted_key.set(Some(key.to_uppercase())),
+        match address::parse(&hash) {
+            Address::MyWork => self.page.set(Page::MyWork),
+            Address::Team => self.page.set(Page::Team),
+            Address::Home => {}
+            Address::Project { key, tab } => {
+                self.wanted_key.set(Some(key));
+                self.tab.set(tab);
+            }
         }
     }
 
@@ -371,18 +402,19 @@ impl State {
     /// `#KEY`), so the page always shows what the address says.
     fn follow_address(&self) {
         let hash = web_sys::window().and_then(|window| window.location().hash().ok()).unwrap_or_default();
-        match hash.trim_start_matches('#') {
-            "me" if self.page.get_untracked() != Page::MyWork => self.open_page(Page::MyWork),
-            "team" if self.page.get_untracked() != Page::Team => self.open_page(Page::Team),
-            "" | "me" | "team" => {}
-            key => {
-                let key = key.to_uppercase();
+        match address::parse(&hash) {
+            Address::MyWork if self.page.get_untracked() != Page::MyWork => self.open_page(Page::MyWork),
+            Address::Team if self.page.get_untracked() != Page::Team => self.open_page(Page::Team),
+            Address::MyWork | Address::Team | Address::Home => {}
+            Address::Project { key, tab } => {
                 let found = self.projects.with_untracked(|projects| {
                     projects.iter().find(|project| project.key == key).map(|project| project.id.clone())
                 });
-                let showing = self.page.get_untracked() == Page::Project && self.project_id.get_untracked() == found;
+                let showing = self.page.get_untracked() == Page::Project
+                    && self.project_id.get_untracked() == found
+                    && self.tab.get_untracked() == tab;
                 if let Some(id) = found.filter(|_| !showing) {
-                    self.open_project(id);
+                    self.open_project_at(id, tab);
                 }
             }
         }
@@ -658,9 +690,15 @@ pub fn App() -> impl IntoView {
                     (true, Page::MyWork, _) => view! { <people::MyWork /> }.into_any(),
                     (true, Page::Team, _) => view! { <people::TeamPage /> }.into_any(),
                     (true, Page::Project, false) => view! { <NoProjects /> }.into_any(),
-                    (true, Page::Project, true) => match state.layout.get() {
-                        Layout::Board => view! { <board::Board /> }.into_any(),
-                        Layout::List => view! { <board::List /> }.into_any(),
+                    (true, Page::Project, true) => match state.tab.get() {
+                        Tab::Board => match state.layout.get() {
+                            Layout::Board => view! { <board::Board /> }.into_any(),
+                            Layout::List => view! { <board::List /> }.into_any(),
+                        },
+                        Tab::Overview => view! { <planning::Overview /> }.into_any(),
+                        Tab::Modules => view! { <planning::ModulesPage /> }.into_any(),
+                        Tab::Labels => view! { <planning::LabelsPage /> }.into_any(),
+                        Tab::Archived => view! { <planning::ArchivedPage /> }.into_any(),
                     },
                 }}
             </main>
@@ -707,6 +745,7 @@ fn Sidebar() -> impl IntoView {
             </nav>
             <div class="space-area">
                 <sidebar::SpaceHeader />
+                <sidebar::ProjectTabs />
                 <sidebar::PinnedSection folded=pinned />
                 <sidebar::ModulesSection folded=modules />
                 <sidebar::LabelsSection folded=labels />
@@ -723,16 +762,27 @@ fn Sidebar() -> impl IntoView {
 #[component]
 fn PageHeader() -> impl IntoView {
     let state = expect_context::<State>();
+    let on_board = move || state.page.get() == Page::Project && state.tab.get() == Tab::Board;
+    let new_module = move || {
+        state.page.get() == Page::Project
+            && state.tab.get() == Tab::Modules
+            && state.project_id.get().is_some()
+            && state.is_admin()
+    };
     view! {
         <header class="page-header">
             <h1>{move || match state.page.get() {
-                Page::Project => state.project().map(|project| project.name).unwrap_or_default(),
+                Page::Project => match state.project() {
+                    Some(project) if state.tab.get() == Tab::Archived => format!("Archived in {}", project.name),
+                    Some(project) => project.name,
+                    None => String::new(),
+                },
                 Page::MyWork => "My work".to_string(),
                 Page::Team => "Team".to_string(),
             }}</h1>
-            {move || (state.page.get() == Page::Project).then(|| view! { <ScopeChip /> })}
+            {move || on_board().then(|| view! { <ScopeChip /> })}
             <div class="tools">
-                <Show when=move || state.page.get() == Page::Project>
+                <Show when=on_board>
                 <input
                     class="filter"
                     type="search"
@@ -748,19 +798,28 @@ fn PageHeader() -> impl IntoView {
                     title="Show only items assigned to you"
                     on:click=move |_| state.only_mine.update(|only| *only = !*only)
                 >"Mine"</button>
-                <div class="segmented" role="tablist">
+                <div class="segmented" role="group" aria-label="Layout">
                     <button
-                        role="tab"
+                        type="button"
                         class:active=move || state.layout.get() == Layout::Board
+                        aria-pressed=move || (state.layout.get() == Layout::Board).to_string()
                         on:click=move |_| state.layout.set(Layout::Board)
                     >"Board"</button>
                     <button
-                        role="tab"
+                        type="button"
                         class:active=move || state.layout.get() == Layout::List
+                        aria-pressed=move || (state.layout.get() == Layout::List).to_string()
                         on:click=move |_| state.layout.set(Layout::List)
                     >"List"</button>
                 </div>
                 </Show>
+                {move || new_module().then(|| view! {
+                    <button
+                        type="button"
+                        class="button primary"
+                        on:click=move |_| state.dialog.set(Some(Dialog::ModuleEditor(None)))
+                    >"New Module"</button>
+                })}
                 <button class="button" title="Search all projects (Ctrl K)" on:click=move |_| state.searching.set(true)>
                     "Search"<kbd>"Ctrl K"</kbd>
                 </button>

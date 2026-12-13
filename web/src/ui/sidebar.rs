@@ -13,7 +13,8 @@ use wasm_bindgen::{JsCast, JsValue};
 
 use super::board::{context_anchor, event_element, inside};
 use super::board_menus::open_menu;
-use super::{MenuKind, State};
+use super::{MenuKind, Page, State, Tab};
+use crate::address::tab_key;
 use crate::api;
 use crate::icons::{ProjectIcon, project_icon};
 use crate::menu::{Anchor, Rect, Step, place, step};
@@ -96,6 +97,63 @@ pub fn SpaceHeader() -> impl IntoView {
                         }
                     }
                 ><svg class="lane-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="12.5" cy="8" r="1.3" /></svg></button>
+            </div>
+        </Show>
+    }
+}
+
+/// A tab's `data-tab` attribute: its slug, `board` for Board.
+fn tab_name(tab: Tab) -> &'static str {
+    tab.slug().unwrap_or("board")
+}
+
+fn focus_tab(tab: Tab) {
+    let selector = format!(".project-tabs [data-tab=\"{}\"]", tab_name(tab));
+    let button = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.query_selector(&selector).ok().flatten())
+        .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok());
+    if let Some(button) = button {
+        let _ = button.focus();
+    }
+}
+
+/// The current project's pages: Overview, Board, Modules, Labels.
+#[component]
+pub fn ProjectTabs() -> impl IntoView {
+    let state = expect_context::<State>();
+    let has_project = Memo::new(move |_| state.project().is_some());
+    let current = Memo::new(move |_| (state.page.get() == Page::Project).then(|| state.tab.get()));
+    let keydown = move |event: web_sys::KeyboardEvent| {
+        // Alt+Shift+Arrow is the project switch.
+        if event.alt_key() || event.ctrl_key() || event.meta_key() {
+            return;
+        }
+        let Some(tab) = tab_key(current.get_untracked(), &event.key()) else { return };
+        event.prevent_default();
+        state.open_tab(tab);
+        focus_tab(tab);
+    };
+    view! {
+        <Show when=move || has_project.get()>
+            <div class="project-tabs" role="tablist" aria-label="Project" on:keydown=keydown>
+                {Tab::SHOWN.into_iter().map(|tab| {
+                    let selected = move || current.get() == Some(tab);
+                    // One tab takes the Tab key: the selected one, or Board when none is.
+                    let reachable = move || {
+                        tab == current.get().filter(|current| Tab::SHOWN.contains(current)).unwrap_or(Tab::Board)
+                    };
+                    view! {
+                        <button
+                            type="button"
+                            role="tab"
+                            data-tab=tab_name(tab)
+                            aria-selected=move || selected().to_string()
+                            tabindex=move || if reachable() { "0" } else { "-1" }
+                            on:click=move |_| state.open_tab(tab)
+                        >{tab.title()}</button>
+                    }
+                }).collect_view()}
             </div>
         </Show>
     }

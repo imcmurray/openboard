@@ -403,6 +403,62 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
   .row { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "title" "chips"; align-items: start; }
 }
 
+/* Project tabs, under the space header. They wrap rather than cut a label. */
+.project-tabs { display: flex; flex-wrap: wrap; gap: 2px; min-width: 0; margin-top: -8px; }
+.project-tabs button { flex: 1 0 auto; min-height: 28px; padding: 0 4px; border: 0; border-radius: 8px; background: none; color: color-mix(in srgb, var(--muted) 80%, var(--text)); font-size: 12px; white-space: nowrap; cursor: pointer; }
+.project-tabs button:hover { background: color-mix(in srgb, var(--surface) 50%, transparent); color: var(--text); }
+.project-tabs button[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); font-weight: 600; }
+.project-tabs button:focus-visible { outline-offset: -2px; }
+
+/* Overview, Modules, Labels, Archived: one scrolling page each. */
+.plan-page { display: flex; flex-direction: column; gap: 16px; flex: 1; min-height: 0; padding: 0 24px 24px; overflow: hidden auto; }
+.plan-page > * { flex: none; }
+.plan-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 16px; align-items: start; }
+.stat-tiles { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 16px; }
+.stat-tile, .plan-card { display: flex; flex-direction: column; min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface-raised); box-shadow: var(--shadow); }
+.stat-tile { gap: 4px; }
+.stat-label { color: var(--muted); }
+.stat-value { font-size: 24px; font-weight: 700; font-variant-numeric: tabular-nums; }
+.plan-card { gap: 12px; }
+.plan-card h2 { min-width: 0; font-size: 15px; overflow-wrap: anywhere; }
+.plan-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.plan-description { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+.plan-note { margin: 0; }
+.plan-figures { display: flex; justify-content: space-between; gap: 8px; margin: 0; color: var(--muted); font-variant-numeric: tabular-nums; }
+.plan-count { font-variant-numeric: tabular-nums; }
+.plan-actions { display: flex; flex-wrap: wrap; gap: 8px; }
+.progress-bar { display: block; flex: none; height: 8px; overflow: hidden; border-radius: 999px; background: var(--border); }
+.progress-fill { display: block; height: 100%; background: var(--chip-color, var(--accent)); }
+.legend { display: flex; flex-wrap: wrap; gap: 4px 16px; margin: 0; padding: 0; list-style: none; font-variant-numeric: tabular-nums; }
+.legend li { display: inline-flex; align-items: center; gap: 6px; }
+.legend-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--status); }
+.plan-row { display: flex; align-items: center; gap: 8px; width: 100%; min-width: 0; min-height: 36px; padding: 4px 8px; border: 1px solid transparent; border-radius: 8px; background: var(--background); text-align: left; cursor: pointer; }
+.plan-row:hover { border-color: var(--border); }
+.plan-row .task-id { flex: none; }
+.plan-title { flex: 1; min-width: 0; overflow-wrap: anywhere; }
+.plan-due { flex: none; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+.plan-due.overdue { color: var(--red); font-weight: 600; }
+.progress-line { flex-wrap: wrap; padding-bottom: 8px; }
+.progress-line .progress-bar { flex: 1 0 100%; }
+.archived-list { display: flex; flex-direction: column; gap: 8px; margin: 0; padding: 0; list-style: none; }
+.archived-row { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-raised); box-shadow: var(--shadow); }
+.archived-title { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.archived-when { font-size: 12px; white-space: nowrap; }
+.archived-row .plan-actions { margin-left: auto; }
+.button:disabled { opacity: 0.55; cursor: default; }
+.dialog textarea.dialog-input { min-height: 88px; padding: 8px; resize: vertical; }
+@media (max-width: 900px) {
+  .project-tabs button { min-height: 40px; }
+  .plan-page { padding-left: 16px; padding-right: 16px; }
+}
+@media (max-width: 699px) {
+  .plan-grid { grid-template-columns: minmax(0, 1fr); }
+  .stat-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+
 /* Small sidebar text reads a little stronger than --muted on the sunken sidebar. */
 .section-title button, .row-count, .pin-row .task-id { color: color-mix(in srgb, var(--muted) 80%, var(--text)); }
 .section-title button:hover { color: var(--text); }
+
+.stat-value.alert { color: var(--red); }
+@media (max-width: 900px) { .project-tabs button { min-height: 44px; } }
