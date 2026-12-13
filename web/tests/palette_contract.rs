@@ -285,6 +285,7 @@ fn context(admin: bool) -> Context {
         team: vec!["Ian".to_string(), "Sam Lee".to_string()],
         appearance: Appearance { surface: Surface::Glass, scheme: Scheme::System },
         item: Some(open_item()),
+        sidebar_hidden: false,
     }
 }
 
@@ -308,6 +309,7 @@ fn should_list_every_admin_command_in_order_with_its_action() {
     let wanted = [
         ("New Work Item…", Action::NewWorkItem),
         ("New Project…", Action::NewProject),
+        ("Go to Home", Action::Home),
         ("Go to My work", Action::MyWork),
         ("Go to Team", Action::Team),
         ("All Projects…", Action::AllProjects),
@@ -325,6 +327,8 @@ fn should_list_every_admin_command_in_order_with_its_action() {
         ("Export Openboard", Action::Export(p1())),
         ("Switch to Website", Action::SwitchTo("p2".to_string())),
         ("Mark OB-12 as Done", Action::MarkDone { task_id: id(), lane_id: "l3".to_string() }),
+        ("Move OB-12 to Next Lane", move_to("l2")),
+        ("Move OB-12 to Previous Lane", move_to("l0")),
         ("Move OB-12 to Backlog", move_to("l0")),
         ("Move OB-12 to In Progress", move_to("l2")),
         ("Move OB-12 to Done", move_to("l3")),
@@ -334,6 +338,7 @@ fn should_list_every_admin_command_in_order_with_its_action() {
         ("Set OB-12 Priority to Urgent", priority(Priority::Urgent)),
         ("Assign OB-12 to Sam Lee", Action::Assign { task_id: id(), name: "Sam Lee".to_string() }),
         ("Unassign OB-12", Action::Unassign(id())),
+        ("Rename OB-12", Action::Rename(id())),
         ("Copy OB-12", Action::CopyId("OB-12".to_string())),
         ("Archive OB-12", Action::Archive(id())),
         ("Pin OB-12", Action::Pin(id())),
@@ -341,6 +346,8 @@ fn should_list_every_admin_command_in_order_with_its_action() {
         ("Use Solid", Action::Surface(Surface::Solid)),
         ("Theme: Light", Action::Scheme(Scheme::Light)),
         ("Theme: Dark", Action::Scheme(Scheme::Dark)),
+        ("Hide Sidebar", Action::ToggleSidebar),
+        ("Keyboard Shortcuts", Action::Shortcuts),
     ];
     let got: Vec<(&str, Action)> = all.iter().map(|c| (c.title.as_str(), c.action.clone())).collect();
     assert_eq!(got, wanted);
@@ -350,7 +357,9 @@ fn should_list_every_admin_command_in_order_with_its_action() {
 fn should_leave_admin_commands_out_for_a_member() {
     let member = available(&context(false));
 
-    let only = "New Project…|Project Settings for |Edit Theme of |Rename |New Module in |Export |Pin |Unpin |Delete ";
+    // Members rename work items, but not projects.
+    let only =
+        "New Project…|Project Settings for |Edit Theme of |Rename Openboard|New Module in |Export |Pin |Unpin |Delete ";
     for start in only.split('|') {
         assert!(!titles(&member).iter().any(|title| title.starts_with(start)), "{start}");
     }
@@ -445,7 +454,8 @@ fn should_leave_out_the_appearance_in_effect() {
     let all = available(&solid);
 
     let got = titles(&all);
-    assert!(got.ends_with(&["Use Glass", "Theme: System", "Theme: Light"]), "{got:?}");
+    let last = ["Use Glass", "Theme: System", "Theme: Light", "Hide Sidebar", "Keyboard Shortcuts"];
+    assert!(got.ends_with(&last), "{got:?}");
     assert!(!got.contains(&"Use Solid") && !got.contains(&"Theme: Dark"));
 }
 

@@ -5,6 +5,13 @@ use crate::appearance::{Appearance, Scheme, Surface};
 use crate::filters::priority_name;
 use crate::model::{Lane, Priority, Status};
 
+/// Which way along the lanes.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Step {
+    Next,
+    Previous,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ProjectRef {
     pub id: String,
@@ -45,6 +52,8 @@ pub struct Context {
     pub team: Vec<String>,
     pub appearance: Appearance,
     pub item: Option<OpenItem>,
+    /// Whether the sidebar is hidden (picks "Hide Sidebar" or "Show Sidebar").
+    pub sidebar_hidden: bool,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -88,6 +97,11 @@ pub enum Action {
     Pin(String),
     Unpin(String),
     Delete(String),
+    Home,
+    /// Task id.
+    Rename(String),
+    ToggleSidebar,
+    Shortcuts,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -105,19 +119,41 @@ fn command(title: impl Into<String>, keywords: impl Into<String>, action: Action
     Command { title: title.into(), keywords: keywords.into(), shortcut: None, action }
 }
 
+/// A command that also has a keyboard shortcut.
+fn keyed(shortcut: &'static str, title: impl Into<String>, keywords: impl Into<String>, action: Action) -> Command {
+    Command { shortcut: Some(shortcut), ..command(title, keywords, action) }
+}
+
+/// The lane after/before `item.lane_id` in `item.lanes` (already in board order); None at the ends,
+/// when the lane isn't in the list, or when the list is empty.
+pub fn next_lane(item: &OpenItem, step: Step) -> Option<String> {
+    let at = item.lanes.iter().position(|lane| lane.id == item.lane_id)?;
+    let to = match step {
+        Step::Next => at + 1,
+        Step::Previous => at.checked_sub(1)?,
+    };
+    item.lanes.get(to).map(|lane| lane.id.clone())
+}
+
+/// The first Done lane in `item.lanes`, unless the item is already Done.
+pub fn done_lane(item: &OpenItem) -> Option<String> {
+    let done = item.lanes.iter().find(|lane| lane.status == Status::Done);
+    done.filter(|_| item.status != Status::Done).map(|lane| lane.id.clone())
+}
+
 /// Every command that fits this role and context.
 pub fn available(context: &Context) -> Vec<Command> {
     let mut commands = Vec::new();
     if !context.projects.is_empty() {
-        let new_item = command("New Work Item…", "create add task issue", Action::NewWorkItem);
-        commands.push(Command { shortcut: Some("N"), ..new_item });
+        commands.push(keyed("N", "New Work Item…", "create add task issue", Action::NewWorkItem));
     }
     if context.admin {
         commands.push(command("New Project…", "create add space", Action::NewProject));
     }
-    commands.push(command("Go to My work", "home mine", Action::MyWork));
-    commands.push(command("Go to Team", "people", Action::Team));
-    commands.push(command("All Projects…", "list switch go projects", Action::AllProjects));
+    commands.push(keyed("G H", "Go to Home", "start dashboard greeting", Action::Home));
+    commands.push(keyed("G M", "Go to My work", "home mine", Action::MyWork));
+    commands.push(keyed("G T", "Go to Team", "people", Action::Team));
+    commands.push(keyed("P", "All Projects…", "list switch go projects", Action::AllProjects));
     if let Some(project) = &context.project_page {
         project_commands(project, context.admin, &mut commands);
     }
@@ -137,19 +173,31 @@ pub fn available(context: &Context) -> Vec<Command> {
         let title = format!("Theme: {}", scheme.title());
         commands.push(command(title, "appearance scheme mode", Action::Scheme(scheme)));
     }
+    let sidebar = if context.sidebar_hidden { "Show Sidebar" } else { "Hide Sidebar" };
+    commands.push(keyed("\\", sidebar, "toggle navigation panel", Action::ToggleSidebar));
+    commands.push(keyed("?", "Keyboard Shortcuts", "keys help hotkeys", Action::Shortcuts));
     commands
 }
 
 /// The commands of a project's page. Each also matches on the project's name.
 fn project_commands(project: &ProjectRef, admin: bool, commands: &mut Vec<Command>) {
     let name = &project.name;
+    for tab in Tab::SHOWN {
+        let go = command(format!("Go to {}", tab.title()), format!(" {name}"), Action::OpenTab(tab));
+        let shortcut = match tab {
+            Tab::Overview => Some("1"),
+            Tab::Board => Some("2"),
+            Tab::Modules => Some("3"),
+            Tab::Labels => Some("4"),
+            Tab::Archived => None,
+        };
+        commands.push(Command { shortcut, ..go });
+    }
+    let archived = format!("Archived Items in {name}");
+    commands.push(keyed("G A", archived, format!("restore archive {name}"), Action::OpenTab(Tab::Archived)));
     let mut add = |title: String, keywords: &str, action: Action| {
         commands.push(command(title, format!("{keywords} {name}"), action));
     };
-    for tab in Tab::SHOWN {
-        add(format!("Go to {}", tab.title()), "", Action::OpenTab(tab));
-    }
-    add(format!("Archived Items in {name}"), "restore archive", Action::OpenTab(Tab::Archived));
     add("Show as Board".to_string(), "view layout", Action::ShowAs(ShowAs::Board));
     add("Show as List".to_string(), "view layout", Action::ShowAs(ShowAs::List));
     if admin {
@@ -166,10 +214,17 @@ fn project_commands(project: &ProjectRef, admin: bool, commands: &mut Vec<Comman
 fn item_commands(item: &OpenItem, team: &[String], admin: bool, commands: &mut Vec<Command>) {
     let id = &item.shown_id;
     let task_id = || item.task_id.clone();
-    let done = item.lanes.iter().find(|lane| lane.status == Status::Done);
-    if let Some(lane) = done.filter(|_| item.status != Status::Done) {
-        let action = Action::MarkDone { task_id: task_id(), lane_id: lane.id.clone() };
-        commands.push(command(format!("Mark {id} as Done"), "complete finish close", action));
+    if let Some(lane_id) = done_lane(item) {
+        let action = Action::MarkDone { task_id: task_id(), lane_id };
+        commands.push(keyed("Ctrl+Enter", format!("Mark {id} as Done"), "complete finish close", action));
+    }
+    let steps = [(Step::Next, "]", "Next", "forward"), (Step::Previous, "[", "Previous", "back")];
+    for (step, shortcut, word, keyword) in steps {
+        if let Some(lane_id) = next_lane(item, step) {
+            let action = Action::MoveTo { task_id: task_id(), lane_id };
+            let title = format!("Move {id} to {word} Lane");
+            commands.push(keyed(shortcut, title, format!("status lane {keyword}"), action));
+        }
     }
     for lane in item.lanes.iter().filter(|lane| lane.id != item.lane_id) {
         let action = Action::MoveTo { task_id: task_id(), lane_id: lane.id.clone() };
@@ -186,6 +241,7 @@ fn item_commands(item: &OpenItem, team: &[String], admin: bool, commands: &mut V
     if !item.assignee.is_empty() {
         commands.push(command(format!("Unassign {id}"), "assignee nobody", Action::Unassign(task_id())));
     }
+    commands.push(keyed("R", format!("Rename {id}"), "title edit", Action::Rename(task_id())));
     commands.push(command(format!("Copy {id}"), "id clipboard", Action::CopyId(id.clone())));
     commands.push(command(format!("Archive {id}"), "hide remove task", Action::Archive(task_id())));
     if admin {

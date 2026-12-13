@@ -119,7 +119,7 @@ pub fn Overview() -> impl IntoView {
 
 /// A task that opens in the panel; with `due`, its due date too.
 #[component]
-fn TaskLine(task: Task, #[prop(optional)] due: bool) -> impl IntoView {
+pub(super) fn TaskLine(task: Task, #[prop(optional)] due: bool) -> impl IntoView {
     let state = expect_context::<State>();
     let shown = task.display_id(&state.project_key(&task.data.project_id));
     let title = task.data.title.clone();
@@ -368,12 +368,16 @@ fn ArchivedRow(task: Task, rows: RwSignal<Option<Vec<Task>>>) -> impl IntoView {
     }
 }
 
-/// How far along something is, in the project's color.
+/// How far along something is, in `color` or else the current project's color.
 #[component]
-fn ProgressBar(#[prop(into)] percent: Signal<u32>, #[prop(into)] label: String) -> impl IntoView {
+pub(super) fn ProgressBar(
+    #[prop(into)] percent: Signal<u32>,
+    #[prop(into)] label: String,
+    #[prop(optional_no_strip)] color: Option<String>,
+) -> impl IntoView {
     let state = expect_context::<State>();
-    let class = move || match state.project() {
-        Some(project) => format!("progress-bar color-{}", project.color),
+    let class = move || match color.clone().or_else(|| state.project().map(|project| project.color)) {
+        Some(color) => format!("progress-bar color-{color}"),
         None => "progress-bar".to_string(),
     };
     view! {

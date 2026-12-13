@@ -3,6 +3,8 @@
 
 mod board;
 mod board_menus;
+mod home;
+mod keys;
 mod menu;
 mod new_item;
 mod panel;
@@ -19,7 +21,7 @@ use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Value, json};
-use wasm_bindgen::JsCast;
+use wasm_bindgen::{JsCast, JsValue};
 
 pub use crate::address::Tab;
 use crate::address::{self, Address};
@@ -29,6 +31,7 @@ use crate::cues;
 use crate::display::{DISPLAY_KEY, Display};
 use crate::filters::{self, Filters};
 use crate::model::{Label, Lane, Me, Module, Pin, Project, Role, Task, Teammate};
+use crate::shortcuts::{self, Press, SIDEBAR_KEY, Sequence, Situation};
 use crate::spaces::{self, Direction, Scope};
 use crate::theme::{self, SpaceTheme, ThemeDraft};
 
@@ -41,9 +44,11 @@ pub enum Layout {
     List,
 }
 
-/// What the page area shows. The address keeps it: `#me`, `#team`, or a project key and tab.
+/// What the page area shows. The address keeps it: no fragment for Home, `#me`, `#team`, or a
+/// project key and tab.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
+    Home,
     Project,
     MyWork,
     Team,
@@ -52,6 +57,7 @@ pub enum Page {
 impl Page {
     fn hash(self) -> Option<&'static str> {
         match self {
+            Page::Home => Some(""),
             Page::Project => None,
             Page::MyWork => Some("me"),
             Page::Team => Some("team"),
@@ -62,6 +68,18 @@ impl Page {
 fn set_address(hash: &str) {
     if let Some(window) = web_sys::window() {
         let _ = window.location().set_hash(hash);
+    }
+}
+
+/// Removes the fragment with `history.pushState`, when the location has one. No `hashchange` fires.
+fn clear_address() {
+    let Some(window) = web_sys::window() else { return };
+    let location = window.location();
+    if location.hash().unwrap_or_default().is_empty() {
+        return;
+    }
+    if let (Ok(path), Ok(search), Ok(history)) = (location.pathname(), location.search(), window.history()) {
+        let _ = history.push_state_with_url(&JsValue::NULL, "", Some(&format!("{path}{search}")));
     }
 }
 
@@ -107,6 +125,8 @@ pub enum Dialog {
     ThemeEditor(String),
     /// The New Work Item form.
     NewWorkItem,
+    /// The list of keyboard shortcuts.
+    Shortcuts,
 }
 
 #[derive(Clone, Copy)]
@@ -166,6 +186,10 @@ pub struct State {
     pub dialog: RwSignal<Option<Dialog>>,
     /// The lane whose name field is open.
     pub renaming_lane: RwSignal<Option<String>>,
+    /// Whether the sidebar is hidden, as this browser last chose.
+    pub sidebar_hidden: RwSignal<bool>,
+    /// Bumped to rename the open item, so the panel shows the tab with its Title.
+    rename_asked: RwSignal<u64>,
     pub dragging: RwSignal<Option<String>>,
     /// Where the dragged card would land; `None` when nowhere new.
     pub drop_target: RwSignal<Option<crate::board::Target>>,
@@ -189,7 +213,7 @@ impl State {
         Self {
             me: RwSignal::new(None),
             team: RwSignal::new(Vec::new()),
-            page: RwSignal::new(Page::Project),
+            page: RwSignal::new(Page::Home),
             tab: RwSignal::new(Tab::Board),
             all_tasks: RwSignal::new(Vec::new()),
             all_labels: RwSignal::new(Vec::new()),
@@ -223,6 +247,8 @@ impl State {
             menu: RwSignal::new(None),
             dialog: RwSignal::new(None),
             renaming_lane: RwSignal::new(None),
+            sidebar_hidden: RwSignal::new(stored_sidebar_hidden()),
+            rename_asked: RwSignal::new(0),
             dragging: RwSignal::new(None),
             drop_target: RwSignal::new(None),
             drop_person: RwSignal::new(None),
@@ -339,6 +365,35 @@ impl State {
         replace(self.dialog, Some(Dialog::NewWorkItem));
     }
 
+    /// Opens the Ctrl K palette.
+    fn open_search(&self) {
+        self.menu.set(None);
+        replace(self.project_list, false);
+        self.searching.set(true);
+        // A palette not yet drawn focuses itself.
+        search::focus_input();
+    }
+
+    /// Sets and stores the sidebar choice. Hiding closes the All projects list, which is in it.
+    pub fn set_sidebar_hidden(&self, hidden: bool) {
+        if hidden {
+            replace(self.project_list, false);
+        }
+        replace(self.sidebar_hidden, hidden);
+        if let Some(storage) = sidebar::storage() {
+            let _ = storage.set_item(SIDEBAR_KEY, shortcuts::sidebar_to_stored(hidden));
+        }
+    }
+
+    /// Shows the sidebar if hidden, closes any menu, and opens the All projects list.
+    pub fn open_all_projects(&self) {
+        if self.sidebar_hidden.get_untracked() {
+            self.set_sidebar_hidden(false);
+        }
+        self.menu.set(None);
+        replace(self.project_list, true);
+    }
+
     /// Closes what belongs to the page being left.
     fn close_popups(&self) {
         self.menu.set(None);
@@ -427,11 +482,14 @@ impl State {
         self.use_project(project_id);
     }
 
-    /// Opens My work or Team.
+    /// Opens Home, My work or Team.
     pub fn open_page(&self, page: Page) {
         self.close_popups();
-        if let Some(hash) = page.hash() {
-            set_address(hash);
+        match page.hash() {
+            // Home's address has no `#` at all.
+            Some("") => clear_address(),
+            Some(hash) => set_address(hash),
+            None => {}
         }
         self.selected.set(None);
         self.page.set(page);
@@ -472,8 +530,9 @@ impl State {
         match address::parse(&hash) {
             Address::MyWork => self.page.set(Page::MyWork),
             Address::Team => self.page.set(Page::Team),
-            Address::Home => {}
+            Address::Home => self.page.set(Page::Home),
             Address::Project { key, tab } => {
+                self.page.set(Page::Project);
                 self.wanted_key.set(Some(key));
                 self.tab.set(tab);
             }
@@ -487,6 +546,7 @@ impl State {
         match address::parse(&hash) {
             Address::MyWork if self.page.get_untracked() != Page::MyWork => self.open_page(Page::MyWork),
             Address::Team if self.page.get_untracked() != Page::Team => self.open_page(Page::Team),
+            Address::Home if self.page.get_untracked() != Page::Home => self.open_page(Page::Home),
             Address::MyWork | Address::Team | Address::Home => {}
             Address::Project { key, tab } => {
                 let found = self.projects.with_untracked(|projects| {
@@ -703,6 +763,40 @@ fn typing_in(event: &web_sys::Event) -> bool {
     target.is_some_and(|target| target.closest(fields).ok().flatten().is_some())
 }
 
+/// Whether a key press went to something inside the task panel.
+fn in_panel(event: &web_sys::Event) -> bool {
+    let target = event.target().and_then(|target| target.dyn_into::<web_sys::Element>().ok());
+    target.is_some_and(|target| target.closest(".panel").ok().flatten().is_some())
+}
+
+/// What the page is doing as a key press arrives, for the shortcuts.
+fn situation(state: State, event: &web_sys::KeyboardEvent) -> Situation {
+    let page = state.page.get_untracked();
+    Situation {
+        typing: typing_in(event),
+        in_panel: in_panel(event),
+        handled: event.default_prevented(),
+        busy: state.menu.with_untracked(Option::is_some)
+            || state.dialog.with_untracked(Option::is_some)
+            || state.searching.get_untracked()
+            || state.project_list.get_untracked()
+            || state.adding_project.get_untracked()
+            || state.renaming_project.get_untracked()
+            || state.renaming_lane.with_untracked(Option::is_some),
+        signed_in: state.me.with_untracked(Option::is_some),
+        has_projects: !state.projects.with_untracked(Vec::is_empty),
+        project_page: page == Page::Project,
+        has_project: state.project_id.with_untracked(Option::is_some),
+        item_open: state.selected.get_untracked().is_some_and(|id| state.find_task(&id).is_some()),
+    }
+}
+
+/// Whether the sidebar starts hidden; shown when storage can't be read.
+fn stored_sidebar_hidden() -> bool {
+    let stored = sidebar::storage().and_then(|storage| storage.get_item(SIDEBAR_KEY).ok().flatten());
+    shortcuts::sidebar_hidden_from_stored(stored.as_deref())
+}
+
 /// Puts focus back on the All projects button.
 fn focus_all_projects() {
     let button = web_sys::window()
@@ -820,22 +914,23 @@ pub fn App() -> impl IntoView {
     });
 
     let _address = window_event_listener(ev::hashchange, move |_| state.follow_address());
+    // Back and Forward to Home, whose address has no fragment, may change no hash.
+    let _history = window_event_listener(ev::popstate, move |_| state.follow_address());
 
+    let sequence = StoredValue::new(Sequence::default());
     let _keys = window_event_listener(ev::keydown, move |event| {
         let command = event.ctrl_key() || event.meta_key();
         if command && event.key().eq_ignore_ascii_case("k") {
+            sequence.set_value(Sequence::default());
             event.prevent_default();
-            state.menu.set(None);
-            replace(state.project_list, false);
-            state.searching.set(true);
-            // A palette not yet drawn focuses itself.
-            search::focus_input();
+            state.open_search();
         } else if event.alt_key() && event.shift_key() && !command {
             let direction = match event.key().as_str() {
                 "ArrowLeft" => Direction::Previous,
                 "ArrowRight" => Direction::Next,
                 _ => return,
             };
+            sequence.set_value(Sequence::default());
             if typing_in(&event) || state.searching.get_untracked() || state.dialog.get_untracked().is_some() {
                 return;
             }
@@ -843,20 +938,8 @@ pub fn App() -> impl IntoView {
             state.menu.set(None);
             replace(state.project_list, false);
             state.step_project(direction);
-        } else if !command && !event.alt_key() && event.key().eq_ignore_ascii_case("n") {
-            let busy = typing_in(&event)
-                || state.menu.with_untracked(Option::is_some)
-                || state.dialog.with_untracked(Option::is_some)
-                || state.searching.get_untracked()
-                || state.project_list.get_untracked()
-                || state.adding_project.get_untracked();
-            if busy || state.me.with_untracked(Option::is_none) || state.projects.with_untracked(Vec::is_empty) {
-                return;
-            }
-            // Or the "n" would be typed into the Title field.
-            event.prevent_default();
-            state.open_new_work_item();
         } else if event.key() == "Escape" {
+            sequence.set_value(Sequence::default());
             if state.menu.get_untracked().is_some() {
                 board_menus::close_menu(state, true);
             } else if state.project_list.get_untracked() {
@@ -869,17 +952,41 @@ pub fn App() -> impl IntoView {
             } else {
                 state.selected.set(None);
             }
+        } else {
+            let press = Press {
+                key: event.key(),
+                ctrl: event.ctrl_key(),
+                meta: event.meta_key(),
+                alt: event.alt_key(),
+                shift: event.shift_key(),
+            };
+            let situation = situation(state, &event);
+            let now = js_sys::Date::now();
+            let shortcut =
+                sequence.try_update_value(|sequence| shortcuts::decide(&press, &situation, sequence, now)).flatten();
+            if let Some(shortcut) = shortcut {
+                // Or the key would be typed into the field it opens.
+                event.prevent_default();
+                keys::dispatch(state, shortcut);
+            }
         }
     });
 
     view! {
-        <div class="shell" style=move || theme.with(theme::css_variables)>
+        <div
+            class="shell"
+            class:sidebar-hidden=move || state.sidebar_hidden.get()
+            style=move || theme.with(theme::css_variables)
+        >
             <Sidebar />
             // The palette acts as a modal: hide what is behind it from focus and assistive technology.
             <main class="page" aria-hidden=move || state.searching.get().then_some("true") inert=move || state.searching.get()>
                 <PageHeader />
-                {move || match (state.me.get().is_some(), state.page.get(), state.project_id.get().is_some()) {
+                // Other pages don't follow the current project, so opening an item from another one
+                // leaves them, and their scroll, as they were.
+                {move || match (state.me.get().is_some(), state.page.get(), state.page.get() == Page::Project && state.project_id.get().is_some()) {
                     (false, _, _) => view! { <p class="empty">"Loading…"</p> }.into_any(),
+                    (true, Page::Home, _) => view! { <home::Home /> }.into_any(),
                     (true, Page::MyWork, _) => view! { <people::MyWork /> }.into_any(),
                     (true, Page::Team, _) => view! { <people::TeamPage /> }.into_any(),
                     (true, Page::Project, false) => view! { <NoProjects /> }.into_any(),
@@ -927,6 +1034,10 @@ fn Sidebar() -> impl IntoView {
         <aside class="sidebar" node_ref=node data-space-mode=move || mode.get().word() aria-hidden=move || state.searching.get().then_some("true") inert=move || state.searching.get()>
             <div class="brand">"OpenBoard"</div>
             <nav class="views" aria-label="People">
+                <button class="project" class:selected=move || state.page.get() == Page::Home on:click=move |_| state.open_page(Page::Home)>
+                    <span class="view-icon" aria-hidden="true">"⌂"</span>
+                    <span class="project-name">"Home"</span>
+                </button>
                 <button class="project" class:selected=move || state.page.get() == Page::MyWork on:click=move |_| state.open_page(Page::MyWork)>
                     <span class="view-icon" aria-hidden="true">"◉"</span>
                     <span class="project-name">"My work"</span>
@@ -967,15 +1078,32 @@ fn PageHeader() -> impl IntoView {
     };
     view! {
         <header class="page-header">
-            <h1>{move || match state.page.get() {
-                Page::Project => match state.project() {
-                    Some(project) if state.tab.get() == Tab::Archived => format!("Archived in {}", project.name),
-                    Some(project) => project.name,
-                    None => String::new(),
-                },
-                Page::MyWork => "My work".to_string(),
-                Page::Team => "Team".to_string(),
-            }}</h1>
+            {move || state.sidebar_hidden.get().then(|| view! {
+                <button
+                    type="button"
+                    class="button show-sidebar"
+                    aria-label="Show sidebar"
+                    title="Show sidebar (\\)"
+                    on:click=move |_| state.set_sidebar_hidden(false)
+                >
+                    <svg class="lane-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 4h10M3 8h10M3 12h10" /></svg>
+                </button>
+            })}
+            <div class="page-title">
+                <h1>{move || match state.page.get() {
+                    Page::Home => crate::home::greeting(js_sys::Date::new_0().get_hours()).to_string(),
+                    Page::Project => match state.project() {
+                        Some(project) if state.tab.get() == Tab::Archived => format!("Archived in {}", project.name),
+                        Some(project) => project.name,
+                        None => String::new(),
+                    },
+                    Page::MyWork => "My work".to_string(),
+                    Page::Team => "Team".to_string(),
+                }}</h1>
+                {move || (state.page.get() == Page::Home).then(|| view! {
+                    <p class="muted page-date">{crate::home::full_date(&today())}</p>
+                })}
+            </div>
             {move || on_board().then(|| view! { <ScopeChip /> <FilterChips /> })}
             <div class="tools">
                 <Show when=on_board>
