@@ -6,10 +6,14 @@ use serde_json::json;
 
 use super::board_menus::open_menu;
 use super::{MenuKind, State, today};
-use crate::board::{Column, Target, apply_move, columns, drop_index, is_noop, matches};
+use crate::board::{
+    Column, LabelDisplay, Target, apply_move, collapsed_label_text, columns, drop_index, is_noop, label_display,
+    matches,
+};
 use crate::cues::{DueState, due_state, stale_days};
+use crate::glyphs::{self, PriorityGlyph, StatusGlyph};
 use crate::menu::{Anchor, Rect};
-use crate::model::{Label, Priority, Task};
+use crate::model::{Kind, Label, Priority, Status, Task};
 use crate::spaces::in_scope;
 use crate::team::initials;
 
@@ -145,6 +149,7 @@ fn Lane(column: Column) -> impl IntoView {
         column.tasks.iter().skip(1).map(|task| Some(task.data.id.clone())).chain([None]).collect();
     let adding = RwSignal::new(None::<AddAt>);
     let (top_lane, name) = (lane_id.clone(), column.lane.name.clone());
+    let status = column.lane.status;
     view! {
         <section
             class=format!("lane {}", column.lane.status.css_class())
@@ -158,7 +163,7 @@ fn Lane(column: Column) -> impl IntoView {
                 finish_drop(state, (f64::from(event.client_x()), f64::from(event.client_y())));
             }
         >
-            <LaneHeader lane_id=top_lane.clone() name=name count=count adding=adding />
+            <LaneHeader lane_id=top_lane.clone() name=name status=status count=count adding=adding />
             <AddField lane_id=top_lane adding=adding place=AddAt::Top />
             <div
                 class="cards"
@@ -187,9 +192,15 @@ fn Lane(column: Column) -> impl IntoView {
     }
 }
 
-/// The lane's dot, name, and count, with "+" for everyone and the lane menu for admins.
+/// The lane's status icon, name, and count, with "+" for everyone and the lane menu for admins.
 #[component]
-fn LaneHeader(lane_id: String, name: String, count: usize, adding: RwSignal<Option<AddAt>>) -> impl IntoView {
+fn LaneHeader(
+    lane_id: String,
+    name: String,
+    status: Status,
+    count: usize,
+    adding: RwSignal<Option<AddAt>>,
+) -> impl IntoView {
     let state = expect_context::<State>();
     let renaming = {
         let id = lane_id.clone();
@@ -211,7 +222,7 @@ fn LaneHeader(lane_id: String, name: String, count: usize, adding: RwSignal<Opti
                 }
             }
         >
-            <span class="status-dot"></span>
+            <StatusIcon status=status />
             {
                 let id = options_id.clone();
                 move || if renaming.get() {
@@ -494,7 +505,102 @@ mod motion {
     }
 }
 
-/// The parts a card and a list row share: id, title, priority, type, labels, due date, agent.
+/// A status as the Mac draws it, in the status color. Decorative: the name is always beside it.
+#[component]
+pub fn StatusIcon(status: Status) -> impl IntoView {
+    let shape = match glyphs::status_glyph(status) {
+        StatusGlyph::DashedCircle => {
+            view! { <circle class="ring" cx="8" cy="8" r="6" stroke-dasharray="2.8 1.91" /> }.into_any()
+        }
+        StatusGlyph::Circle => view! { <circle class="ring" cx="8" cy="8" r="6" /> }.into_any(),
+        StatusGlyph::HalfCircle => view! {
+            <circle class="ring" cx="8" cy="8" r="6" />
+            <path class="fill" d=glyphs::HALF_PATH />
+        }
+        .into_any(),
+        StatusGlyph::CheckCircle => view! {
+            <circle class="fill" cx="8" cy="8" r="7" />
+            <path class="check" d=glyphs::CHECK_PATH />
+        }
+        .into_any(),
+    };
+    view! {
+        <svg class=format!("status-icon status-{}", status.word()) viewBox="0 0 16 16" aria-hidden="true" focusable="false">
+            {shape}
+        </svg>
+    }
+}
+
+/// A priority: a red "!" square for Urgent, else three rising bars.
+#[component]
+pub fn PriorityIcon(priority: Priority) -> impl IntoView {
+    let shape = match glyphs::priority_glyph(priority) {
+        PriorityGlyph::Urgent => view! {
+            <rect class="on" x="1.5" y="1.5" width="13" height="13" rx="3" />
+            <path class="mark" d=glyphs::URGENT_PATH />
+        }
+        .into_any(),
+        PriorityGlyph::Bars { filled } => {
+            let bar = |(number, x, y, height): (u8, &'static str, &'static str, &'static str)| {
+                view! { <rect class:on={number <= filled} x=x y=y width="2.5" height=height rx="1" /> }
+            };
+            [(1, "2", "10", "4"), (2, "6.75", "6", "8"), (3, "11.5", "2", "12")].map(bar).collect_view().into_any()
+        }
+    };
+    view! {
+        <span
+            class=format!("priority priority-{}", priority.word())
+            role="img"
+            aria-label=priority.title()
+            title=priority.title()
+        >
+            <svg viewBox="0 0 16 16" aria-hidden="true" focusable="false">{shape}</svg>
+        </span>
+    }
+}
+
+/// A work item type's icon, which carries the type's name.
+#[component]
+pub fn TypeIcon(kind: Kind) -> impl IntoView {
+    view! {
+        <svg class=format!("type-icon kind-{}", kind.word()) viewBox="0 0 16 16" role="img" aria-label=kind.title()>
+            <title>{kind.title()}</title>
+            <path d=glyphs::kind_path(kind) />
+        </svg>
+    }
+}
+
+/// The four squares that stand for a module.
+#[component]
+pub fn ModuleGlyph() -> impl IntoView {
+    view! {
+        <svg class="module-glyph" viewBox="0 0 16 16" aria-hidden="true"><path d=glyphs::MODULE_PATH /></svg>
+    }
+}
+
+/// A task's labels: each as a chip, or one chip for many.
+fn label_chips(labels: Vec<Label>) -> AnyView {
+    match label_display(labels.len()) {
+        LabelDisplay::Each => labels
+            .into_iter()
+            .map(|label| view! { <span class=format!("chip label color-{}", label.color)>{label.name}</span> })
+            .collect_view()
+            .into_any(),
+        LabelDisplay::Collapsed(count) => {
+            let color = labels.first().map(|label| label.color.clone()).unwrap_or_default();
+            let names: Vec<String> = labels.into_iter().map(|label| label.name).collect();
+            view! {
+                <span class=format!("chip label collapsed color-{color}") title=names.join(", ")>
+                    {collapsed_label_text(count)}
+                </span>
+            }
+            .into_any()
+        }
+    }
+}
+
+/// The parts a card and a list row share: type, id, title, priority, module, labels, due date,
+/// agent.
 #[component]
 pub fn TaskSummary(task: Task, project_key: String) -> impl IntoView {
     let state = expect_context::<State>();
@@ -516,20 +622,35 @@ pub fn TaskSummary(task: Task, project_key: String) -> impl IntoView {
             view! { <span class="chip stale" title=format!("No change for {days} days")>{format!("stale {days} d")}</span> }
         })
     };
+    // Only the current project's modules are loaded; another project's task shows none.
+    let module_id = data.module_id.clone();
+    let module = move || {
+        let id = module_id.as_deref()?;
+        let name = state
+            .modules
+            .with(|modules| modules.iter().find(|module| module.id == id).map(|module| module.name.clone()))?;
+        Some(view! {
+            <span class="chip module" title=format!("Module: {name}")>
+                <ModuleGlyph />
+                <span class="chip-text">{name.clone()}</span>
+            </span>
+        })
+    };
     view! {
         <div class="card-top">
-            <span class="task-id">{display_id}</span>
+            <span class="card-id">
+                <TypeIcon kind=data.kind />
+                <span class="task-id">{display_id}</span>
+            </span>
             <span class="card-signals">
-                <PriorityBars priority=data.priority />
+                <PriorityIcon priority=data.priority />
                 {(!data.assignee.is_empty()).then(|| view! { <Avatar name=data.assignee.clone() /> })}
             </span>
         </div>
         <div class="card-title">{data.title.clone()}</div>
         <div class="chips">
-            <span class=format!("chip kind-{}", data.kind.word())>{data.kind.title()}</span>
-            {labels.into_iter().map(|label| view! {
-                <span class=format!("chip label color-{}", label.color)>{label.name}</span>
-            }).collect_view()}
+            {module}
+            {label_chips(labels)}
             {due}
             {stale}
             {(!data.agent.is_empty() && !data.agent_session.is_empty()).then(|| view! {
@@ -543,22 +664,6 @@ pub fn TaskSummary(task: Task, project_key: String) -> impl IntoView {
 #[component]
 pub fn Avatar(name: String) -> impl IntoView {
     view! { <span class="avatar" title=name.clone() aria-label=format!("Assigned to {name}")>{initials(&name)}</span> }
-}
-
-#[component]
-pub fn PriorityBars(priority: Priority) -> impl IntoView {
-    let level = match priority {
-        Priority::None => 0,
-        Priority::Low => 1,
-        Priority::Medium => 2,
-        Priority::High => 3,
-        Priority::Urgent => 4,
-    };
-    view! {
-        <span class=format!("priority priority-{}", priority.word()) title=priority.title() aria-label=priority.title()>
-            {(1..=3).map(|bar| view! { <i class:on={level >= bar}></i> }).collect_view()}
-        </span>
-    }
 }
 
 /// A lane's new-task field, at the top (opened by the header's "+") or the bottom (by "+ Add item").
@@ -634,7 +739,7 @@ pub fn List() -> impl IntoView {
                     let key = key.clone();
                     view! {
                         <section class=format!("list-group {}", column.lane.status.css_class())>
-                            <h2><span class="status-dot"></span>{column.lane.name.clone()}<span class="count">{column.tasks.len()}</span></h2>
+                            <h2><StatusIcon status=column.lane.status />{column.lane.name.clone()}<span class="count">{column.tasks.len()}</span></h2>
                             {column.tasks.into_iter().map(|task| {
                                 let id = task.data.id.clone();
                                 let selected_id = id.clone();

@@ -27,7 +27,7 @@ pub struct Teammate {
     pub role: Role,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Project {
     pub id: String,
     pub name: String,
@@ -37,9 +37,29 @@ pub struct Project {
     /// SF Symbol name ("hammer", "star.fill"), an emoji, or empty.
     #[serde(default)]
     pub icon: String,
-    /// Every other field as it arrived (notes, archived, theme…), untouched.
+    /// Up to three "#RRGGBB" as the store sends them; may be empty.
+    #[serde(default)]
+    pub theme_colors: Vec<String>,
+    /// "auto", "light" or "dark"; anything else reads as auto.
+    #[serde(default = "default_theme_mode")]
+    pub theme_mode: String,
+    /// 0–100 as stored.
+    #[serde(default = "default_theme_intensity")]
+    pub theme_intensity: f64,
+    /// 0–100 as stored.
+    #[serde(default)]
+    pub theme_grain: f64,
+    /// Every other field as it arrived (notes, archived…), untouched.
     #[serde(flatten)]
     pub other: serde_json::Map<String, Value>,
+}
+
+fn default_theme_mode() -> String {
+    "auto".to_string()
+}
+
+fn default_theme_intensity() -> f64 {
+    50.0
 }
 
 /// What a sidebar pin points at.
@@ -399,13 +419,68 @@ pub(crate) mod tests {
     fn should_read_a_projects_icon_and_keep_the_fields_it_does_not_read() {
         let project: Project = serde_json::from_value(json!({
             "id": "p1", "name": "Website", "key": "WEB", "color": "teal", "icon": "globe",
-            "theme_intensity": 0.5, "archived": false
+            "theme_colors": ["#6E5BF0", "#C45BD8"], "theme_mode": "auto", "theme_intensity": 60,
+            "theme_grain": 20, "archived": false, "notes": "", "a_field_added_later": 7
         }))
         .unwrap();
 
         assert_eq!((project.icon.as_str(), project.color.as_str()), ("globe", "teal"));
-        assert_eq!(project.other.get("theme_intensity"), Some(&json!(0.5)));
-        assert_eq!(project.other.get("archived"), Some(&json!(false)));
+        assert_eq!(project.theme_colors, ["#6E5BF0", "#C45BD8"]);
+        assert_eq!((project.theme_mode.as_str(), project.theme_intensity, project.theme_grain), ("auto", 60.0, 20.0));
+        let kept: Vec<&str> = project.other.keys().map(String::as_str).collect();
+        assert_eq!(kept.len(), 3);
+        assert!(["archived", "notes", "a_field_added_later"].iter().all(|field| kept.contains(field)));
+    }
+
+    const SAMPLES: &str = include_str!("../../samples/sample-data.json");
+
+    /// A project of the sample data, by key.
+    pub(crate) fn sample(key: &str) -> Project {
+        let data: Value = serde_json::from_str(SAMPLES).expect("the sample data is JSON");
+        let projects = data["projects"].as_array().expect("the samples list projects");
+        let found = projects.iter().find(|project| project["key"] == key).expect("a sample project");
+        serde_json::from_value(found.clone()).expect("a project as the core writes it")
+    }
+
+    fn project_with(fields: Value) -> Project {
+        let mut project = json!({ "id": "p1", "name": "Project", "key": "P" });
+        for (name, value) in fields.as_object().expect("fields are an object") {
+            project[name] = value.clone();
+        }
+        serde_json::from_value(project).expect("a project")
+    }
+
+    #[test]
+    fn should_read_the_theme_fields_of_the_ob_sample_and_keep_the_others() {
+        let ob = sample("OB");
+
+        assert_eq!(ob.theme_colors, ["#6E5BF0", "#C45BD8"]);
+        assert_eq!(ob.theme_mode, "auto");
+        assert_eq!(ob.theme_intensity, 60.0);
+        assert_eq!(ob.theme_grain, 20.0);
+        assert!(ob.other.contains_key("archived"));
+        assert!(ob.other.contains_key("notes"));
+        for field in ["theme_colors", "theme_mode", "theme_intensity", "theme_grain"] {
+            assert!(!ob.other.contains_key(field), "{field} is still in `other`");
+        }
+    }
+
+    #[test]
+    fn should_default_the_theme_fields_that_are_missing() {
+        let plain = project_with(json!({}));
+
+        assert!(plain.theme_colors.is_empty());
+        assert_eq!(plain.theme_mode, "auto");
+        assert_eq!(plain.theme_intensity, 50.0);
+        assert_eq!(plain.theme_grain, 0.0);
+    }
+
+    #[test]
+    fn should_read_a_float_intensity_and_grain() {
+        let floats = project_with(json!({ "theme_intensity": 0.5, "theme_grain": 12.5 }));
+
+        assert_eq!(floats.theme_intensity, 0.5);
+        assert_eq!(floats.theme_grain, 12.5);
     }
 
     #[test]

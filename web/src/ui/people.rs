@@ -4,7 +4,7 @@ use leptos::prelude::*;
 use serde_json::json;
 use wasm_bindgen::JsCast;
 
-use super::board::{Avatar, TaskSummary};
+use super::board::{Avatar, StatusIcon, TaskSummary};
 use super::{State, today};
 use crate::model::{Status, Task};
 use crate::team::{self, Person, RECENT_DAYS};
@@ -134,7 +134,7 @@ pub fn MyWork() -> impl IntoView {
                         let tasks: Vec<Task> = mine.iter().filter(|task| task.data.status == status).cloned().collect();
                         (!tasks.is_empty()).then(|| view! {
                             <section class=format!("list-group {}", status.css_class())>
-                                <h2><span class="status-dot"></span>{title}<span class="count">{tasks.len()}</span></h2>
+                                <h2><StatusIcon status=status />{title}<span class="count">{tasks.len()}</span></h2>
                                 {tasks.into_iter().map(|task| view! { <TaskRow task=task /> }).collect_view()}
                             </section>
                         })
@@ -154,7 +154,7 @@ fn Section(title: &'static str, status: Status, tasks: Vec<Task>, empty: &'stati
     let hidden = tasks.len().saturating_sub(SHOWN);
     view! {
         <section class=format!("person-section {}", status.css_class())>
-            <h3><span class="status-dot"></span>{title}<span class="count">{tasks.len()}</span></h3>
+            <h3><StatusIcon status=status />{title}<span class="count">{tasks.len()}</span></h3>
             {if tasks.is_empty() {
                 view! { <p class="muted">{empty}</p> }.into_any()
             } else {

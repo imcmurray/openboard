@@ -11,7 +11,7 @@ use serde_json::json;
 use wasm_bindgen::closure::Closure;
 use wasm_bindgen::{JsCast, JsValue};
 
-use super::board::{context_anchor, event_element, inside};
+use super::board::{ModuleGlyph, context_anchor, event_element, inside};
 use super::board_menus::open_menu;
 use super::{MenuKind, Page, State, Tab};
 use crate::address::tab_key;
@@ -47,6 +47,26 @@ fn toggle_menu(state: State, kind: MenuKind, event: &web_sys::Event) {
         let rect = button.get_bounding_client_rect();
         let below = Rect { left: rect.left(), top: rect.top(), width: rect.width(), height: rect.height() };
         open_menu(state, kind, Anchor::Below(below));
+    }
+}
+
+/// The button in the sidebar's footer that opens the Appearance menu.
+#[component]
+pub fn AppearanceButton() -> impl IntoView {
+    let state = expect_context::<State>();
+    view! {
+        <button
+            type="button"
+            class="appearance-button"
+            aria-label="Appearance"
+            title="Appearance"
+            aria-haspopup="menu"
+            aria-expanded=move || state.menu.with(|menu| {
+                menu.as_ref().is_some_and(|open| open.kind == MenuKind::Appearance)
+            }).to_string()
+            data-appearance-options=""
+            on:click=move |event| toggle_menu(state, MenuKind::Appearance, &event)
+        ><svg class="lane-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5h11M2.5 11h11" /><circle cx="6" cy="5" r="2" /><circle cx="10" cy="11" r="2" /></svg></button>
     }
 }
 
@@ -210,7 +230,7 @@ fn RenameProject() -> impl IntoView {
     }
 }
 
-fn storage() -> Option<web_sys::Storage> {
+pub(super) fn storage() -> Option<web_sys::Storage> {
     web_sys::window()?.local_storage().ok().flatten()
 }
 
@@ -443,10 +463,7 @@ fn PinRow(row: PinnedRow, next_id: Option<String>) -> impl IntoView {
         }
         PinnedRow::Module { module, .. } => {
             let name = module.name.clone();
-            let glyph = view! {
-                <svg class="module-glyph" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h4v4H3zM9 3h4v4H9zM3 9h4v4H3zM9 9h4v4H9z" /></svg>
-            };
-            (view! { {glyph}<span class="row-name">{name.clone()}</span> }.into_any(), name)
+            (view! { <ModuleGlyph /><span class="row-name">{name.clone()}</span> }.into_any(), name)
         }
     };
     let open = move || match &row {

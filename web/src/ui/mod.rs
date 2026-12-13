@@ -23,9 +23,11 @@ use wasm_bindgen::JsCast;
 pub use crate::address::Tab;
 use crate::address::{self, Address};
 use crate::api::{self, ApiError};
+use crate::appearance::{Appearance, SCHEME_KEY, SURFACE_KEY, Scheme, Surface, html_class};
 use crate::cues;
 use crate::model::{Label, Lane, Me, Module, Pin, Project, Role, Task, Teammate};
 use crate::spaces::{self, Direction, Scope};
+use crate::theme::{self, SpaceTheme};
 
 /// How often the page asks whether someone else changed the board.
 const POLL_INTERVAL: Duration = Duration::from_millis(1500);
@@ -70,6 +72,8 @@ pub enum MenuKind {
     Project(String),
     /// A pinned row's menu, by pin id.
     Pin(String),
+    /// The sidebar footer's Appearance menu.
+    Appearance,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -129,6 +133,8 @@ pub struct State {
     pub filter: RwSignal<String>,
     pub message: RwSignal<Option<String>>,
     pub searching: RwSignal<bool>,
+    /// Glass or solid, light or dark, as this browser last chose.
+    pub appearance: RwSignal<Appearance>,
     /// The one open popup menu.
     pub menu: RwSignal<Option<OpenMenu>>,
     /// The one open confirm dialog.
@@ -182,6 +188,7 @@ impl State {
             filter: RwSignal::new(String::new()),
             message: RwSignal::new(None),
             searching: RwSignal::new(false),
+            appearance: RwSignal::new(stored_appearance()),
             menu: RwSignal::new(None),
             dialog: RwSignal::new(None),
             renaming_lane: RwSignal::new(None),
@@ -199,6 +206,11 @@ impl State {
     pub fn project(&self) -> Option<Project> {
         let id = self.project_id.get()?;
         self.projects.with(|projects| projects.iter().find(|project| project.id == id).cloned())
+    }
+
+    /// The theme of the project the sidebar shows.
+    fn space_theme(&self) -> SpaceTheme {
+        self.project().as_ref().map_or_else(theme::neutral, theme::space_theme)
     }
 
     pub fn project_key(&self, project_id: &str) -> String {
@@ -623,10 +635,54 @@ fn replace<T: PartialEq + Send + Sync + 'static>(signal: RwSignal<T>, value: T) 
     }
 }
 
+/// The stored choices; the defaults when storage can't be read.
+fn stored_appearance() -> Appearance {
+    let storage = sidebar::storage();
+    let read = |key: &str| storage.as_ref().and_then(|storage| storage.get_item(key).ok().flatten());
+    Appearance {
+        surface: Surface::from_stored(read(SURFACE_KEY).as_deref()),
+        scheme: Scheme::from_stored(read(SCHEME_KEY).as_deref()),
+    }
+}
+
+fn store_appearance(appearance: Appearance) {
+    let Some(storage) = sidebar::storage() else { return };
+    let _ = storage.set_item(SURFACE_KEY, appearance.surface.word());
+    let _ = storage.set_item(SCHEME_KEY, appearance.scheme.word());
+}
+
+/// Puts the choices on `<html>`, where style.css reads them.
+fn apply_appearance(appearance: Appearance) {
+    let document = web_sys::window().and_then(|window| window.document());
+    let Some(root) = document.and_then(|document| document.document_element()) else { return };
+    let classes = root.class_list();
+    let _ = match html_class(appearance.surface) {
+        Some(class) => classes.add_1(class),
+        None => classes.remove_1(Surface::Solid.word()),
+    };
+    let _ = match appearance.scheme.data_theme() {
+        Some(theme) => root.set_attribute("data-theme", theme),
+        None => root.remove_attribute("data-theme"),
+    };
+}
+
 #[component]
 pub fn App() -> impl IntoView {
     let state = State::new();
     provide_context(state);
+
+    // Before the first render, so the page never flashes the wrong surfaces.
+    apply_appearance(state.appearance.get_untracked());
+    Effect::new(move |previous: Option<Appearance>| {
+        let appearance = state.appearance.get();
+        apply_appearance(appearance);
+        // Only a choice is stored, not what was just read.
+        if previous.is_some_and(|previous| previous != appearance) {
+            store_appearance(appearance);
+        }
+        appearance
+    });
+    let theme = Memo::new(move |_| state.space_theme());
 
     state.read_address();
     spawn_local(async move {
@@ -681,7 +737,7 @@ pub fn App() -> impl IntoView {
     });
 
     view! {
-        <div class="shell">
+        <div class="shell" style=move || theme.with(theme::css_variables)>
             <Sidebar />
             <main class="page">
                 <PageHeader />
@@ -730,8 +786,9 @@ fn Sidebar() -> impl IntoView {
     let node = NodeRef::<html::Aside>::new();
     sidebar::listen_for_swipes(state, node);
     sidebar::drive_slide(state);
+    let mode = Memo::new(move |_| state.space_theme().mode);
     view! {
-        <aside class="sidebar" node_ref=node>
+        <aside class="sidebar" node_ref=node data-space-mode=move || mode.get().word()>
             <div class="brand">"OpenBoard"</div>
             <nav class="views" aria-label="People">
                 <button class="project" class:selected=move || state.page.get() == Page::MyWork on:click=move |_| state.open_page(Page::MyWork)>
@@ -750,8 +807,11 @@ fn Sidebar() -> impl IntoView {
                 <sidebar::ModulesSection folded=modules />
                 <sidebar::LabelsSection folded=labels />
             </div>
-            <div class="whoami">
-                {move || state.me.get().map(|me| format!("{} · {}", me.name, if me.role == Role::Admin { "admin" } else { "member" }))}
+            <div class="sidebar-footer">
+                <div class="whoami">
+                    {move || state.me.get().map(|me| format!("{} · {}", me.name, if me.role == Role::Admin { "admin" } else { "member" }))}
+                </div>
+                <sidebar::AppearanceButton />
             </div>
             <sidebar::NewProjectField adding=adding />
             <sidebar::SpaceBar adding=adding />

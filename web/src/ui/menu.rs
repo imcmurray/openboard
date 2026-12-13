@@ -6,7 +6,9 @@ use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
+use super::board::StatusIcon;
 use crate::menu::{Anchor, Step, place, step};
+use crate::model::Status;
 
 const ITEMS: &str = "[role^='menuitem']";
 
@@ -21,6 +23,8 @@ pub enum Entry {
     Radio {
         label: String,
         checked: bool,
+        /// Drawn before the label; not part of the item's name.
+        icon: Option<Status>,
         run: Callback<()>,
     },
     Check {
@@ -110,15 +114,19 @@ fn expand(context: Context, submenu: String) {
     });
 }
 
-fn item(
-    context: Context,
+/// One row of the menu that does something when chosen.
+struct Item {
     role: &'static str,
     label: String,
     checked: Option<bool>,
+    icon: Option<Status>,
     enabled: bool,
     destructive: bool,
     run: Callback<()>,
-) -> AnyView {
+}
+
+fn item(context: Context, item: Item) -> AnyView {
+    let Item { role, label, checked, icon, enabled, destructive, run } = item;
     // `view!` builds the child before the attributes, so they need their own copies.
     let (key, title, data_key) = (label.clone(), label.clone(), label.clone());
     view! {
@@ -139,7 +147,7 @@ fn item(
                     run.run(());
                 }
             }
-        ><span class="menu-label">{label}</span></button>
+        >{icon.map(|status| view! { <StatusIcon status=status /> })}<span class="menu-label">{label}</span></button>
     }
     .into_any()
 }
@@ -147,11 +155,15 @@ fn item(
 fn entry_view(context: Context, entry: Entry) -> AnyView {
     match entry {
         Entry::Action { label, enabled, destructive, run } => {
-            item(context, "menuitem", label, None, enabled, destructive, run)
+            item(context, Item { role: "menuitem", label, checked: None, icon: None, enabled, destructive, run })
         }
-        Entry::Radio { label, checked, run } => item(context, "menuitemradio", label, Some(checked), true, false, run),
+        Entry::Radio { label, checked, icon, run } => {
+            let (role, checked) = ("menuitemradio", Some(checked));
+            item(context, Item { role, label, checked, icon, enabled: true, destructive: false, run })
+        }
         Entry::Check { label, checked, run } => {
-            item(context, "menuitemcheckbox", label, Some(checked), true, false, run)
+            let (role, checked) = ("menuitemcheckbox", Some(checked));
+            item(context, Item { role, label, checked, icon: None, enabled: true, destructive: false, run })
         }
         Entry::Heading(text) => view! { <div class="menu-heading" role="presentation">{text}</div> }.into_any(),
         Entry::Note(text) => view! { <div class="menu-note" role="presentation">{text}</div> }.into_any(),
@@ -237,7 +249,8 @@ pub fn PopupMenu(
         let target = event.target().and_then(|target| target.dyn_into::<web_sys::Element>().ok());
         // The button that opened the menu closes it itself.
         let openers = ".menu, [data-lane-options][aria-expanded='true'], \
-                       [data-project-options][aria-expanded='true'], .all-projects-button[aria-expanded='true']";
+                       [data-project-options][aria-expanded='true'], .all-projects-button[aria-expanded='true'], \
+                       [data-appearance-options][aria-expanded='true']";
         let inside = target.is_some_and(|target| target.closest(openers).ok().flatten().is_some());
         if !inside {
             on_close.run(false);

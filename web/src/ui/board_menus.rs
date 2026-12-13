@@ -10,6 +10,7 @@ use wasm_bindgen_futures::JsFuture;
 use super::menu::{Entry, MenuMemory, PopupMenu};
 use super::sidebar::export_project;
 use super::{Dialog, MenuKind, OpenMenu, State, Tab};
+use crate::appearance::{Scheme, Surface};
 use crate::board::{columns, delete_target, lane_move_index, other_lanes};
 use crate::menu::{Anchor, CardItem, LaneItem, card_items, lane_items};
 use crate::model::{Edit, Kind, Label, Lane, Priority, Status, Task, Teammate};
@@ -44,6 +45,7 @@ pub fn close_menu(state: State, return_focus: bool) {
         MenuKind::Card(id) => format!("[data-task-id=\"{id}\"]"),
         MenuKind::Project(_) => "[data-project-options]".to_string(),
         MenuKind::Pin(id) => format!("[data-pin-id=\"{id}\"]"),
+        MenuKind::Appearance => "[data-appearance-options]".to_string(),
     };
     let opener = web_sys::window()
         .and_then(|window| window.document())
@@ -91,6 +93,7 @@ pub fn MenuHost() -> impl IntoView {
                 MenuKind::Card(id) => find_task(state, id).is_none(),
                 MenuKind::Project(id) => !state.projects.with(|projects| projects.iter().any(|it| &it.id == id)),
                 MenuKind::Pin(id) => !state.pins.with(|pins| pins.iter().any(|pin| &pin.id == id)),
+                MenuKind::Appearance => false,
             })
         });
         if gone {
@@ -102,7 +105,9 @@ pub fn MenuHost() -> impl IntoView {
         let open = state.menu.get()?;
         let (task, labels, team) = match &open.kind {
             MenuKind::Card(id) => (Some(find_task(state, id)?), state.labels.get(), state.team.get()),
-            MenuKind::Lane(_) | MenuKind::Project(_) | MenuKind::Pin(_) => (None, Vec::new(), Vec::new()),
+            MenuKind::Lane(_) | MenuKind::Project(_) | MenuKind::Pin(_) | MenuKind::Appearance => {
+                (None, Vec::new(), Vec::new())
+            }
         };
         let pinned = match &open.kind {
             MenuKind::Card(id) => state.pins.with(|pins| is_pinned(pins, id)),
@@ -141,6 +146,7 @@ pub fn MenuHost() -> impl IntoView {
                         (format!("Project options for {}", project_name(state, id)), project_entries(state, id))
                     }
                     MenuKind::Pin(id) => ("Pinned item options".to_string(), pin_entries(state, id)),
+                    MenuKind::Appearance => ("Appearance".to_string(), appearance_entries(state)),
                 };
                 view! {
                     <PopupMenu
@@ -164,13 +170,32 @@ fn destructive(label: &str, run: impl Fn() + Send + Sync + 'static) -> Entry {
 }
 
 /// A radio that runs `choose` only when it isn't the current choice.
-fn radio(label: &str, checked: bool, choose: impl Fn() + Send + Sync + 'static) -> Entry {
+fn radio(label: &str, checked: bool, icon: Option<Status>, choose: impl Fn() + Send + Sync + 'static) -> Entry {
     let run = Callback::new(move |()| {
         if !checked {
             choose();
         }
     });
-    Entry::Radio { label: label.to_string(), checked, run }
+    Entry::Radio { label: label.to_string(), checked, icon, run }
+}
+
+/// Glass or solid surfaces, and the page's light or dark.
+fn appearance_entries(state: State) -> Vec<Entry> {
+    let current = state.appearance.get_untracked();
+    let mut entries = vec![Entry::Heading("Interface".to_string())];
+    entries.extend(Surface::ALL.into_iter().map(|surface| {
+        radio(surface.title(), surface == current.surface, None, move || {
+            state.appearance.update(|appearance| appearance.surface = surface);
+        })
+    }));
+    entries.push(Entry::Separator);
+    entries.push(Entry::Heading("Theme".to_string()));
+    entries.extend(Scheme::ALL.into_iter().map(|scheme| {
+        radio(scheme.title(), scheme == current.scheme, None, move || {
+            state.appearance.update(|appearance| appearance.scheme = scheme);
+        })
+    }));
+    entries
 }
 
 fn submenu(label: &str, entries: Vec<Entry>) -> Entry {
@@ -206,7 +231,7 @@ fn lane_entries(state: State, lane_id: &str) -> Vec<Entry> {
                 entries.push(Entry::Heading("Counts As".to_string()));
                 for status in Status::BOARD {
                     let id = id.clone();
-                    entries.push(radio(status.title(), status == current, move || {
+                    entries.push(radio(status.title(), status == current, Some(status), move || {
                         change(state, "set_lane_status", json!({ "id": id, "status": status.word() }));
                     }));
                 }
@@ -277,7 +302,7 @@ fn card_entries(state: State, task_id: &str) -> Vec<Entry> {
                     .map(|column| {
                         let id = id.clone();
                         let lane = column.lane;
-                        radio(&lane.name, lane.id == task.data.lane_id, move || {
+                        radio(&lane.name, lane.id == task.data.lane_id, Some(lane.status), move || {
                             change(state, "move_task", json!({ "id": id, "lane_id": lane.id, "index": 0 }));
                         })
                     })
@@ -290,7 +315,7 @@ fn card_entries(state: State, task_id: &str) -> Vec<Entry> {
                     .map(|priority| {
                         let task = task.clone();
                         let title = if priority == Priority::None { "None" } else { priority.title() };
-                        radio(title, priority == task.data.priority, move || {
+                        radio(title, priority == task.data.priority, None, move || {
                             change(state, "update_task", task.update_arguments(&Edit::Priority(priority)));
                         })
                     })
@@ -302,7 +327,7 @@ fn card_entries(state: State, task_id: &str) -> Vec<Entry> {
                     .into_iter()
                     .map(|kind| {
                         let task = task.clone();
-                        radio(kind.title(), kind == task.data.kind, move || {
+                        radio(kind.title(), kind == task.data.kind, None, move || {
                             change(state, "update_task", task.update_arguments(&Edit::Kind(kind)));
                         })
                     })
@@ -343,7 +368,7 @@ fn card_entries(state: State, task_id: &str) -> Vec<Entry> {
                         let label = if name.is_empty() { "Nobody".to_string() } else { name.clone() };
                         let checked = name == current;
                         let run = assign(name);
-                        Entry::Radio { label, checked, run: Callback::new(move |()| run()) }
+                        Entry::Radio { label, checked, icon: None, run: Callback::new(move |()| run()) }
                     })
                     .collect();
                 entries.push(submenu("Assignee", choices));
