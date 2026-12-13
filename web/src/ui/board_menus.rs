@@ -1,4 +1,4 @@
-//! 🧰 The board's lane and card menus, and the dialogs that confirm a delete.
+//! 🧰 The lane, card, project, and pin menus, and the dialogs.
 
 use leptos::html;
 use leptos::prelude::*;
@@ -8,10 +8,12 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
 use super::menu::{Entry, MenuMemory, PopupMenu};
+use super::sidebar::export_project;
 use super::{Dialog, MenuKind, OpenMenu, State};
 use crate::board::{columns, delete_target, lane_move_index, other_lanes};
 use crate::menu::{Anchor, CardItem, LaneItem, card_items, lane_items};
 use crate::model::{Edit, Kind, Label, Lane, Priority, Status, Task, Teammate};
+use crate::spaces::is_pinned;
 
 /// What an open menu was drawn from; it is drawn again only when one of these changes.
 #[derive(Clone, PartialEq)]
@@ -21,6 +23,8 @@ struct Shown {
     task: Option<Task>,
     labels: Vec<Label>,
     team: Vec<Teammate>,
+    pinned: bool,
+    project: String,
 }
 
 /// Opens a menu, closing any other.
@@ -38,6 +42,8 @@ pub fn close_menu(state: State, return_focus: bool) {
     let selector = match &open.kind {
         MenuKind::Lane(id) => format!("[data-lane-options=\"{id}\"]"),
         MenuKind::Card(id) => format!("[data-task-id=\"{id}\"]"),
+        MenuKind::Project(_) => "[data-project-options]".to_string(),
+        MenuKind::Pin(id) => format!("[data-pin-id=\"{id}\"]"),
     };
     let opener = web_sys::window()
         .and_then(|window| window.document())
@@ -59,6 +65,13 @@ fn lane_name(state: State, lane_id: &str) -> String {
         .unwrap_or_default()
 }
 
+fn project_name(state: State, project_id: &str) -> String {
+    state
+        .projects
+        .with(|projects| projects.iter().find(|project| project.id == project_id).map(|project| project.name.clone()))
+        .unwrap_or_default()
+}
+
 fn display_id(state: State, task: &Task) -> String {
     task.display_id(&state.project_key(&task.data.project_id))
 }
@@ -70,12 +83,14 @@ pub fn MenuHost() -> impl IntoView {
     let memory = MenuMemory::new();
     provide_context(memory);
 
-    // A menu goes away with its lane or task.
+    // A menu goes away with its lane, task, project, or pin.
     Effect::new(move |_| {
         let gone = state.menu.with(|menu| {
             menu.as_ref().is_some_and(|open| match &open.kind {
                 MenuKind::Lane(id) => !state.lanes.with(|lanes| lanes.iter().any(|lane| &lane.id == id)),
                 MenuKind::Card(id) => find_task(state, id).is_none(),
+                MenuKind::Project(id) => !state.projects.with(|projects| projects.iter().any(|it| &it.id == id)),
+                MenuKind::Pin(id) => !state.pins.with(|pins| pins.iter().any(|pin| &pin.id == id)),
             })
         });
         if gone {
@@ -86,10 +101,18 @@ pub fn MenuHost() -> impl IntoView {
     let shown = Memo::new(move |_| {
         let open = state.menu.get()?;
         let (task, labels, team) = match &open.kind {
-            MenuKind::Lane(_) => (None, Vec::new(), Vec::new()),
             MenuKind::Card(id) => (Some(find_task(state, id)?), state.labels.get(), state.team.get()),
+            MenuKind::Lane(_) | MenuKind::Project(_) | MenuKind::Pin(_) => (None, Vec::new(), Vec::new()),
         };
-        Some(Shown { open, lanes: state.lanes.get(), task, labels, team })
+        let pinned = match &open.kind {
+            MenuKind::Card(id) => state.pins.with(|pins| is_pinned(pins, id)),
+            _ => false,
+        };
+        let project = match &open.kind {
+            MenuKind::Project(id) => project_name(state, id),
+            _ => String::new(),
+        };
+        Some(Shown { open, lanes: state.lanes.get(), task, labels, team, pinned, project })
     });
     let generation = StoredValue::new(0_u64);
     let last = StoredValue::new(None::<OpenMenu>);
@@ -114,6 +137,10 @@ pub fn MenuHost() -> impl IntoView {
                         find_task(state, id).map(|task| format!("Actions for {}", display_id(state, &task))).unwrap_or_default(),
                         card_entries(state, id),
                     ),
+                    MenuKind::Project(id) => {
+                        (format!("Project options for {}", project_name(state, id)), project_entries(state, id))
+                    }
+                    MenuKind::Pin(id) => ("Pinned item options".to_string(), pin_entries(state, id)),
                 };
                 view! {
                     <PopupMenu
@@ -201,6 +228,27 @@ fn lane_entries(state: State, lane_id: &str) -> Vec<Entry> {
     entries
 }
 
+fn project_entries(state: State, project_id: &str) -> Vec<Entry> {
+    let id = project_id.to_string();
+    let mut entries = Vec::new();
+    if state.is_admin() {
+        entries.push(action("Rename…", move || state.renaming_project.set(true)));
+        entries.push(action("New Module…", move || state.dialog.set(Some(Dialog::NewModule))));
+        entries.push(Entry::Separator);
+    }
+    entries.push(action("Export Project", move || export_project(state, id.clone())));
+    entries
+}
+
+fn pin_entries(state: State, pin_id: &str) -> Vec<Entry> {
+    let Some(pin) = state.pins.with_untracked(|pins| pins.iter().find(|pin| pin.id == pin_id).cloned()) else {
+        return Vec::new();
+    };
+    vec![action("Unpin from Sidebar", move || {
+        change(state, "unpin_item", json!({ "kind": pin.kind.word(), "item_id": pin.item_id }));
+    })]
+}
+
 fn card_entries(state: State, task_id: &str) -> Vec<Entry> {
     let Some(task) = find_task(state, task_id) else { return Vec::new() };
     let labels = state.labels.get_untracked();
@@ -211,10 +259,16 @@ fn card_entries(state: State, task_id: &str) -> Vec<Entry> {
         move || change(state, "set_task_assignee", json!({ "id": id, "assignee": name }))
     };
     let mut entries = Vec::new();
-    for item in card_items(state.is_admin(), !labels.is_empty(), task.data.assignee == me) {
+    let pinned = state.pins.with_untracked(|pins| is_pinned(pins, task_id));
+    for item in card_items(state.is_admin(), !labels.is_empty(), task.data.assignee == me, pinned) {
         let id = id.clone();
         match item {
             CardItem::Open => entries.push(action("Open", move || state.selected.set(Some(id.clone())))),
+            CardItem::Pin { pinned } => {
+                let (label, method) =
+                    if pinned { ("Unpin from Sidebar", "unpin_item") } else { ("Pin to Sidebar", "pin_item") };
+                entries.push(action(label, move || change(state, method, json!({ "kind": "task", "item_id": id }))));
+            }
             CardItem::Status => {
                 let lanes = state.lanes.with_untracked(|lanes| columns(lanes, &[]));
                 let choices = lanes
@@ -348,7 +402,7 @@ pub fn DialogHost() -> impl IntoView {
         let gone = state.dialog.with(|dialog| match dialog {
             Some(Dialog::DeleteLane(id)) => !state.lanes.with(|lanes| lanes.iter().any(|lane| &lane.id == id)),
             Some(Dialog::DeleteTask(id)) => find_task(state, id).is_none(),
-            None => false,
+            Some(Dialog::NewModule) | None => false,
         });
         if gone {
             state.dialog.set(None);
@@ -358,7 +412,52 @@ pub fn DialogHost() -> impl IntoView {
         {move || state.dialog.get().map(|dialog| match dialog {
             Dialog::DeleteLane(id) => view! { <DeleteLane id=id /> }.into_any(),
             Dialog::DeleteTask(id) => view! { <DeleteTask id=id /> }.into_any(),
+            Dialog::NewModule => view! { <NewModule /> }.into_any(),
         })}
+    }
+}
+
+#[component]
+fn NewModule() -> impl IntoView {
+    let state = expect_context::<State>();
+    let name = RwSignal::new(String::new());
+    let input = NodeRef::<html::Input>::new();
+    Effect::new(move |_| {
+        if let Some(input) = input.get() {
+            let _ = input.focus();
+        }
+    });
+    let create = move || {
+        let typed = name.get_untracked().trim().to_string();
+        let Some(project_id) = state.project_id.get_untracked() else { return };
+        if typed.is_empty() {
+            return;
+        }
+        state.dialog.set(None);
+        change(state, "create_module", json!({ "project_id": project_id, "name": typed, "description": "" }));
+    };
+    view! {
+        <div class="overlay" on:click=move |_| state.dialog.set(None)>
+            <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" on:click=|event| event.stop_propagation()>
+                <h2 id="dialog-title">"New Module"</h2>
+                <label>
+                    "Module name"
+                    <input
+                        node_ref=input
+                        class="dialog-input"
+                        on:input=move |event| name.set(event_target_value(&event))
+                        on:keydown=move |event| if event.key() == "Enter" {
+                            event.prevent_default();
+                            create();
+                        }
+                    />
+                </label>
+                <div class="dialog-actions">
+                    <button type="button" class="button" on:click=move |_| state.dialog.set(None)>"Cancel"</button>
+                    <button type="button" class="button primary" on:click=move |_| create()>"Create"</button>
+                </div>
+            </div>
+        </div>
     }
 }
 

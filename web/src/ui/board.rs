@@ -10,17 +10,20 @@ use crate::board::{Column, Target, apply_move, columns, drop_index, is_noop, mat
 use crate::cues::{DueState, due_state, stale_days};
 use crate::menu::{Anchor, Rect};
 use crate::model::{Label, Priority, Task};
+use crate::spaces::in_scope;
 use crate::team::initials;
 
 fn visible_columns(state: State) -> Vec<Column> {
     let key = state.project().map(|project| project.key).unwrap_or_default();
     let filter = state.filter.get();
     let mine = state.only_mine.get().then(|| state.my_name());
+    let scope = state.scope.get();
     let tasks: Vec<Task> = state.tasks.with(|tasks| {
         tasks
             .iter()
             .filter(|task| matches(task, &key, &filter))
             .filter(|task| mine.as_ref().is_none_or(|name| &task.data.assignee == name))
+            .filter(|task| in_scope(task, scope.as_ref()))
             .cloned()
             .collect()
     });
@@ -79,19 +82,19 @@ pub fn Board() -> impl IntoView {
 }
 
 /// The element matching `selector` that an event happened on or in.
-fn event_element(event: &web_sys::Event, selector: &str) -> Option<web_sys::Element> {
+pub(super) fn event_element(event: &web_sys::Event, selector: &str) -> Option<web_sys::Element> {
     event_target::<web_sys::Element>(event).closest(selector).ok().flatten()
 }
 
 /// A point just inside `element`, for a menu opened from the keyboard.
-fn inside(element: &web_sys::Element) -> Anchor {
+pub(super) fn inside(element: &web_sys::Element) -> Anchor {
     let rect = element.get_bounding_client_rect();
     Anchor::Point { x: rect.left() + (rect.width() / 2.0).min(24.0), y: rect.top() + (rect.height() / 2.0).min(24.0) }
 }
 
 /// Where a `contextmenu` event opens a menu: at the pointer, or inside `element` when the keyboard
 /// sent it.
-fn context_anchor(event: &web_sys::MouseEvent, element: &web_sys::Element) -> Anchor {
+pub(super) fn context_anchor(event: &web_sys::MouseEvent, element: &web_sys::Element) -> Anchor {
     match (event.client_x(), event.client_y()) {
         (0, 0) => inside(element),
         (x, y) => Anchor::Point { x: f64::from(x), y: f64::from(y) },

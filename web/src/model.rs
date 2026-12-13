@@ -34,6 +34,41 @@ pub struct Project {
     pub key: String,
     #[serde(default)]
     pub color: String,
+    /// SF Symbol name ("hammer", "star.fill"), an emoji, or empty.
+    #[serde(default)]
+    pub icon: String,
+    /// Every other field as it arrived (notes, archived, theme…), untouched.
+    #[serde(flatten)]
+    pub other: serde_json::Map<String, Value>,
+}
+
+/// What a sidebar pin points at.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum PinKind {
+    Task,
+    Cycle,
+    Module,
+}
+
+impl PinKind {
+    pub fn word(self) -> &'static str {
+        match self {
+            PinKind::Task => "task",
+            PinKind::Cycle => "cycle",
+            PinKind::Module => "module",
+        }
+    }
+}
+
+/// An item pinned to the top of its project's sidebar, shared by the team.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Pin {
+    pub id: String,
+    pub project_id: String,
+    pub kind: PinKind,
+    pub item_id: String,
+    pub sort_order: i64,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, Deserialize)]
@@ -340,6 +375,38 @@ pub(crate) mod tests {
             json[name] = value.clone();
         }
         serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn should_read_a_projects_icon_and_keep_the_fields_it_does_not_read() {
+        let project: Project = serde_json::from_value(json!({
+            "id": "p1", "name": "Website", "key": "WEB", "color": "teal", "icon": "globe",
+            "theme_intensity": 0.5, "archived": false
+        }))
+        .unwrap();
+
+        assert_eq!((project.icon.as_str(), project.color.as_str()), ("globe", "teal"));
+        assert_eq!(project.other.get("theme_intensity"), Some(&json!(0.5)));
+        assert_eq!(project.other.get("archived"), Some(&json!(false)));
+    }
+
+    #[test]
+    fn should_default_a_projects_icon_and_color_to_empty() {
+        let project: Project = serde_json::from_value(json!({ "id": "p1", "name": "Website", "key": "WEB" })).unwrap();
+
+        assert_eq!((project.icon.as_str(), project.color.as_str()), ("", ""));
+    }
+
+    #[test]
+    fn should_read_pins_as_the_core_writes_them() {
+        let sent = json!({ "id": "pin-1", "project_id": "p", "kind": "module", "item_id": "m", "sort_order": 1 });
+
+        let pin: Pin = serde_json::from_value(sent).unwrap();
+
+        assert_eq!((pin.kind, pin.item_id.as_str(), pin.sort_order), (PinKind::Module, "m", 1));
+        for kind in [PinKind::Task, PinKind::Cycle, PinKind::Module] {
+            assert_eq!(serde_json::from_value::<PinKind>(json!(kind.word())).unwrap(), kind);
+        }
     }
 
     #[test]

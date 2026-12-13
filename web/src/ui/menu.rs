@@ -236,9 +236,9 @@ pub fn PopupMenu(
     let outside = window_event_listener(ev::pointerdown, move |event| {
         let target = event.target().and_then(|target| target.dyn_into::<web_sys::Element>().ok());
         // The button that opened the menu closes it itself.
-        let inside = target.is_some_and(|target| {
-            target.closest(".menu, [data-lane-options][aria-expanded='true']").ok().flatten().is_some()
-        });
+        let openers = ".menu, [data-lane-options][aria-expanded='true'], \
+                       [data-project-options][aria-expanded='true'], .all-projects-button[aria-expanded='true']";
+        let inside = target.is_some_and(|target| target.closest(openers).ok().flatten().is_some());
         if !inside {
             on_close.run(false);
         }
@@ -252,6 +252,10 @@ pub fn PopupMenu(
     let keydown = move |event: web_sys::KeyboardEvent| {
         let Some(menu) = node.get_untracked() else { return };
         let key = event.key();
+        // Alt+Shift+Arrow is the project switch, which the window handles.
+        if event.alt_key() && event.shift_key() {
+            return;
+        }
         match key.as_str() {
             "ArrowDown" => focus_step(&menu, Step::Next),
             "ArrowUp" => focus_step(&menu, Step::Previous),
