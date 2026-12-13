@@ -122,6 +122,23 @@ pub fn apply_move(tasks: &[Task], lanes: &[Lane], dragged: &str, target: &Target
     )
 }
 
+/// How a card shows its labels.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum LabelDisplay {
+    Each,
+    Collapsed(usize),
+}
+
+/// Up to two labels show each one; more collapse into one chip.
+pub fn label_display(count: usize) -> LabelDisplay {
+    if count < 3 { LabelDisplay::Each } else { LabelDisplay::Collapsed(count) }
+}
+
+/// The text of the one chip that stands for `count` labels.
+pub fn collapsed_label_text(count: usize) -> String {
+    format!("{count} labels")
+}
+
 /// Tasks whose title or id contains every word of `filter`, ignoring case.
 pub fn matches(task: &Task, project_key: &str, filter: &str) -> bool {
     let haystack = format!("{} {}", task.display_id(project_key), task.data.title).to_lowercase();
@@ -255,6 +272,16 @@ mod tests {
         assert_eq!(drop_index(&lane, "x", None), 1);
         assert_eq!(drop_index(&lane, "x", Some("missing")), 1);
         assert_eq!(drop_index(&[], "x", None), 0);
+    }
+
+    #[test]
+    fn should_collapse_labels_from_three_up() {
+        for count in [0, 1, 2] {
+            assert_eq!(label_display(count), LabelDisplay::Each, "{count}");
+        }
+        assert_eq!(label_display(3), LabelDisplay::Collapsed(3));
+        assert_eq!(label_display(7), LabelDisplay::Collapsed(7));
+        assert_eq!(collapsed_label_text(3), "3 labels");
     }
 
     #[test]

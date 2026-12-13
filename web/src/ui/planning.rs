@@ -4,6 +4,7 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
 
+use super::board::{ModuleGlyph, StatusIcon};
 use super::{Dialog, State, Tab, today};
 use crate::api;
 use crate::cues;
@@ -46,7 +47,7 @@ pub fn Overview() -> impl IntoView {
                 <ul class="legend">
                     {move || counts.get().into_iter().map(|(status, count)| view! {
                         <li class=status.css_class()>
-                            <span class="legend-dot" aria-hidden="true"></span>
+                            <StatusIcon status=status />
                             {format!("{} {count}", status.title())}
                         </li>
                     }).collect_view()}
@@ -206,7 +207,7 @@ fn ModuleCard(module: Module) -> impl IntoView {
     view! {
         <article class="plan-card">
             <header class="plan-head">
-                <svg class="module-glyph" viewBox="0 0 16 16" aria-hidden="true"><path d="M3 3h4v4H3zM9 3h4v4H9zM3 9h4v4H3zM9 9h4v4H9z" /></svg>
+                <ModuleGlyph />
                 <h2 title=module.name.clone()>{module.name.clone()}</h2>
             </header>
             <p class="plan-description" class:muted=none>{description}</p>
