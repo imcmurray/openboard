@@ -694,7 +694,7 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 /* Home: two cards side by side, then the full-width ones. */
 .page-title { min-width: 0; }
 .page-date { margin: 2px 0 0; font-size: 13px; }
-.home { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-content: start; align-items: start; flex: 1; min-height: 0; padding: 0 24px 24px; overflow: hidden auto; }
+.home { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, max(340px, calc(50% - 8px))), 1fr)); gap: 16px; align-content: start; align-items: start; flex: 1; min-height: 0; padding: 0 24px 24px; overflow: hidden auto; }
 .home > .wide { grid-column: 1 / -1; }
 .home .plan-row .plan-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
@@ -704,8 +704,11 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 .tile-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
 .tile-figures { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
 @media (max-width: 900px) { .home { padding-left: 16px; padding-right: 16px; } }
+@media (max-width: 900px) { .home .plan-row { min-height: 44px; } }
 @media (max-width: 699px) {
   .home, .project-tiles { grid-template-columns: minmax(0, 1fr); }
+  /* Touch screens have no tooltip, so titles wrap instead of being cut. */
+  .home .plan-row .plan-title { white-space: normal; }
 }
 
 /* Hidden sidebar: the page takes its place. */
@@ -715,14 +718,14 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 @media (min-width: 901px) { .shell.sidebar-hidden > .page { margin-left: 8px; } }
 @media (max-width: 900px) {
   .shell.sidebar-hidden { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
-  .button.show-sidebar { width: 36px; min-height: 36px; }
+  .button.show-sidebar { width: 44px; min-height: 44px; }
 }
 
 /* The "?" dialog */
 .dialog.shortcuts-dialog { width: min(440px, 100%); }
 .dialog.shortcuts-dialog:focus { outline: none; }
 /* Close stays in view while the list scrolls under it. The margins cancel the dialog's padding. */
-.dialog.shortcuts-dialog .dialog-actions { position: sticky; bottom: -16px; margin: 0 -16px -16px; padding: 8px 16px; border-top: 1px solid var(--border); background: var(--surface-raised); }
+.dialog.shortcuts-dialog .dialog-actions { position: sticky; bottom: -16px; margin: 0 -16px -16px; padding: 8px 16px; border-top: 1px solid var(--border); background: var(--surface-raised); box-shadow: 0 -8px 12px -8px rgb(0 0 0 / 30%); }
 .shortcut-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
 .shortcut-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .shortcut-row > span:first-child { min-width: 0; }
