@@ -102,6 +102,10 @@ pub fn lane_items(lanes: &[Lane], lane_id: &str) -> Vec<LaneItem> {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CardItem {
     Open,
+    /// Pin to or unpin from the sidebar.
+    Pin {
+        pinned: bool,
+    },
     Status,
     Priority,
     Type,
@@ -114,9 +118,10 @@ pub enum CardItem {
 }
 
 /// The card menu, in order.
-pub fn card_items(is_admin: bool, has_labels: bool, assigned_to_me: bool) -> Vec<CardItem> {
+pub fn card_items(is_admin: bool, has_labels: bool, assigned_to_me: bool, pinned: bool) -> Vec<CardItem> {
     [
         (CardItem::Open, true),
+        (CardItem::Pin { pinned }, is_admin),
         (CardItem::Status, true),
         (CardItem::Priority, true),
         (CardItem::Type, true),
@@ -271,9 +276,10 @@ mod tests {
     #[test]
     fn should_list_every_card_item_in_order_for_an_admin() {
         assert_eq!(
-            card_items(true, true, false),
+            card_items(true, true, false, false),
             vec![
                 CardItem::Open,
+                CardItem::Pin { pinned: false },
                 CardItem::Status,
                 CardItem::Priority,
                 CardItem::Type,
@@ -290,7 +296,7 @@ mod tests {
     #[test]
     fn should_leave_out_card_items_that_do_not_apply() {
         assert_eq!(
-            card_items(false, false, true),
+            card_items(false, false, true, true),
             vec![
                 CardItem::Open,
                 CardItem::Status,
@@ -301,5 +307,10 @@ mod tests {
                 CardItem::Archive,
             ]
         );
+    }
+
+    #[test]
+    fn should_offer_an_admin_to_unpin_a_pinned_task() {
+        assert_eq!(card_items(true, false, false, true)[1], CardItem::Pin { pinned: true });
     }
 }

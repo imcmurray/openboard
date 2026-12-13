@@ -7,18 +7,22 @@ mod menu;
 mod panel;
 mod people;
 mod search;
+mod sidebar;
 
 use std::collections::HashMap;
 use std::time::Duration;
 
 use leptos::ev;
+use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Value, json};
+use wasm_bindgen::JsCast;
 
 use crate::api::{self, ApiError};
 use crate::cues;
-use crate::model::{Label, Lane, Me, Module, Project, Role, Task, Teammate};
+use crate::model::{Label, Lane, Me, Module, Pin, Project, Role, Task, Teammate};
+use crate::spaces::{self, Direction, Scope};
 
 /// How often the page asks whether someone else changed the board.
 const POLL_INTERVAL: Duration = Duration::from_millis(1500);
@@ -59,6 +63,10 @@ pub enum MenuKind {
     Lane(String),
     /// A card's or row's menu, by task id.
     Card(String),
+    /// The sidebar's project menu, by project id.
+    Project(String),
+    /// A pinned row's menu, by pin id.
+    Pin(String),
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -71,6 +79,7 @@ pub struct OpenMenu {
 pub enum Dialog {
     DeleteLane(String),
     DeleteTask(String),
+    NewModule,
 }
 
 #[derive(Clone, Copy)]
@@ -92,6 +101,17 @@ pub struct State {
     pub tasks: RwSignal<Vec<Task>>,
     pub labels: RwSignal<Vec<Label>>,
     pub modules: RwSignal<Vec<Module>>,
+    pub pins: RwSignal<Vec<Pin>>,
+    /// The module or label the board and list are narrowed to.
+    pub scope: RwSignal<Option<Scope>>,
+    /// Whether the All projects list is open.
+    pub project_list: RwSignal<bool>,
+    /// Whether the project's name field is open.
+    pub renaming_project: RwSignal<bool>,
+    /// Set only by a project switch: which way to slide, and a count that tells switches apart.
+    pub slide: RwSignal<Option<(Direction, u64)>>,
+    /// A pin or project being dragged.
+    reordering: RwSignal<Option<sidebar::Reorder>>,
     pub selected: RwSignal<Option<String>>,
     pub layout: RwSignal<Layout>,
     pub filter: RwSignal<String>,
@@ -138,6 +158,12 @@ impl State {
             tasks: RwSignal::new(Vec::new()),
             labels: RwSignal::new(Vec::new()),
             modules: RwSignal::new(Vec::new()),
+            pins: RwSignal::new(Vec::new()),
+            scope: RwSignal::new(None),
+            project_list: RwSignal::new(false),
+            renaming_project: RwSignal::new(false),
+            slide: RwSignal::new(None),
+            reordering: RwSignal::new(None),
             selected: RwSignal::new(None),
             layout: RwSignal::new(Layout::Board),
             filter: RwSignal::new(String::new()),
@@ -226,6 +252,60 @@ impl State {
         self.menu.set(None);
         self.dialog.set(None);
         self.renaming_lane.set(None);
+        replace(self.project_list, false);
+        replace(self.renaming_project, false);
+        replace(self.reordering, None);
+    }
+
+    /// The project ids as the space bar lists them.
+    fn project_order(&self) -> Vec<String> {
+        self.projects.with_untracked(|projects| projects.iter().map(|project| project.id.clone()).collect())
+    }
+
+    /// Opens project `id`, sliding towards it when it replaces another project's page.
+    pub fn switch_project(&self, id: String) {
+        let from = (self.page.get_untracked() == Page::Project).then(|| self.project_id.get_untracked()).flatten();
+        let direction = spaces::slide_direction(&self.project_order(), from.as_deref(), &id);
+        self.open_project(id);
+        if let Some(direction) = direction {
+            self.slide.update(|slide| {
+                let generation = slide.map_or(0, |(_, generation)| generation) + 1;
+                *slide = Some((direction, generation));
+            });
+        }
+    }
+
+    /// Switches to the previous or next project in bar order, wrapping.
+    pub fn step_project(&self, direction: Direction) {
+        let order = self.project_order();
+        if order.len() < 2 {
+            return;
+        }
+        if let Some(id) = spaces::neighbour(&order, self.project_id.get_untracked().as_deref(), direction) {
+            self.switch_project(id);
+        }
+    }
+
+    /// Narrows the board to a module or label (or not at all), and shows it.
+    pub fn set_scope(&self, scope: Option<Scope>) {
+        if self.page.get_untracked() != Page::Project {
+            let Some(id) = self.project_id.get_untracked() else { return };
+            self.open_project(id);
+        }
+        replace(self.scope, scope);
+    }
+
+    /// Shows a project that was just created, before the project list has it.
+    fn open_new_project(&self, project: &Value) {
+        let (Some(id), Some(key)) = (project["id"].as_str(), project["key"].as_str()) else { return };
+        self.close_popups();
+        set_address(key);
+        self.selected.set(None);
+        self.filter.set(String::new());
+        self.scope.set(None);
+        self.page.set(Page::Project);
+        self.project_id.set(Some(id.to_string()));
+        self.reload_projects();
     }
 
     /// Opens a project's board, with its key in the address.
@@ -258,8 +338,11 @@ impl State {
                 self.selected.set(None);
             }
             self.filter.set(String::new());
-            // A name field left over from the other project would hold this reload back.
+            replace(self.scope, None);
+            replace(self.renaming_project, false);
+            // A name field or drag left over from the other project would hold this reload back.
             self.renaming_lane.set(None);
+            replace(self.reordering, None);
             self.project_id.set(Some(project_id));
         }
         self.reload_board();
@@ -284,6 +367,27 @@ impl State {
         }
     }
 
+    /// Follows the address when it changes with the page open (Back, Forward, a typed or linked
+    /// `#KEY`), so the page always shows what the address says.
+    fn follow_address(&self) {
+        let hash = web_sys::window().and_then(|window| window.location().hash().ok()).unwrap_or_default();
+        match hash.trim_start_matches('#') {
+            "me" if self.page.get_untracked() != Page::MyWork => self.open_page(Page::MyWork),
+            "team" if self.page.get_untracked() != Page::Team => self.open_page(Page::Team),
+            "" | "me" | "team" => {}
+            key => {
+                let key = key.to_uppercase();
+                let found = self.projects.with_untracked(|projects| {
+                    projects.iter().find(|project| project.key == key).map(|project| project.id.clone())
+                });
+                let showing = self.page.get_untracked() == Page::Project && self.project_id.get_untracked() == found;
+                if let Some(id) = found.filter(|_| !showing) {
+                    self.open_project(id);
+                }
+            }
+        }
+    }
+
     pub fn reload_projects(&self) {
         let state = *self;
         spawn_local(async move {
@@ -299,6 +403,13 @@ impl State {
                     state.wanted_key.set(None);
                     let first = projects.first().map(|project| project.id.clone());
                     replace(state.projects, projects);
+                    // A dragged project that is gone never ends its drag.
+                    let order = state.project_order();
+                    let dragged =
+                        state.reordering.get_untracked().filter(|reorder| reorder.list == sidebar::DragList::Projects);
+                    if dragged.is_some_and(|reorder| !order.contains(&reorder.dragged)) {
+                        state.reordering.set(None);
+                    }
                     match still_there.or(from_address).or(first) {
                         Some(id) => state.use_project(id),
                         None => state.project_id.set(None),
@@ -318,7 +429,11 @@ impl State {
         // A redraw would drop a drag in progress, cut a glide short, or lose a lane name being
         // typed, so the reload waits.
         let wait = self.settle_until.get_untracked() - js_sys::Date::now();
-        if self.dragging.get_untracked().is_some() || self.renaming_lane.get_untracked().is_some() || wait > 0.0 {
+        if self.dragging.get_untracked().is_some()
+            || self.reordering.with_untracked(Option::is_some)
+            || self.renaming_lane.get_untracked().is_some()
+            || wait > 0.0
+        {
             set_timeout(move || state.reload_board(), Duration::from_millis(wait.max(200.0) as u64));
             return;
         }
@@ -330,20 +445,31 @@ impl State {
                     api::call::<Vec<Task>>("tasks", arguments.clone()).await?,
                     api::call::<Vec<Label>>("labels", arguments.clone()).await?,
                     api::call::<Vec<Module>>("modules", arguments.clone()).await?,
+                    api::call::<Vec<Pin>>("pins", arguments.clone()).await?,
                     api::call::<HashMap<String, i64>>("task_activity", arguments).await?,
                 ))
             };
             match loaded.await {
-                Ok((lanes, tasks, labels, modules, activity)) => {
+                Ok((lanes, tasks, labels, modules, pins, activity)) => {
                     if state.project_id.get_untracked().as_deref() != Some(project_id.as_str()) {
                         return;
                     }
-                    // The name field may have opened while this was loading.
-                    if state.renaming_lane.get_untracked().is_some() {
+                    // The name field may have opened, or a drag started, while this was loading.
+                    if state.renaming_lane.get_untracked().is_some() || state.reordering.with_untracked(Option::is_some)
+                    {
                         state.reload_board();
                         return;
                     }
+                    let scope_gone = state.scope.with_untracked(|scope| match scope {
+                        Some(Scope::Module(id)) => !modules.iter().any(|module| &module.id == id),
+                        Some(Scope::Label(id)) => !labels.iter().any(|label| &label.id == id),
+                        None => false,
+                    });
+                    if scope_gone {
+                        state.scope.set(None);
+                    }
                     state.merge_activity(activity);
+                    replace(state.pins, pins);
                     replace(state.lanes, lanes);
                     replace(state.tasks, tasks);
                     replace(state.labels, labels);
@@ -433,6 +559,24 @@ impl State {
     }
 }
 
+/// Whether a key press went to something that takes text.
+fn typing_in(event: &web_sys::Event) -> bool {
+    let fields = "input, textarea, select, [contenteditable]:not([contenteditable='false'])";
+    let target = event.target().and_then(|target| target.dyn_into::<web_sys::Element>().ok());
+    target.is_some_and(|target| target.closest(fields).ok().flatten().is_some())
+}
+
+/// Puts focus back on the All projects button.
+fn focus_all_projects() {
+    let button = web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.query_selector(".all-projects-button").ok().flatten())
+        .and_then(|element| element.dyn_into::<web_sys::HtmlElement>().ok());
+    if let Some(button) = button {
+        let _ = button.focus();
+    }
+}
+
 /// Today's date in the browser's local time zone, `YYYY-MM-DD`.
 pub fn today() -> String {
     let now = js_sys::Date::new_0();
@@ -466,15 +610,34 @@ pub fn App() -> impl IntoView {
         }
     });
 
+    let _address = window_event_listener(ev::hashchange, move |_| state.follow_address());
+
     let _keys = window_event_listener(ev::keydown, move |event| {
         let command = event.ctrl_key() || event.meta_key();
         if command && event.key().eq_ignore_ascii_case("k") {
             event.prevent_default();
             state.menu.set(None);
+            replace(state.project_list, false);
             state.searching.set(true);
+        } else if event.alt_key() && event.shift_key() && !command {
+            let direction = match event.key().as_str() {
+                "ArrowLeft" => Direction::Previous,
+                "ArrowRight" => Direction::Next,
+                _ => return,
+            };
+            if typing_in(&event) || state.searching.get_untracked() || state.dialog.get_untracked().is_some() {
+                return;
+            }
+            event.prevent_default();
+            state.menu.set(None);
+            replace(state.project_list, false);
+            state.step_project(direction);
         } else if event.key() == "Escape" {
             if state.menu.get_untracked().is_some() {
                 board_menus::close_menu(state, true);
+            } else if state.project_list.get_untracked() {
+                state.project_list.set(false);
+                focus_all_projects();
             } else if state.dialog.get_untracked().is_some() {
                 state.dialog.set(None);
             } else if state.searching.get_untracked() {
@@ -523,22 +686,14 @@ pub fn App() -> impl IntoView {
 fn Sidebar() -> impl IntoView {
     let state = expect_context::<State>();
     let adding = RwSignal::new(false);
-    let create = move |name: String| {
-        adding.set(false);
-        if name.trim().is_empty() {
-            return;
-        }
-        let state = state;
-        state.change("create_project", json!({ "name": name }), move |project| {
-            state.reload_projects();
-            if let Some(id) = project["id"].as_str() {
-                state.page.set(Page::Project);
-                state.project_id.set(Some(id.to_string()));
-            }
-        });
-    };
+    // Made once, so reloads and project switches leave the sections as they were.
+    let (pinned, modules, labels) =
+        (sidebar::fold_signal("pinned"), sidebar::fold_signal("modules"), sidebar::fold_signal("labels"));
+    let node = NodeRef::<html::Aside>::new();
+    sidebar::listen_for_swipes(state, node);
+    sidebar::drive_slide(state);
     view! {
-        <aside class="sidebar">
+        <aside class="sidebar" node_ref=node>
             <div class="brand">"OpenBoard"</div>
             <nav class="views" aria-label="People">
                 <button class="project" class:selected=move || state.page.get() == Page::MyWork on:click=move |_| state.open_page(Page::MyWork)>
@@ -550,51 +705,17 @@ fn Sidebar() -> impl IntoView {
                     <span class="project-name">"Team"</span>
                 </button>
             </nav>
-            <nav class="projects" aria-label="Projects">
-                <For
-                    each=move || state.projects.get()
-                    key=|project| (project.id.clone(), project.name.clone(), project.key.clone(), project.color.clone())
-                    let:project
-                >
-                    {
-                        let id = project.id.clone();
-                        let selected = id.clone();
-                        view! {
-                            <button
-                                class="project"
-                                class:selected=move || state.page.get() == Page::Project && state.project_id.get().as_deref() == Some(selected.as_str())
-                                on:click=move |_| state.open_project(id.clone())
-                            >
-                                <span class=format!("dot color-{}", project.color)></span>
-                                <span class="project-name">{project.name.clone()}</span>
-                                <span class="project-key">{project.key.clone()}</span>
-                            </button>
-                        }
-                    }
-                </For>
-            </nav>
-            <Show when=move || state.is_admin()>
-                {move || if adding.get() {
-                    view! {
-                        <input
-                            class="new-project"
-                            placeholder="Project name"
-                            autofocus
-                            on:keydown=move |event| match event.key().as_str() {
-                                "Enter" => create(event_target_value(&event)),
-                                "Escape" => adding.set(false),
-                                _ => {}
-                            }
-                            on:blur=move |_| adding.set(false)
-                        />
-                    }.into_any()
-                } else {
-                    view! { <button class="button subtle" on:click=move |_| adding.set(true)>"+ New project"</button> }.into_any()
-                }}
-            </Show>
+            <div class="space-area">
+                <sidebar::SpaceHeader />
+                <sidebar::PinnedSection folded=pinned />
+                <sidebar::ModulesSection folded=modules />
+                <sidebar::LabelsSection folded=labels />
+            </div>
             <div class="whoami">
                 {move || state.me.get().map(|me| format!("{} · {}", me.name, if me.role == Role::Admin { "admin" } else { "member" }))}
             </div>
+            <sidebar::NewProjectField adding=adding />
+            <sidebar::SpaceBar adding=adding />
         </aside>
     }
 }
@@ -609,6 +730,7 @@ fn PageHeader() -> impl IntoView {
                 Page::MyWork => "My work".to_string(),
                 Page::Team => "Team".to_string(),
             }}</h1>
+            {move || (state.page.get() == Page::Project).then(|| view! { <ScopeChip /> })}
             <div class="tools">
                 <Show when=move || state.page.get() == Page::Project>
                 <input
@@ -647,6 +769,36 @@ fn PageHeader() -> impl IntoView {
     }
 }
 
+/// The module or label filter, with a button that removes it.
+#[component]
+fn ScopeChip() -> impl IntoView {
+    let state = expect_context::<State>();
+    move || -> Option<AnyView> {
+        let (word, clear, name) = match state.scope.get()? {
+            Scope::Module(id) => (
+                "Module",
+                "Clear module filter",
+                state
+                    .modules
+                    .with(|modules| modules.iter().find(|module| module.id == id).map(|it| it.name.clone()))?,
+            ),
+            Scope::Label(id) => (
+                "Label",
+                "Clear label filter",
+                state.labels.with(|labels| labels.iter().find(|label| label.id == id).map(|it| it.name.clone()))?,
+            ),
+        };
+        let shown = format!("{word}: {name}");
+        let chip = view! {
+            <span class="scope-chip">
+                <span class="scope-name" title=shown.clone()>{shown.clone()}</span>
+                <button type="button" aria-label=clear title=clear on:click=move |_| state.scope.set(None)>"×"</button>
+            </span>
+        };
+        Some(chip.into_any())
+    }
+}
+
 #[component]
 fn NoProjects() -> impl IntoView {
     let state = expect_context::<State>();
@@ -654,7 +806,7 @@ fn NoProjects() -> impl IntoView {
         <div class="empty">
             <h2>"No projects yet"</h2>
             <p>{move || if state.is_admin() {
-                "Create the first one with “+ New project” in the sidebar."
+                "Create the first one with the New project button at the bottom of the sidebar."
             } else {
                 "Ask an admin to create a project for the team."
             }}</p>

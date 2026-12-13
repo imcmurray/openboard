@@ -43,6 +43,16 @@ web-sys = { version = "0.3", features = [
     "RequestInit",
     "Response",
     "Window",
+    "Blob",
+    "BlobPropertyBag",
+    "DomTokenList",
+    "EventTarget",
+    "HtmlAnchorElement",
+    "ScrollIntoViewOptions",
+    "ScrollLogicalPosition",
+    "Storage",
+    "Url",
+    "WheelEvent",
 ] }
 
 [profile.release]
