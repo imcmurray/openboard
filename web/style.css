@@ -385,9 +385,11 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 .menu-item:focus-visible { outline-offset: -2px; }
 .menu-item.destructive { color: var(--red); }
 .menu-item[aria-disabled="true"] { color: var(--muted); opacity: 0.55; background: none; cursor: default; }
-.menu-item[aria-checked="true"]::after { content: "✓"; margin-left: auto; padding-left: 16px; }
-.submenu-item::after { content: "▸"; margin-left: auto; padding-left: 16px; color: var(--muted); }
-.submenu-item[aria-expanded="true"]::after { content: "▾"; }
+/* The empty text after "/" keeps the marks out of the items' names; the line before it is for browsers
+   without that form. */
+.menu-item[aria-checked="true"]::after { content: "✓"; content: "✓" / ""; margin-left: auto; padding-left: 16px; }
+.submenu-item::after { content: "▸"; content: "▸" / ""; margin-left: auto; padding-left: 16px; color: var(--muted); }
+.submenu-item[aria-expanded="true"]::after { content: "▾"; content: "▾" / ""; }
 .submenu { display: flex; flex-direction: column; padding-left: 12px; }
 .menu-heading { padding: 8px 12px 4px; color: var(--muted); font-size: 12px; font-weight: 600; }
 /* The note wraps to the menu's width instead of widening it. */
@@ -634,3 +636,52 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 
 .stat-value.alert { color: var(--red); }
 @media (max-width: 900px) { .project-tabs button { min-height: 44px; } }
+
+/* Filters and Display */
+.filters-badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 6px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: 11px; font-weight: 700; }
+.older-hidden { flex: none; margin: 0; padding: 0 4px; color: var(--muted); font-size: 12px; }
+.board.compact .lane { gap: 6px; }
+.board.compact .card { gap: 4px; padding: 8px; }
+.board.compact .cards > .card, .board.compact .drop-slot.open { margin-bottom: 4px; }
+.board.compact .chip, .list.compact .chip { min-height: 18px; padding: 0 6px; }
+.list.compact { gap: 16px; }
+.list.compact .list-group { gap: 2px; }
+.list.compact .row { gap: 2px 16px; padding: 4px 12px; }
+
+/* Project Settings and the theme editor. A tall dialog scrolls inside itself. */
+.overlay > .dialog { max-height: 100%; overflow-y: auto; }
+.dialog > * { flex: none; }
+.overlay.tall { padding-top: 4vh; }
+.dialog.settings-dialog { width: min(480px, 100%); }
+.dialog h3 { margin: 0; font-size: 13px; color: var(--muted); }
+.key-field { display: flex; flex-direction: column; gap: 4px; }
+.key-field p { font-size: 12px; }
+.label-rows { display: flex; flex-direction: column; gap: 8px; }
+.label-row { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.label-row .dialog-input { flex: 1; min-width: 0; }
+.dialog .label-row select { flex: none; width: 104px; }
+.label-row .icon { flex: none; }
+/* Keeps the New label row's select in line with those that have a delete button. */
+.label-row:last-child:not(:only-child), .label-row:only-child { padding-right: 40px; }
+.label-confirm { display: flex; flex-direction: column; gap: 8px; padding: 8px; border: 1px solid color-mix(in srgb, var(--red) 55%, transparent); border-radius: 8px; }
+.dialog p.dialog-error { color: var(--red); }
+
+/* No scrim: the tint being edited stays in view. */
+.overlay.theme-overlay { justify-content: flex-end; padding-top: 4vh; background: transparent; }
+.dialog.theme-dialog { width: min(360px, 100%); }
+.color-rows { display: flex; flex-direction: column; gap: 8px; }
+.color-row { display: flex; align-items: center; gap: 8px; }
+.dialog .color-row label { flex: 1; flex-direction: row; align-items: center; justify-content: space-between; }
+.color-row input[type="color"] { width: 64px; height: 32px; padding: 2px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); cursor: pointer; }
+.add-color { align-self: flex-start; }
+.presets { display: flex; flex-wrap: wrap; gap: 8px; }
+.preset { width: 28px; height: 28px; padding: 0; border: 1px solid var(--glass-border); border-radius: 50%; cursor: pointer; }
+.dialog fieldset { display: flex; flex-wrap: wrap; gap: 16px; margin: 0; padding: 8px 12px; border: 1px solid var(--border); border-radius: 8px; }
+.dialog legend { padding: 0 4px; color: var(--muted); }
+.dialog fieldset label { flex-direction: row; align-items: center; color: var(--text); }
+.dialog input[type="range"] { width: 100%; accent-color: var(--accent); }
+/* Narrow screens have the sidebar on top, so the editor sits at the bottom. */
+@media (max-width: 900px) {
+  .overlay.theme-overlay { align-items: flex-end; justify-content: center; padding: 16px; }
+  .overlay.theme-overlay > .dialog { max-height: 65%; }
+}

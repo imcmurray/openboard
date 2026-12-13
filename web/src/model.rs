@@ -54,6 +54,68 @@ pub struct Project {
     pub other: serde_json::Map<String, Value>,
 }
 
+impl Project {
+    /// The whole project as the core's `Project` reads it: `other` plus every named field, with the
+    /// intensity and grain as the integers the core takes.
+    pub fn to_json(&self) -> Value {
+        let mut project = self.other.clone();
+        let percent = crate::theme::percent;
+        for (name, value) in [
+            ("id", Value::from(self.id.as_str())),
+            ("name", Value::from(self.name.as_str())),
+            ("key", Value::from(self.key.as_str())),
+            ("color", Value::from(self.color.as_str())),
+            ("icon", Value::from(self.icon.as_str())),
+            ("theme_colors", Value::from(self.theme_colors.clone())),
+            ("theme_mode", Value::from(crate::theme::ThemeMode::from_word(&self.theme_mode).word())),
+            ("theme_intensity", Value::from(percent(self.theme_intensity))),
+            ("theme_grain", Value::from(percent(self.theme_grain))),
+        ] {
+            project.insert(name.to_string(), value);
+        }
+        Value::Object(project)
+    }
+
+    /// Arguments for `save_project_settings`. The repository is always null.
+    pub fn settings_arguments(
+        &self,
+        name: &str,
+        key: &str,
+        description: &str,
+        labels: &[Label],
+        new_label_name: &str,
+        new_label_color: &str,
+    ) -> Value {
+        let mut project = self.to_json();
+        project["name"] = Value::from(name);
+        project["key"] = Value::from(key.trim().to_uppercase());
+        project["notes"] = Value::from(description);
+        let labels: Vec<Value> = labels
+            .iter()
+            .map(|label| {
+                serde_json::json!({
+                    "id": label.id, "project_id": self.id, "name": label.name, "color": label.color,
+                    "sort_order": label.sort_order,
+                })
+            })
+            .collect();
+        serde_json::json!({
+            "project": project, "labels": labels, "new_label_name": new_label_name,
+            "new_label_color": new_label_color, "repository": null,
+        })
+    }
+
+    /// Arguments for `update_project`, with only the four theme fields taken from `draft`.
+    pub fn theme_arguments(&self, draft: &crate::theme::ThemeDraft) -> Value {
+        let mut project = self.to_json();
+        project["theme_colors"] = Value::from(draft.colors.iter().take(3).cloned().collect::<Vec<_>>());
+        project["theme_mode"] = Value::from(draft.mode.word());
+        project["theme_intensity"] = Value::from(draft.intensity.clamp(0, 100));
+        project["theme_grain"] = Value::from(draft.grain.clamp(0, 100));
+        serde_json::json!({ "project": project })
+    }
+}
+
 fn default_theme_mode() -> String {
     "auto".to_string()
 }
@@ -227,6 +289,16 @@ pub struct Label {
     pub id: String,
     pub name: String,
     pub color: String,
+    #[serde(default)]
+    pub project_id: String,
+    #[serde(default)]
+    pub sort_order: i64,
+}
+
+impl Label {
+    /// The color tokens a label can take.
+    pub const COLORS: [&'static str; 10] =
+        ["indigo", "blue", "teal", "green", "orange", "pink", "purple", "red", "yellow", "gray"];
 }
 
 #[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
@@ -463,6 +535,93 @@ pub(crate) mod tests {
         for field in ["theme_colors", "theme_mode", "theme_intensity", "theme_grain"] {
             assert!(!ob.other.contains_key(field), "{field} is still in `other`");
         }
+    }
+
+    #[test]
+    fn should_save_settings_with_the_key_uppercased_and_no_repository() {
+        let ob = sample("OB");
+
+        let arguments = ob.settings_arguments("Name", " qa ", "About", &[], "", "blue");
+
+        assert_eq!(arguments["project"]["key"], json!("QA"));
+        assert_eq!(arguments["project"]["notes"], json!("About"));
+        assert_eq!(arguments["project"]["theme_intensity"], json!(60));
+        assert_eq!(arguments["project"]["sort_order"], ob.other["sort_order"]);
+        assert_eq!(arguments["repository"], Value::Null);
+    }
+
+    /// A project with every field the core's `Project` has, and one added later.
+    fn whole_project() -> Value {
+        json!({
+            "id": "p1", "name": "Website", "key": "WEB", "color": "teal", "icon": "globe", "notes": "Old",
+            "archived": false, "sort_order": 2, "created_at": 1_700_000_000_000_i64,
+            "theme_colors": ["#6E5BF0"], "theme_mode": "dark", "theme_intensity": 60, "theme_grain": 20,
+            "a_field_added_later": 7
+        })
+    }
+
+    fn read_project(json: Value) -> Project {
+        serde_json::from_value(json).expect("a project")
+    }
+
+    #[test]
+    fn should_write_the_whole_project_with_whole_numbers() {
+        // The core's intensity and grain arrive as 60 and 20, are read as floats, and go back whole.
+        assert_eq!(read_project(whole_project()).to_json(), whole_project());
+
+        for (stored, sent) in [(60.0, 60), (12.6, 13), (-5.0, 0), (140.0, 100)] {
+            let mut project = read_project(whole_project());
+            project.theme_intensity = stored;
+            project.theme_grain = stored;
+            let written = project.to_json();
+
+            assert_eq!(written["theme_intensity"], json!(sent), "{stored}");
+            assert_eq!(written["theme_grain"], json!(sent), "{stored}");
+        }
+    }
+
+    #[test]
+    fn should_send_exactly_the_settings_arguments() {
+        let label: Label = serde_json::from_value(json!({
+            "id": "l1", "name": "Docs", "color": "red", "project_id": "other", "sort_order": 3
+        }))
+        .unwrap();
+
+        let arguments = read_project(whole_project()).settings_arguments("Site", "st", "New", &[label], "QA", "pink");
+
+        let mut project = whole_project();
+        project["name"] = json!("Site");
+        project["key"] = json!("ST");
+        project["notes"] = json!("New");
+        assert_eq!(
+            arguments,
+            json!({
+                "project": project,
+                "labels": [{ "id": "l1", "project_id": "p1", "name": "Docs", "color": "red", "sort_order": 3 }],
+                "new_label_name": "QA",
+                "new_label_color": "pink",
+                "repository": null
+            })
+        );
+    }
+
+    #[test]
+    fn should_change_only_the_theme_in_the_theme_arguments() {
+        let draft = crate::theme::ThemeDraft {
+            colors: ["#111111", "#222222", "#333333", "#444444"].map(String::from).to_vec(),
+            mode: crate::theme::ThemeMode::Light,
+            intensity: 140,
+            grain: -3,
+        };
+
+        let arguments = read_project(whole_project()).theme_arguments(&draft);
+
+        let mut project = whole_project();
+        project["theme_colors"] = json!(["#111111", "#222222", "#333333"]);
+        project["theme_mode"] = json!("light");
+        project["theme_intensity"] = json!(100);
+        project["theme_grain"] = json!(0);
+        assert_eq!(arguments, json!({ "project": project }));
     }
 
     #[test]

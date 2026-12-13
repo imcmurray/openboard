@@ -25,9 +25,11 @@ use crate::address::{self, Address};
 use crate::api::{self, ApiError};
 use crate::appearance::{Appearance, SCHEME_KEY, SURFACE_KEY, Scheme, Surface, html_class};
 use crate::cues;
+use crate::display::{DISPLAY_KEY, Display};
+use crate::filters::{self, Filters};
 use crate::model::{Label, Lane, Me, Module, Pin, Project, Role, Task, Teammate};
 use crate::spaces::{self, Direction, Scope};
-use crate::theme::{self, SpaceTheme};
+use crate::theme::{self, SpaceTheme, ThemeDraft};
 
 /// How often the page asks whether someone else changed the board.
 const POLL_INTERVAL: Duration = Duration::from_millis(1500);
@@ -74,6 +76,10 @@ pub enum MenuKind {
     Pin(String),
     /// The sidebar footer's Appearance menu.
     Appearance,
+    /// The header's Filters menu.
+    Filters,
+    /// The header's Display menu.
+    Display,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -94,6 +100,10 @@ pub enum Dialog {
         id: String,
         title: String,
     },
+    /// A project's settings, by project id.
+    ProjectSettings(String),
+    /// A project's theme editor, by project id.
+    ThemeEditor(String),
 }
 
 #[derive(Clone, Copy)]
@@ -120,6 +130,14 @@ pub struct State {
     pub pins: RwSignal<Vec<Pin>>,
     /// The module or label the board and list are narrowed to.
     pub scope: RwSignal<Option<Scope>>,
+    /// What the current project's board and list are filtered by.
+    pub filters: RwSignal<Filters>,
+    /// What cards show and how the board is laid out, as this browser last chose.
+    pub display: RwSignal<Display>,
+    /// The theme editor's live preview: (project id, draft). None when the editor is closed.
+    pub theme_draft: RwSignal<Option<(String, ThemeDraft)>>,
+    /// Each project's stored filters, so they last the visit even when sessionStorage fails.
+    session_filters: StoredValue<HashMap<String, String>>,
     /// Whether the All projects list is open.
     pub project_list: RwSignal<bool>,
     /// Whether the project's name field is open.
@@ -179,6 +197,10 @@ impl State {
             modules: RwSignal::new(Vec::new()),
             pins: RwSignal::new(Vec::new()),
             scope: RwSignal::new(None),
+            filters: RwSignal::new(Filters::default()),
+            display: RwSignal::new(stored_display()),
+            theme_draft: RwSignal::new(None),
+            session_filters: StoredValue::new(HashMap::new()),
             project_list: RwSignal::new(false),
             renaming_project: RwSignal::new(false),
             slide: RwSignal::new(None),
@@ -208,9 +230,33 @@ impl State {
         self.projects.with(|projects| projects.iter().find(|project| project.id == id).cloned())
     }
 
-    /// The theme of the project the sidebar shows.
+    /// The theme of the project the sidebar shows, or the one being edited for it.
     fn space_theme(&self) -> SpaceTheme {
-        self.project().as_ref().map_or_else(theme::neutral, theme::space_theme)
+        let Some(project) = self.project() else { return theme::neutral() };
+        self.theme_draft.with(|draft| match draft {
+            Some((id, draft)) if *id == project.id => draft.space_theme(&project.color),
+            _ => theme::space_theme(&project),
+        })
+    }
+
+    /// The filters and scope last used for a project in this session.
+    fn stored_filters(&self, project_id: &str) -> (Filters, Option<Scope>) {
+        let key = filters::storage_key(project_id);
+        let text = self
+            .session_filters
+            .with_value(|stored| stored.get(&key).cloned())
+            .or_else(|| session_storage().and_then(|storage| storage.get_item(&key).ok().flatten()));
+        filters::from_stored(text.as_deref())
+    }
+
+    fn store_filters(&self, project_id: &str, text: String) {
+        let key = filters::storage_key(project_id);
+        if let Some(storage) = session_storage() {
+            let _ = storage.set_item(&key, &text);
+        }
+        self.session_filters.update_value(|stored| {
+            stored.insert(key, text);
+        });
     }
 
     pub fn project_key(&self, project_id: &str) -> String {
@@ -330,6 +376,7 @@ impl State {
         self.selected.set(None);
         self.filter.set(String::new());
         self.scope.set(None);
+        replace(self.filters, Filters::default());
         self.page.set(Page::Project);
         self.project_id.set(Some(id.to_string()));
         self.reload_projects();
@@ -378,7 +425,9 @@ impl State {
                 self.selected.set(None);
             }
             self.filter.set(String::new());
-            replace(self.scope, None);
+            let (filters, scope) = self.stored_filters(&project_id);
+            replace(self.filters, filters);
+            replace(self.scope, scope);
             replace(self.renaming_project, false);
             // A name field or drag left over from the other project would hold this reload back.
             self.renaming_lane.set(None);
@@ -433,6 +482,11 @@ impl State {
     }
 
     pub fn reload_projects(&self) {
+        self.reload_projects_then(|| {});
+    }
+
+    /// Reloads the projects; `then` runs once the new list is in.
+    fn reload_projects_then(&self, then: impl FnOnce() + 'static) {
         let state = *self;
         spawn_local(async move {
             match api::call::<Vec<Project>>("projects", json!({ "include_archived": false })).await {
@@ -461,10 +515,23 @@ impl State {
                     if state.page.get_untracked() != Page::Project {
                         state.reload_all_tasks();
                     }
+                    then();
                 }
                 Err(error) => state.report(error),
             }
         });
+    }
+
+    /// Puts a project's new key in the address, in place of the old one, so reload and Back keep
+    /// working.
+    fn rewrite_address(&self, project_id: &str, key: &str) {
+        let showing = self.page.get_untracked() == Page::Project
+            && self.project_id.get_untracked().as_deref() == Some(project_id)
+            && self.project_key(project_id) == key;
+        let Some(location) = web_sys::window().map(|window| window.location()) else { return };
+        if let (true, Ok(path)) = (showing, location.pathname()) {
+            let _ = location.replace(&format!("{path}#{}", address::format(key, self.tab.get_untracked())));
+        }
     }
 
     pub fn reload_board(&self) {
@@ -511,6 +578,10 @@ impl State {
                     });
                     if scope_gone {
                         state.scope.set(None);
+                    }
+                    let mut filters = state.filters.get_untracked();
+                    if filters.retain_labels(&labels) {
+                        state.filters.set(filters);
                     }
                     state.merge_activity(activity);
                     replace(state.pins, pins);
@@ -651,6 +722,22 @@ fn store_appearance(appearance: Appearance) {
     let _ = storage.set_item(SCHEME_KEY, appearance.scheme.word());
 }
 
+fn session_storage() -> Option<web_sys::Storage> {
+    web_sys::window()?.session_storage().ok().flatten()
+}
+
+/// The stored Display choices; the defaults when storage can't be read.
+fn stored_display() -> Display {
+    let stored = sidebar::storage().and_then(|storage| storage.get_item(DISPLAY_KEY).ok().flatten());
+    Display::from_stored(stored.as_deref())
+}
+
+fn store_display(display: Display) {
+    if let Some(storage) = sidebar::storage() {
+        let _ = storage.set_item(DISPLAY_KEY, &display.to_stored());
+    }
+}
+
 /// Puts the choices on `<html>`, where style.css reads them.
 fn apply_appearance(appearance: Appearance) {
     let document = web_sys::window().and_then(|window| window.document());
@@ -681,6 +768,18 @@ pub fn App() -> impl IntoView {
             store_appearance(appearance);
         }
         appearance
+    });
+    Effect::new(move |previous: Option<Display>| {
+        let display = state.display.get();
+        if previous.is_some_and(|previous| previous != display) {
+            store_display(display);
+        }
+        display
+    });
+    Effect::new(move |_| {
+        let Some(project_id) = state.project_id.get() else { return };
+        let text = state.filters.with(|chosen| state.scope.with(|scope| filters::to_stored(chosen, scope.as_ref())));
+        state.store_filters(&project_id, text);
     });
     let theme = Memo::new(move |_| state.space_theme());
 
@@ -840,7 +939,7 @@ fn PageHeader() -> impl IntoView {
                 Page::MyWork => "My work".to_string(),
                 Page::Team => "Team".to_string(),
             }}</h1>
-            {move || on_board().then(|| view! { <ScopeChip /> })}
+            {move || on_board().then(|| view! { <ScopeChip /> <FilterChips /> })}
             <div class="tools">
                 <Show when=on_board>
                 <input
@@ -858,6 +957,30 @@ fn PageHeader() -> impl IntoView {
                     title="Show only items assigned to you"
                     on:click=move |_| state.only_mine.update(|only| *only = !*only)
                 >"Mine"</button>
+                <button
+                    type="button"
+                    class="button"
+                    aria-label="Filters"
+                    aria-haspopup="menu"
+                    aria-expanded=move || menu_open(state, &MenuKind::Filters).to_string()
+                    data-filters-options=""
+                    on:click=move |event| sidebar::toggle_menu(state, MenuKind::Filters, &event)
+                >
+                    "Filters"
+                    {move || {
+                        let count = active_filters(state);
+                        (count > 0).then(|| view! { <span class="filters-badge" aria-hidden="true">{count}</span> })
+                    }}
+                </button>
+                <button
+                    type="button"
+                    class="button"
+                    aria-label="Display"
+                    aria-haspopup="menu"
+                    aria-expanded=move || menu_open(state, &MenuKind::Display).to_string()
+                    data-display-options=""
+                    on:click=move |event| sidebar::toggle_menu(state, MenuKind::Display, &event)
+                >"Display"</button>
                 <div class="segmented" role="group" aria-label="Layout">
                     <button
                         type="button"
@@ -885,6 +1008,48 @@ fn PageHeader() -> impl IntoView {
                 </button>
             </div>
         </header>
+    }
+}
+
+fn menu_open(state: State, kind: &MenuKind) -> bool {
+    state.menu.with(|menu| menu.as_ref().is_some_and(|open| &open.kind == kind))
+}
+
+fn active_filters(state: State) -> usize {
+    state.filters.with(|chosen| state.scope.with(|scope| filters::badge_count(chosen, scope.as_ref())))
+}
+
+/// A chip per Filters section in use, and "Clear all" once two filters are on.
+#[component]
+fn FilterChips() -> impl IntoView {
+    let state = expect_context::<State>();
+    let chips = Memo::new(move |_| state.filters.with(|chosen| state.labels.with(|labels| chosen.chips(labels))));
+    let several = Memo::new(move |_| active_filters(state) >= 2);
+    view! {
+        {move || chips.get().into_iter().map(|chip| {
+            let (section, clear) = (chip.section, chip.clear);
+            view! {
+                <span class="scope-chip">
+                    <span class="scope-name" title=chip.text.clone()>{chip.text.clone()}</span>
+                    <button
+                        type="button"
+                        aria-label=clear
+                        title=clear
+                        on:click=move |_| state.filters.update(|chosen| chosen.clear(section))
+                    >"×"</button>
+                </span>
+            }
+        }).collect_view()}
+        {move || several.get().then(|| view! {
+            <button
+                type="button"
+                class="button clear-all"
+                on:click=move |_| {
+                    state.filters.set(Filters::default());
+                    state.scope.set(None);
+                }
+            >"Clear all"</button>
+        })}
     }
 }
 
