@@ -589,3 +589,11 @@ async fn should_refuse_to_start_on_a_store_that_cannot_be_opened() {
 
     assert!(message.starts_with(&format!("Can't open the store at {store_path} for backups: ")), "{message}");
 }
+
+#[test]
+fn should_wait_a_day_after_a_backup_and_an_hour_after_a_failure() {
+    use openboard_server::backup::{INTERVAL, RETRY, next_delay};
+    assert_eq!(next_delay(true), INTERVAL);
+    assert_eq!(next_delay(false), RETRY);
+    assert!(RETRY < INTERVAL);
+}

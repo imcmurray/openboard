@@ -76,7 +76,7 @@ Open the admin link in a browser. Then give each person their link, one at a tim
 
 **Built in.** The server writes a backup to `./backups` (mounted at `/backups`) at startup if the last one is a day old or more, then every 24 h. It keeps the newest 14 (set `OPENBOARD_BACKUP_KEEP` under `environment` in `compose.yaml` to change that). They are named `openboard-YYYYMMDDTHHMMSSZ.json`, with the time in UTC. Each is one JSON file with every project, task, label and history entry.
 
-**The folder.** It must exist and be writable by uid 10001 before the first start: `sudo install -d -o 10001 -m 700 backups`. If Docker creates it instead, it will be owned by root, and each backup fails with a line in `docker compose logs openboard`.
+**The folder.** It must exist and be writable by uid 10001 before the first start: `sudo install -d -o 10001 -m 700 backups`. If Docker creates it instead, it will be owned by root, and each backup fails with a line in `docker compose logs openboard` and is tried again an hour later.
 
 **Checking.** Look for `Backup written:` or `Backup failed:` in `docker compose logs openboard`, and run `sudo ls backups/`.
 

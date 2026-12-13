@@ -14,6 +14,9 @@ use openboard_core::ProjectStore;
 
 pub const DEFAULT_KEEP: usize = 14;
 pub const INTERVAL: Duration = Duration::from_secs(24 * 60 * 60);
+/// How long to wait after a failed backup before trying again, so a full disk or a wrong folder owner
+/// costs an hour of backups, not a day.
+pub const RETRY: Duration = Duration::from_secs(60 * 60);
 pub const ACTOR: &str = "backup";
 
 const PREFIX: &str = "openboard-";
@@ -200,12 +203,17 @@ async fn keep_backing_up(store: Arc<ProjectStore>, settings: Settings) {
         let outcome = tokio::task::spawn_blocking(move || run_once(&store, &settings, unix_now()))
             .await
             .unwrap_or_else(|_| Err("the backup panicked".to_string()));
-        match outcome {
+        match &outcome {
             Ok(path) => println!("Backup written: {}", path.file_name().unwrap_or_default().to_string_lossy()),
             Err(message) => eprintln!("Backup failed: {}", message.replace(['\r', '\n'], " ")),
         }
-        tokio::time::sleep(INTERVAL).await;
+        tokio::time::sleep(next_delay(outcome.is_ok())).await;
     }
+}
+
+/// How long to wait before the next try: a day after a backup, an hour after a failure.
+pub fn next_delay(succeeded: bool) -> Duration {
+    if succeeded { INTERVAL } else { RETRY }
 }
 
 fn unix_now() -> u64 {
