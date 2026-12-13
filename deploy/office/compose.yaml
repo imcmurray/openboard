@@ -1,0 +1,44 @@
+# 🏛️ OpenBoard for the UTB IT team, on the courthouse's own Docker host (court network only).
+#
+# Not published to the internet: no Cloudflare tunnel, no public hostname. Caddy serves HTTPS on the
+# host's court address; OpenBoard itself has no host port. Setup steps are in README.md beside this file.
+#
+#   1. cp .env.example .env            and set OPENBOARD_HOSTNAME, HOST_BIND, OPENBOARD_TLS
+#   2. cp team.example.json team.json  one entry per person, a token each from
+#                                      `docker run --rm ghcr.io/imcmurray/openboard-server:latest new-token`
+#   3. docker compose up -d            then send each person https://<hostname>/u/<their token>/
+#
+# Data lives in the `openboard-data` volume; take a backup before every upgrade (README.md).
+name: openboard
+
+services:
+  openboard:
+    image: ${OPENBOARD_IMAGE:-ghcr.io/imcmurray/openboard-server:latest}
+    restart: unless-stopped
+    volumes:
+      - openboard-data:/data
+      - ./team.json:/config/team.json:ro
+    # Container logs never include request paths (they hold the personal tokens).
+
+  caddy:
+    image: caddy:2.11.9-alpine
+    restart: unless-stopped
+    ports:
+      - "${HOST_BIND:?Set HOST_BIND in .env}:443:443"
+      - "${HOST_BIND}:80:80"
+    environment:
+      OPENBOARD_HOSTNAME: ${OPENBOARD_HOSTNAME:?Set OPENBOARD_HOSTNAME in .env}
+      OPENBOARD_TLS: ${OPENBOARD_TLS:-internal}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ./certs:/certs:ro
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      openboard:
+        condition: service_healthy
+
+volumes:
+  openboard-data:
+  caddy-data:
+  caddy-config:

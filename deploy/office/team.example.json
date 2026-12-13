@@ -1,0 +1,6 @@
+{
+  "people": [
+    { "name": "Ian", "token": "replace-with-openboard-server-new-token-1", "role": "admin" },
+    { "name": "Teammate", "token": "replace-with-openboard-server-new-token-2", "role": "member" }
+  ]
+}

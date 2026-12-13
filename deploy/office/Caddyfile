@@ -1,0 +1,17 @@
+# HTTPS in front of OpenBoard. The personal links carry each person's token, so they must never
+# travel as plain HTTP. Caddy redirects :80 to :443 on its own.
+#
+# OPENBOARD_TLS (in .env) chooses the certificate:
+#   internal                          Caddy's own CA (browsers warn until its root is trusted; README.md)
+#   /certs/cert.pem /certs/key.pem    a certificate from the court's CA, placed in ./certs
+#
+# No `log` directive on purpose: an access log would record every token.
+{
+	admin off
+	skip_install_trust
+}
+
+{$OPENBOARD_HOSTNAME} {
+	tls {$OPENBOARD_TLS}
+	reverse_proxy openboard:8080
+}

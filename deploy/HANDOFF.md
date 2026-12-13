@@ -9,7 +9,7 @@ Read this before you start. It carries the context from the Claude Code session 
 - **How people sign in:** each person opens a personal link, `/u/<token>/`. There are no passwords for now.
   - Ian said SSO or Cloudflare Access may come later. He deferred Access, so don't set it up unasked.
 - **Preferences:** Ian wants **more Rust and WebAssembly** in the repo. Write new front-end code in Rust (Leptos), not JS frameworks.
-- **Next job:** deploy to his **Dockge** host, shared through a **Cloudflare tunnel**. The step-by-step prompt is in issue imcmurray/openboard#1.
+- **Next job:** run it on the courthouse's own Docker host with `deploy/office/`. The tunnel plan in issue imcmurray/openboard#1 is dropped (see Next below).
 
 ## 🧭 Repository facts that bite
 
@@ -123,35 +123,25 @@ Read this before you start. It carries the context from the Claude Code session 
   - Drive it with Playwright in headless Chromium, in light and dark and at 400 px wide, and look at the screenshots. Ian's global instructions favor making temporary debug pages and screenshots when stuck.
 - **Never touch the real store:** `~/.local/share/OpenBoard/` on Linux, `~/Library/Application Support/OpenBoard/` on a Mac.
 
-## 🚀 Next: deploy to Dockge (issue #1 has the full prompt)
+## 🚀 Next: the courthouse's own Docker host (decided 2026-12-12)
 
-1. Find Dockge's stacks folder (often `/opt/stacks`). Create stack `openboard` from `deploy/dockge/compose.yaml`.
-2. Create `team.json` beside it:
-   - Ian as `admin` and four teammates as `member`, with real names. Ask Ian for them.
-   - Choose names that won't change: assignments are stored by name.
-   - Tokens come from `docker run --rm ghcr.io/imcmurray/openboard-server:latest new-token`.
-3. Set up the Cloudflare tunnel in Zero Trust:
-   - the public hostname points to `http://openboard:8080`;
-   - the token goes in the stack's `.env` as `CLOUDFLARE_TUNNEL_TOKEN`.
-4. Deploy, then check through the tunnel:
-   - `/healthz` answers `ok`;
-   - the admin link opens the board;
-   - the `Referrer-Policy: no-referrer` header is present.
-5. Ask whether to start empty or bring the laptop's board over.
-   - The laptop's board is the sample data plus Ian's experiments, in the laptop's `openboard-data` volume.
-   - To bring it over, export it as admin (`export_json`), then `import_json` it on the new host.
-6. Hand Ian one link per person.
-   - Anyone holding a link acts as that person.
-   - If a link leaks, change that person's token in `team.json` and restart the stack.
-7. **Dockge host architecture.** If it's ARM, add `linux/arm64` to `image.yml`. The Dockerfile already fetches trunk for `uname -m`, but QEMU builds of Rust are slow; consider an ARM runner.
+The plan in issue #1 (a homelab Dockge stack behind the Cloudflare tunnel) is **dropped**. Ian's homelab policy (`~/Development/homelab/POLICY.md` §3) keeps everything court-related off the tunnel, even with Access and 2FA. A UTB IT team board is court-related.
+
+- **What to use:** `deploy/office/`. OpenBoard runs behind Caddy, which serves HTTPS on the host's court address. There's no tunnel and no public hostname.
+  - TLS comes from the court's CA, or from Caddy's internal CA.
+  - `bundle.sh` makes an offline tarball (both images, `docker save`, pinned by a local tag, plus checksums) for a host that can't pull.
+  - `README.md` covers setup, people, leaked links, backups and restore, and upgrades.
+- **Checked 2026-12-12** on the workstation: bundle → `docker load` → `up` → `/healthz`, the 308 redirect from :80, `Referrer-Policy`, the admin and member roles (a member's import gets 403), an export and replace-import round trip, both TLS modes, no token in any log, and the board in headless Chromium.
+- **Still to do at the court:** pick the host and DNS name, get a certificate, write `team.json` with real names (ask Ian), and decide whether to start empty or bring the laptop's board over (`export_json` / `import_json`, README "Backups").
+- `deploy/dockge/` (tunnel) stays for non-court use only.
 
 ## 🔜 Follow-ups (in priority order)
 
 - [ ] **Nightly backups.** The server writes `export_json` to a mounted `/backups` daily and keeps the last 14. Write the Rust tests first (naming, pruning).
-- [ ] **`server/README.md`.** Setup, adding a person, replacing a leaked link, backups, upgrading with Dockge's "Update".
-- [ ] **Cloudflare Access,** with an email one-time code for UTB addresses. Only when Ian asks.
+- [x] **`server/README.md`** and `deploy/office/README.md` (setup, people, leaked links, backups, upgrades).
+- ~~Cloudflare Access~~: not for court data (POLICY.md §3).
 - [ ] **Admin screens for project setup:** lanes, labels, modules. IT examples: labels Hardware, Network, Accounts, Software; lanes "Waiting on user" and "Waiting on vendor".
-- [ ] **Overdue and stale cues,** and a weekly summary on the Team page.
+- [ ] **Overdue and stale cues,** and a weekly summary on the Team page. A `/devteam` run started 2026-12-12 (branch `devteam/openboard-web-board-rust-leptos-wasm-in-0198`).
 - [ ] **Assignee in the agent CLI and MCP** (`core/src/agent.rs`, and the guide part of `AGENTS.md` above its marker line).
 - [ ] **Smaller items:**
   - Two tabs for the same person share one connection, so writes in one tab don't show in the other until a reload.
