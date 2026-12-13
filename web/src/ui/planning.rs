@@ -28,7 +28,7 @@ pub fn Overview() -> impl IntoView {
         view! {
             <div class="stat-tile">
                 <span class="stat-label">{label}</span>
-                <span class="stat-value">{move || value.get()}</span>
+                <span class="stat-value" class:alert={move || label == "Overdue" && value.get() > 0}>{move || value.get()}</span>
             </div>
         }
     };

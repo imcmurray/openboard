@@ -406,7 +406,7 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 /* Project tabs, under the space header. They wrap rather than cut a label. */
 .project-tabs { display: flex; flex-wrap: wrap; gap: 2px; min-width: 0; margin-top: -8px; }
 .project-tabs button { flex: 1 0 auto; min-height: 28px; padding: 0 4px; border: 0; border-radius: 8px; background: none; color: color-mix(in srgb, var(--muted) 80%, var(--text)); font-size: 12px; white-space: nowrap; cursor: pointer; }
-.project-tabs button:hover { background: var(--surface); color: var(--text); }
+.project-tabs button:hover { background: color-mix(in srgb, var(--surface) 50%, transparent); color: var(--text); }
 .project-tabs button[aria-selected="true"] { background: var(--surface); color: var(--text); box-shadow: var(--shadow); font-weight: 600; }
 .project-tabs button:focus-visible { outline-offset: -2px; }
 
@@ -459,3 +459,6 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 /* Small sidebar text reads a little stronger than --muted on the sunken sidebar. */
 .section-title button, .row-count, .pin-row .task-id { color: color-mix(in srgb, var(--muted) 80%, var(--text)); }
 .section-title button:hover { color: var(--text); }
+
+.stat-value.alert { color: var(--red); }
+@media (max-width: 900px) { .project-tabs button { min-height: 44px; } }
