@@ -79,6 +79,20 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_project_settings_labels_and_the_theme_from_a_member() {
+        for method in [
+            "update_project",
+            "save_project_settings",
+            "create_label",
+            "update_label",
+            "delete_label",
+            "suggest_project_key",
+        ] {
+            assert!(!allows(Role::Member, method), "{method}");
+        }
+    }
+
+    #[test]
     fn should_keep_an_unknown_method_from_a_member() {
         assert!(!allows(Role::Member, "a_method_added_later"));
     }

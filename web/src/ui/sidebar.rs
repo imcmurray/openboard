@@ -40,7 +40,7 @@ pub fn ProjectIconView(icon: String, color: String, #[prop(optional)] dot: bool)
 }
 
 /// Opens or closes `kind` under the button that was clicked.
-fn toggle_menu(state: State, kind: MenuKind, event: &web_sys::Event) {
+pub(super) fn toggle_menu(state: State, kind: MenuKind, event: &web_sys::Event) {
     if state.menu.with_untracked(|menu| menu.as_ref().is_some_and(|open| open.kind == kind)) {
         state.menu.set(None);
     } else if let Some(button) = event_element(event, "button") {

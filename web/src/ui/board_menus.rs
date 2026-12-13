@@ -10,11 +10,15 @@ use wasm_bindgen_futures::JsFuture;
 use super::menu::{Entry, MenuMemory, PopupMenu};
 use super::sidebar::export_project;
 use super::{Dialog, MenuKind, OpenMenu, State, Tab};
+use crate::api;
 use crate::appearance::{Scheme, Surface};
 use crate::board::{columns, delete_target, lane_move_index, other_lanes};
+use crate::display::{Density, Display, DoneWindow};
+use crate::filters::priority_name;
 use crate::menu::{Anchor, CardItem, LaneItem, card_items, lane_items};
-use crate::model::{Edit, Kind, Label, Lane, Priority, Status, Task, Teammate};
-use crate::spaces::is_pinned;
+use crate::model::{Edit, Kind, Label, Lane, Module, Priority, Project, Status, Task, Teammate};
+use crate::spaces::{Scope, is_pinned};
+use crate::theme::{PRESETS, ThemeDraft, ThemeMode};
 
 /// What an open menu was drawn from; it is drawn again only when one of these changes.
 #[derive(Clone, PartialEq)]
@@ -26,6 +30,7 @@ struct Shown {
     team: Vec<Teammate>,
     pinned: bool,
     project: String,
+    modules: Vec<Module>,
 }
 
 /// Opens a menu, closing any other.
@@ -46,6 +51,8 @@ pub fn close_menu(state: State, return_focus: bool) {
         MenuKind::Project(_) => "[data-project-options]".to_string(),
         MenuKind::Pin(id) => format!("[data-pin-id=\"{id}\"]"),
         MenuKind::Appearance => "[data-appearance-options]".to_string(),
+        MenuKind::Filters => "[data-filters-options]".to_string(),
+        MenuKind::Display => "[data-display-options]".to_string(),
     };
     let opener = web_sys::window()
         .and_then(|window| window.document())
@@ -93,7 +100,7 @@ pub fn MenuHost() -> impl IntoView {
                 MenuKind::Card(id) => find_task(state, id).is_none(),
                 MenuKind::Project(id) => !state.projects.with(|projects| projects.iter().any(|it| &it.id == id)),
                 MenuKind::Pin(id) => !state.pins.with(|pins| pins.iter().any(|pin| &pin.id == id)),
-                MenuKind::Appearance => false,
+                MenuKind::Appearance | MenuKind::Filters | MenuKind::Display => false,
             })
         });
         if gone {
@@ -105,10 +112,10 @@ pub fn MenuHost() -> impl IntoView {
         let open = state.menu.get()?;
         let (task, labels, team) = match &open.kind {
             MenuKind::Card(id) => (Some(find_task(state, id)?), state.labels.get(), state.team.get()),
-            MenuKind::Lane(_) | MenuKind::Project(_) | MenuKind::Pin(_) | MenuKind::Appearance => {
-                (None, Vec::new(), Vec::new())
-            }
+            MenuKind::Filters => (None, state.labels.get(), Vec::new()),
+            _ => (None, Vec::new(), Vec::new()),
         };
+        let modules = if open.kind == MenuKind::Filters { state.modules.get() } else { Vec::new() };
         let pinned = match &open.kind {
             MenuKind::Card(id) => state.pins.with(|pins| is_pinned(pins, id)),
             _ => false,
@@ -117,7 +124,12 @@ pub fn MenuHost() -> impl IntoView {
             MenuKind::Project(id) => project_name(state, id),
             _ => String::new(),
         };
-        Some(Shown { open, lanes: state.lanes.get(), task, labels, team, pinned, project })
+        // The header's menus don't list lanes, so a reload that brings them must not redraw these.
+        let lanes = match &open.kind {
+            MenuKind::Filters | MenuKind::Display => Vec::new(),
+            _ => state.lanes.get(),
+        };
+        Some(Shown { open, lanes, task, labels, team, pinned, project, modules })
     });
     let generation = StoredValue::new(0_u64);
     let last = StoredValue::new(None::<OpenMenu>);
@@ -147,6 +159,8 @@ pub fn MenuHost() -> impl IntoView {
                     }
                     MenuKind::Pin(id) => ("Pinned item options".to_string(), pin_entries(state, id)),
                     MenuKind::Appearance => ("Appearance".to_string(), appearance_entries(state)),
+                    MenuKind::Filters => ("Filters".to_string(), filters_entries(state)),
+                    MenuKind::Display => ("Display".to_string(), display_entries(state)),
                 };
                 view! {
                     <PopupMenu
@@ -200,6 +214,95 @@ fn appearance_entries(state: State) -> Vec<Entry> {
 
 fn submenu(label: &str, entries: Vec<Entry>) -> Entry {
     Entry::Submenu { label: label.to_string(), entries }
+}
+
+fn check(label: &str, checked: bool, run: impl Fn() + Send + Sync + 'static) -> Entry {
+    Entry::Check { label: label.to_string(), checked, run: Callback::new(move |()| run()) }
+}
+
+/// Type and Priority flat; Labels and Module behind submenus, so a label named like a type isn't a
+/// second item until asked for.
+fn filters_entries(state: State) -> Vec<Entry> {
+    let chosen = state.filters.get_untracked();
+    let scope = state.scope.get_untracked();
+    let mut entries = vec![Entry::Heading("Type".to_string())];
+    entries.extend(Kind::ALL.into_iter().map(|kind| {
+        check(kind.title(), chosen.kinds.contains(&kind), move || {
+            state.filters.update(|filters| filters.toggle_kind(kind));
+        })
+    }));
+    entries.push(Entry::Separator);
+    entries.push(Entry::Heading("Priority".to_string()));
+    entries.extend(Priority::ALL.into_iter().map(|priority| {
+        check(priority_name(priority), chosen.priorities.contains(&priority), move || {
+            state.filters.update(|filters| filters.toggle_priority(priority));
+        })
+    }));
+
+    let labels = state.labels.get_untracked();
+    let modules = state.modules.get_untracked();
+    if !labels.is_empty() || !modules.is_empty() {
+        entries.push(Entry::Separator);
+    }
+    if !labels.is_empty() {
+        let choices = labels
+            .into_iter()
+            .map(|label| {
+                check(&label.name, chosen.labels.contains(&label.id), move || {
+                    state.filters.update(|filters| filters.toggle_label(&label.id));
+                })
+            })
+            .collect();
+        entries.push(submenu("Labels", choices));
+    }
+    if !modules.is_empty() {
+        let any = !matches!(scope, Some(Scope::Module(_)));
+        let mut choices = vec![radio("Any", any, None, move || state.set_scope(None))];
+        choices.extend(modules.into_iter().map(|module| {
+            let checked = scope == Some(Scope::Module(module.id.clone()));
+            radio(&module.name, checked, None, move || state.set_scope(Some(Scope::Module(module.id.clone()))))
+        }));
+        entries.push(submenu("Module", choices));
+    }
+    entries
+}
+
+fn display_entries(state: State) -> Vec<Entry> {
+    let current = state.display.get_untracked();
+    let toggle = |label: &str, checked: bool, field: fn(&mut Display) -> &mut bool| {
+        check(label, checked, move || {
+            state.display.update(|display| {
+                let value = field(display);
+                *value = !*value;
+            });
+        })
+    };
+    let mut entries = vec![
+        Entry::Heading("Show on cards".to_string()),
+        toggle("ID", current.show_id, |display| &mut display.show_id),
+        toggle("Priority", current.show_priority, |display| &mut display.show_priority),
+        toggle("Due date", current.show_due, |display| &mut display.show_due),
+        toggle("Labels", current.show_labels, |display| &mut display.show_labels),
+        toggle("Module", current.show_module, |display| &mut display.show_module),
+        toggle("Assignee", current.show_assignee, |display| &mut display.show_assignee),
+        Entry::Separator,
+        toggle("Backlog", current.show_backlog, |display| &mut display.show_backlog),
+        Entry::Separator,
+        Entry::Heading("Density".to_string()),
+    ];
+    entries.extend(Density::ALL.into_iter().map(|density| {
+        radio(density.title(), density == current.density, None, move || {
+            state.display.update(|display| display.density = density);
+        })
+    }));
+    entries.push(Entry::Separator);
+    entries.push(Entry::Heading("Done lanes show".to_string()));
+    entries.extend(DoneWindow::ALL.into_iter().map(|window| {
+        radio(window.title(), window == current.done_window, None, move || {
+            state.display.update(|display| display.done_window = window);
+        })
+    }));
+    entries
 }
 
 fn change(state: State, method: &'static str, arguments: Value) {
@@ -259,6 +362,11 @@ fn project_entries(state: State, project_id: &str) -> Vec<Entry> {
     if state.is_admin() {
         entries.push(action("Rename…", move || state.renaming_project.set(true)));
         entries.push(action("New Module…", move || state.dialog.set(Some(Dialog::ModuleEditor(None)))));
+        let (settings, theme) = (id.clone(), id.clone());
+        entries.push(action("Project Settings…", move || {
+            state.dialog.set(Some(Dialog::ProjectSettings(settings.clone())));
+        }));
+        entries.push(action("Edit Theme…", move || state.dialog.set(Some(Dialog::ThemeEditor(theme.clone())))));
         entries.push(Entry::Separator);
     }
     entries.push(action("Export Project", move || export_project(state, id.clone())));
@@ -431,6 +539,9 @@ pub fn DialogHost() -> impl IntoView {
             Some(Dialog::ModuleEditor(Some(id)) | Dialog::DeleteModule(id)) => {
                 !state.modules.with(|modules| modules.iter().any(|module| &module.id == id))
             }
+            Some(Dialog::ProjectSettings(id) | Dialog::ThemeEditor(id)) => {
+                !state.projects.with(|projects| projects.iter().any(|project| &project.id == id))
+            }
             // An archived task is never among the board's, so its dialog stays.
             Some(Dialog::ModuleEditor(None) | Dialog::DeleteArchived { .. }) | None => false,
         });
@@ -445,7 +556,472 @@ pub fn DialogHost() -> impl IntoView {
             Dialog::ModuleEditor(id) => view! { <ModuleEditor id=id /> }.into_any(),
             Dialog::DeleteModule(id) => view! { <DeleteModule id=id /> }.into_any(),
             Dialog::DeleteArchived { id, title } => view! { <DeleteArchived id=id title=title /> }.into_any(),
+            Dialog::ProjectSettings(id) => {
+                state.is_admin().then(|| view! { <ProjectSettings id=id /> }).into_any()
+            }
+            Dialog::ThemeEditor(id) => state.is_admin().then(|| view! { <ThemeEditor id=id /> }).into_any(),
         })}
+    }
+}
+
+fn find_project(state: State, id: &str) -> Option<Project> {
+    state.projects.with_untracked(|projects| projects.iter().find(|project| project.id == id).cloned())
+}
+
+/// Closes `dialog` if it is still the one open: an answer can arrive after it was left.
+fn close_dialog(state: State, dialog: &Dialog) {
+    if state.dialog.with_untracked(|open| open.as_ref() == Some(dialog)) {
+        state.dialog.set(None);
+    }
+}
+
+fn error_line(error: RwSignal<Option<String>>) -> impl IntoView {
+    move || error.get().map(|message| view! { <p class="dialog-error" role="alert">{message}</p> })
+}
+
+/// A label being edited: as it was when the dialog opened, and as typed since.
+#[derive(Clone)]
+struct LabelRow {
+    original: Label,
+    name: RwSignal<String>,
+    color: RwSignal<String>,
+}
+
+/// The color tokens as a select's options, `current` chosen.
+fn color_options(current: &str) -> impl IntoView + use<> {
+    Label::COLORS
+        .into_iter()
+        .map(|color| {
+            let mut title = color.to_string();
+            title[..1].make_ascii_uppercase();
+            let selected = color == current;
+            view! { <option value=color selected=selected>{title}</option> }
+        })
+        .collect_view()
+}
+
+/// A project's name, key, description and labels, saved together.
+#[component]
+fn ProjectSettings(id: String) -> impl IntoView {
+    let state = expect_context::<State>();
+    let project = find_project(state, &id);
+    // Copied once, so a reload doesn't overwrite what is being typed.
+    let name = RwSignal::new(project.as_ref().map(|project| project.name.clone()).unwrap_or_default());
+    let key = RwSignal::new(project.as_ref().map(|project| project.key.clone()).unwrap_or_default());
+    let notes = project.as_ref().and_then(|project| project.other.get("notes")).and_then(Value::as_str);
+    let description = RwSignal::new(notes.unwrap_or_default().to_string());
+    let labels: Vec<LabelRow> = state.labels.with_untracked(|labels| {
+        labels
+            .iter()
+            .filter(|label| label.project_id == id)
+            .map(|label| LabelRow {
+                original: label.clone(),
+                name: RwSignal::new(label.name.clone()),
+                color: RwSignal::new(label.color.clone()),
+            })
+            .collect()
+    });
+    let rows = RwSignal::new(labels);
+    let new_name = RwSignal::new(String::new());
+    let new_color = RwSignal::new("blue".to_string());
+    let confirming = RwSignal::new(None::<String>);
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    let id = StoredValue::new(id);
+    let input = NodeRef::<html::Input>::new();
+    Effect::new(move |_| {
+        if let Some(input) = input.get() {
+            let _ = input.focus();
+        }
+    });
+    let cancel = move || state.dialog.set(None);
+
+    let save = move || {
+        let project_id = id.get_value();
+        let Some(project) = find_project(state, &project_id) else { return };
+        if busy.get_untracked() {
+            return;
+        }
+        let edited: Vec<Label> = rows.with_untracked(|rows| {
+            rows.iter()
+                .map(|row| Label {
+                    name: row.name.get_untracked(),
+                    color: row.color.get_untracked(),
+                    ..row.original.clone()
+                })
+                .collect()
+        });
+        let arguments = project.settings_arguments(
+            &name.get_untracked(),
+            &key.get_untracked(),
+            &description.get_untracked(),
+            &edited,
+            &new_name.get_untracked(),
+            &new_color.get_untracked(),
+        );
+        busy.set(true);
+        error.set(None);
+        spawn_local(async move {
+            match api::call::<Project>("save_project_settings", arguments).await {
+                Ok(saved) => {
+                    close_dialog(state, &Dialog::ProjectSettings(project_id.clone()));
+                    let changed = saved.key != project.key;
+                    state.reload_projects_then(move || {
+                        if changed {
+                            state.rewrite_address(&project_id, &saved.key);
+                        }
+                    });
+                    state.reload_board();
+                }
+                // The dialog may be gone by now.
+                Err(failed) => {
+                    error.try_set(Some(failed.message));
+                    busy.try_set(false);
+                }
+            }
+        });
+    };
+    let save_on_enter = move |event: web_sys::KeyboardEvent| {
+        if event.key() == "Enter" {
+            event.prevent_default();
+            save();
+        }
+    };
+
+    let delete = move |label_id: String| {
+        busy.set(true);
+        error.set(None);
+        spawn_local(async move {
+            match api::call::<Value>("delete_label", json!({ "id": label_id })).await {
+                Ok(_) => {
+                    rows.try_update(|rows| rows.retain(|row| row.original.id != label_id));
+                    state.refresh();
+                }
+                Err(failed) => {
+                    error.try_set(Some(failed.message));
+                }
+            }
+            confirming.try_set(None);
+            busy.try_set(false);
+        });
+    };
+
+    let label_row = move |row: LabelRow| {
+        let LabelRow { original, name, color } = row;
+        let label_id = StoredValue::new(original.id);
+        let original_name = StoredValue::new(original.name);
+        move || {
+            let was = original_name.get_value();
+            if confirming.with(|confirming| confirming.as_ref() == Some(&label_id.get_value())) {
+                view! {
+                    <div class="label-confirm">
+                        <p>{format!("Delete “{was}”? Work items keep existing; the label is removed from them.")}</p>
+                        <div class="dialog-actions">
+                            <button type="button" class="button" on:click=move |_| confirming.set(None)>"Cancel"</button>
+                            <button
+                                type="button"
+                                class="button danger"
+                                disabled=move || busy.get()
+                                on:click=move |_| delete(label_id.get_value())
+                            >"Delete Label"</button>
+                        </div>
+                    </div>
+                }
+                .into_any()
+            } else {
+                view! {
+                    <div class="label-row">
+                        <input
+                            class="dialog-input"
+                            aria-label=format!("Label name {was}")
+                            prop:value=move || name.get()
+                            on:input=move |event| name.set(event_target_value(&event))
+                            on:keydown=save_on_enter
+                        />
+                        <span class=move || format!("dot color-{}", color.get()) aria-hidden="true"></span>
+                        <select
+                            aria-label=format!("Color of {was}")
+                            on:change=move |event| color.set(event_target_value(&event))
+                        >{color_options(&color.get_untracked())}</select>
+                        <button
+                            type="button"
+                            class="icon"
+                            aria-label=format!("Delete label {was}")
+                            title=format!("Delete label {was}")
+                            on:click=move |_| confirming.set(Some(label_id.get_value()))
+                        >"×"</button>
+                    </div>
+                }
+                .into_any()
+            }
+        }
+    };
+
+    view! {
+        <div class="overlay tall" on:click=move |_| cancel()>
+            <div class="dialog settings-dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" on:click=|event| event.stop_propagation()>
+                <h2 id="dialog-title">"Project Settings"</h2>
+                <label>
+                    "Name"
+                    <input
+                        node_ref=input
+                        class="dialog-input"
+                        prop:value=move || name.get()
+                        on:input=move |event| name.set(event_target_value(&event))
+                        on:keydown=save_on_enter
+                    />
+                </label>
+                <div class="key-field">
+                    <label>
+                        "Key"
+                        <input
+                            class="dialog-input"
+                            prop:value=move || key.get()
+                            on:input=move |event| {
+                                let input = event_target::<web_sys::HtmlInputElement>(&event);
+                                let typed = input.value();
+                                let upper = typed.to_uppercase();
+                                if upper != typed {
+                                    // Setting the value moves the cursor to the end, so it is put back.
+                                    let at = input.selection_start().ok().flatten();
+                                    input.set_value(&upper);
+                                    if let Some(at) = at {
+                                        let _ = input.set_selection_range(at, at);
+                                    }
+                                }
+                                key.set(upper);
+                            }
+                            on:keydown=save_on_enter
+                        />
+                    </label>
+                    <p class="muted">{move || format!("Tasks show as {}-12", key.get())}</p>
+                </div>
+                <label>
+                    "Description"
+                    <textarea
+                        class="dialog-input"
+                        prop:value=move || description.get()
+                        on:input=move |event| description.set(event_target_value(&event))
+                    ></textarea>
+                </label>
+                <h3>"Labels"</h3>
+                <div class="label-rows">
+                    <For each=move || rows.get() key=|row| row.original.id.clone() children=label_row />
+                    <div class="label-row">
+                        <input
+                            class="dialog-input"
+                            aria-label="New label"
+                            placeholder="New label"
+                            prop:value=move || new_name.get()
+                            on:input=move |event| new_name.set(event_target_value(&event))
+                            on:keydown=save_on_enter
+                        />
+                        <span class=move || format!("dot color-{}", new_color.get()) aria-hidden="true"></span>
+                        <select aria-label="New label color" on:change=move |event| new_color.set(event_target_value(&event))>
+                            {color_options("blue")}
+                        </select>
+                    </div>
+                </div>
+                {error_line(error)}
+                <div class="dialog-actions">
+                    <button type="button" class="button" on:click=move |_| cancel()>"Cancel"</button>
+                    <button type="button" class="button primary" disabled=move || busy.get() on:click=move |_| save()>"Save"</button>
+                </div>
+            </div>
+        </div>
+    }
+}
+
+/// A project's colors, mode, intensity and grain, shown on the page as they are edited.
+#[component]
+fn ThemeEditor(id: String) -> impl IntoView {
+    let state = expect_context::<State>();
+    let draft = find_project(state, &id).map(|project| (id.clone(), ThemeDraft::from_project(&project)));
+    state.theme_draft.set(draft);
+    // However the editor is left, the saved look comes back.
+    on_cleanup(move || state.theme_draft.set(None));
+    let id = StoredValue::new(id);
+    let error = RwSignal::new(None::<String>);
+    let busy = RwSignal::new(false);
+    // Which color a preset sets.
+    let focused = RwSignal::new(0_usize);
+    let cancel_button = NodeRef::<html::Button>::new();
+    Effect::new(move |_| {
+        if let Some(button) = cancel_button.get() {
+            let _ = button.focus();
+        }
+    });
+    let cancel = move || state.dialog.set(None);
+
+    fn read<T: Default>(state: State, of: impl Fn(&ThemeDraft) -> T) -> T {
+        state.theme_draft.with(|draft| draft.as_ref().map(|(_, draft)| of(draft)).unwrap_or_default())
+    }
+    fn edit(state: State, change: impl FnOnce(&mut ThemeDraft)) {
+        state.theme_draft.update(|draft| {
+            if let Some((_, draft)) = draft {
+                change(draft);
+            }
+        });
+    }
+    // Only the number of colors redraws the inputs: a redraw would close an open color picker.
+    let count = Memo::new(move |_| read(state, |draft| draft.colors.len()));
+
+    let color_row = move |index: usize| {
+        let number = index + 1;
+        view! {
+            <div class="color-row">
+                <label>
+                    {format!("Color {number}")}
+                    <input
+                        type="color"
+                        prop:value=move || read(state, |draft| draft.colors.get(index).cloned().unwrap_or_default())
+                        on:focus=move |_| focused.set(index)
+                        on:click=move |_| focused.set(index)
+                        on:input=move |event| {
+                            let value = event_target_value(&event);
+                            edit(state, move |draft| {
+                                if let Some(color) = draft.colors.get_mut(index) {
+                                    *color = value;
+                                }
+                            });
+                        }
+                    />
+                </label>
+                <button
+                    type="button"
+                    class="icon"
+                    aria-label=format!("Remove color {number}")
+                    title=format!("Remove color {number}")
+                    disabled={move || count.get() <= 1}
+                    on:click=move |_| {
+                        if focused.get_untracked() > index {
+                            focused.update(|focused| *focused -= 1);
+                        }
+                        edit(state, move |draft| draft.remove_color(index));
+                    }
+                >"×"</button>
+            </div>
+        }
+    };
+    let mode_radio = move |mode: ThemeMode, title: &'static str| {
+        view! {
+            <label>
+                <input
+                    type="radio"
+                    name="theme-mode"
+                    prop:checked=move || state.theme_draft.with(|draft| draft.as_ref().is_some_and(|(_, draft)| draft.mode == mode))
+                    on:change=move |_| edit(state, move |draft| draft.mode = mode)
+                />
+                {title}
+            </label>
+        }
+    };
+
+    let save = move || {
+        let project_id = id.get_value();
+        let Some(project) = find_project(state, &project_id) else { return };
+        let Some((_, draft)) = state.theme_draft.get_untracked() else { return };
+        busy.set(true);
+        error.set(None);
+        spawn_local(async move {
+            match api::call::<Project>("update_project", project.theme_arguments(&draft)).await {
+                Ok(saved) => {
+                    // The new look goes into the list first, so the old one never flashes back.
+                    state.projects.update(|projects| {
+                        if let Some(project) = projects.iter_mut().find(|project| project.id == saved.id) {
+                            project.theme_colors = saved.theme_colors;
+                            project.theme_mode = saved.theme_mode;
+                            project.theme_intensity = saved.theme_intensity;
+                            project.theme_grain = saved.theme_grain;
+                        }
+                    });
+                    close_dialog(state, &Dialog::ThemeEditor(project_id));
+                    state.reload_projects();
+                }
+                Err(failed) => {
+                    error.try_set(Some(failed.message));
+                    busy.try_set(false);
+                }
+            }
+        });
+    };
+
+    view! {
+        <div class="overlay theme-overlay" on:click=move |_| cancel()>
+            <div class="dialog theme-dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" on:click=|event| event.stop_propagation()>
+                <h2 id="dialog-title">"Edit Theme"</h2>
+                <div class="color-rows">
+                    {move || (0..count.get()).map(color_row).collect_view()}
+                </div>
+                <button
+                    type="button"
+                    class="button add-color"
+                    disabled={move || count.get() >= 3}
+                    on:click=move |_| edit(state, |draft| draft.add_color())
+                >"Add color"</button>
+                <div class="presets">
+                    {PRESETS.into_iter().map(|preset| view! {
+                        <button
+                            type="button"
+                            class="preset"
+                            aria-label=format!("Use {preset}")
+                            title=format!("Use {preset}")
+                            style=format!("background: {preset}")
+                            on:click=move |_| {
+                                let index = focused.get_untracked();
+                                edit(state, move |draft| {
+                                    let last = draft.colors.len().saturating_sub(1);
+                                    if let Some(color) = draft.colors.get_mut(index.min(last)) {
+                                        *color = preset.to_ascii_lowercase();
+                                    }
+                                });
+                            }
+                        ></button>
+                    }).collect_view()}
+                </div>
+                <fieldset>
+                    <legend>"Mode"</legend>
+                    {mode_radio(ThemeMode::Auto, "Auto")}
+                    {mode_radio(ThemeMode::Light, "Light")}
+                    {mode_radio(ThemeMode::Dark, "Dark")}
+                </fieldset>
+                <label>
+                    "Intensity"
+                    <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="1"
+                        prop:value=move || read(state, |draft| draft.intensity).to_string()
+                        on:input=move |event| {
+                            if let Ok(value) = event_target_value(&event).parse::<i64>() {
+                                edit(state, move |draft| draft.intensity = value);
+                            }
+                        }
+                    />
+                </label>
+                <label>
+                    "Grain"
+                    <input
+                        type="range"
+                        min="0"
+                        max="100"
+                        step="1"
+                        prop:value=move || read(state, |draft| draft.grain).to_string()
+                        on:input=move |event| {
+                            if let Ok(value) = event_target_value(&event).parse::<i64>() {
+                                edit(state, move |draft| draft.grain = value);
+                            }
+                        }
+                    />
+                </label>
+                {error_line(error)}
+                <div class="dialog-actions">
+                    <button type="button" class="button" node_ref=cancel_button on:click=move |_| cancel()>"Cancel"</button>
+                    <button type="button" class="button primary" disabled=move || busy.get() on:click=move |_| save()>"Save"</button>
+                </div>
+            </div>
+        </div>
     }
 }
 

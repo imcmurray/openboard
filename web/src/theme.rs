@@ -90,6 +90,77 @@ pub fn neutral() -> SpaceTheme {
     SpaceTheme { stops: color_stops(&[], ""), mode: ThemeMode::Auto, intensity: 0.0, grain: 0.0 }
 }
 
+/// A stored 0–100 as a whole number, clamped; 0 when not a finite number.
+pub fn percent(value: f64) -> i64 {
+    if value.is_finite() { value.round().clamp(0.0, 100.0) as i64 } else { 0 }
+}
+
+/// The vivid row of the Mac editor's presets.
+pub const PRESETS: [&str; 9] =
+    ["#E5484D", "#F76B15", "#FFC53D", "#46A758", "#12A594", "#0090FF", "#3E63DD", "#8E4EC6", "#D6409F"];
+
+/// The theme editor's working copy.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ThemeDraft {
+    /// One to three lowercase "#rrggbb".
+    pub colors: Vec<String>,
+    pub mode: ThemeMode,
+    /// 0 to 100.
+    pub intensity: i64,
+    /// 0 to 100.
+    pub grain: i64,
+}
+
+impl ThemeDraft {
+    /// The project's valid colors, at most three; with none, the one the page shows now.
+    pub fn from_project(project: &Project) -> ThemeDraft {
+        let mut colors: Vec<String> = project.theme_colors.iter().filter_map(|color| hex(color)).take(3).collect();
+        if colors.is_empty() {
+            let [first, ..] = color_stops(&[], &project.color);
+            colors.push(first);
+        }
+        ThemeDraft {
+            colors,
+            mode: ThemeMode::from_word(&project.theme_mode),
+            intensity: percent(project.theme_intensity),
+            grain: percent(project.theme_grain),
+        }
+    }
+
+    /// The draft as the page draws it, by the same rules as [`space_theme`].
+    pub fn space_theme(&self, fallback_token: &str) -> SpaceTheme {
+        SpaceTheme {
+            stops: color_stops(&self.colors, fallback_token),
+            mode: self.mode,
+            intensity: unit(self.intensity as f64),
+            grain: unit(self.grain as f64),
+        }
+    }
+
+    pub fn can_add(&self) -> bool {
+        self.colors.len() < 3
+    }
+
+    /// Adds a copy of the last color.
+    pub fn add_color(&mut self) {
+        if self.can_add()
+            && let Some(last) = self.colors.last().cloned()
+        {
+            self.colors.push(last);
+        }
+    }
+
+    pub fn can_remove(&self) -> bool {
+        self.colors.len() > 1
+    }
+
+    pub fn remove_color(&mut self, index: usize) {
+        if self.can_remove() && index < self.colors.len() {
+            self.colors.remove(index);
+        }
+    }
+}
+
 /// `value` rounded to 2 places, as short as it can be written: "0.6", "0", "1".
 pub fn number(value: f64) -> String {
     // Adding zero turns -0.0 into 0.0.
@@ -197,6 +268,64 @@ mod tests {
             assert_eq!(theme.intensity, intensity, "{key}");
             assert_eq!(theme.grain, grain, "{key}");
         }
+    }
+
+    #[test]
+    fn should_keep_a_draft_between_one_and_three_colors() {
+        let mut draft = ThemeDraft::from_project(&sample("OB"));
+        assert_eq!(draft.colors, ["#6e5bf0", "#c45bd8"]);
+
+        draft.add_color();
+        draft.add_color();
+        assert_eq!(draft.colors, ["#6e5bf0", "#c45bd8", "#c45bd8"]);
+
+        for _ in 0..3 {
+            draft.remove_color(0);
+        }
+        assert_eq!(draft.colors, ["#c45bd8"]);
+    }
+
+    /// The OB sample with other theme colors.
+    fn with_colors(colors: &[&str]) -> Project {
+        let mut project = sample("OB");
+        project.theme_colors = colors.iter().map(|color| color.to_string()).collect();
+        project
+    }
+
+    #[test]
+    fn should_start_a_draft_from_the_valid_colors() {
+        let draft = ThemeDraft::from_project(&with_colors(&["nope", "#AAAAAA", "#bbbbbb", "#CcCcCc", "#dddddd"]));
+
+        assert_eq!(draft.colors, ["#aaaaaa", "#bbbbbb", "#cccccc"]);
+        assert_eq!((draft.mode, draft.intensity, draft.grain), (ThemeMode::Auto, 60, 20));
+        assert_eq!(draft.space_theme("teal").stops, ["#aaaaaa", "#bbbbbb", "#cccccc"]);
+    }
+
+    #[test]
+    fn should_start_a_draft_without_colors_from_the_one_the_page_shows() {
+        let mut project = with_colors(&[]);
+        project.color = "teal".to_string();
+
+        let draft = ThemeDraft::from_project(&project);
+
+        assert_eq!(draft.colors, ["#12858f"]);
+        assert_eq!(draft.space_theme(&project.color), space_theme(&project));
+    }
+
+    #[test]
+    fn should_stop_adding_and_removing_at_the_limits() {
+        let mut draft = ThemeDraft::from_project(&with_colors(&["#111111"]));
+        assert!(draft.can_add());
+        assert!(!draft.can_remove());
+        draft.remove_color(0);
+        assert_eq!(draft.colors, ["#111111"]);
+
+        draft.add_color();
+        draft.add_color();
+        assert!(!draft.can_add());
+        assert!(draft.can_remove());
+        draft.remove_color(3);
+        assert_eq!(draft.colors.len(), 3);
     }
 
     #[test]

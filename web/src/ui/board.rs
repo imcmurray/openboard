@@ -11,27 +11,48 @@ use crate::board::{
     matches,
 };
 use crate::cues::{DueState, due_state, stale_days};
+use crate::display::{Density, Display, done_cutoff, hidden_text, split_done};
 use crate::glyphs::{self, PriorityGlyph, StatusGlyph};
 use crate::menu::{Anchor, Rect};
 use crate::model::{Kind, Label, Priority, Status, Task};
 use crate::spaces::in_scope;
 use crate::team::initials;
 
-fn visible_columns(state: State) -> Vec<Column> {
+/// The lanes as the filters and Display leave them, each with how many finished tasks the Done
+/// window hides.
+fn visible_columns(state: State) -> Vec<(Column, usize)> {
     let key = state.project().map(|project| project.key).unwrap_or_default();
     let filter = state.filter.get();
     let mine = state.only_mine.get().then(|| state.my_name());
     let scope = state.scope.get();
+    let filters = state.filters.get();
+    let display = state.display.get();
     let tasks: Vec<Task> = state.tasks.with(|tasks| {
         tasks
             .iter()
             .filter(|task| matches(task, &key, &filter))
             .filter(|task| mine.as_ref().is_none_or(|name| &task.data.assignee == name))
             .filter(|task| in_scope(task, scope.as_ref()))
+            .filter(|task| filters.matches(task))
             .cloned()
             .collect()
     });
-    state.lanes.with(|lanes| columns(lanes, &tasks))
+    let cutoff = done_cutoff(display.done_window, js_sys::Date::now() as i64);
+    state
+        .lanes
+        .with(|lanes| columns(lanes, &tasks))
+        .into_iter()
+        .filter(|column| display.show_backlog || column.lane.status != Status::Backlog)
+        .map(|Column { lane, tasks }| {
+            let cutoff = cutoff.filter(|_| lane.status == Status::Done);
+            let (tasks, hidden) = split_done(tasks, cutoff);
+            (Column { lane, tasks }, hidden)
+        })
+        .collect()
+}
+
+fn compact(state: State) -> bool {
+    state.display.with(|display| display.density == Density::Compact)
 }
 
 /// Points a drag at `target`, or at nothing when dropping there would leave the card where it is
@@ -77,8 +98,11 @@ fn finish_drop(state: State, pointer: (f64, f64)) {
 pub fn Board() -> impl IntoView {
     let state = expect_context::<State>();
     view! {
-        <div class="board">
-            {move || visible_columns(state).into_iter().map(|column| view! { <Lane column=column /> }).collect_view()}
+        <div class="board" class:compact=move || compact(state)>
+            {move || visible_columns(state)
+                .into_iter()
+                .map(|(column, hidden)| view! { <Lane column=column hidden=hidden /> })
+                .collect_view()}
             // Outside the closure above, so a board redraw leaves a half-typed name alone.
             {move || state.is_admin().then(|| view! { <AddLane /> })}
         </div>
@@ -138,8 +162,9 @@ enum AddAt {
 }
 
 #[component]
-fn Lane(column: Column) -> impl IntoView {
+fn Lane(column: Column, hidden: usize) -> impl IntoView {
     let state = expect_context::<State>();
+    let window = state.display.with_untracked(|display| display.done_window);
     let lane_id = column.lane.id.clone();
     let (over_lane, aim_lane, cards_lane, add_lane, end_lane) =
         (lane_id.clone(), lane_id.clone(), lane_id.clone(), lane_id.clone(), lane_id.clone());
@@ -187,6 +212,7 @@ fn Lane(column: Column) -> impl IntoView {
                 }).collect_view()}
                 <Slot lane_id=end_lane before=None />
             </div>
+            {(hidden > 0).then(|| view! { <p class="older-hidden">{hidden_text(hidden, window)}</p> })}
             <AddField lane_id=add_lane adding=adding place=AddAt::Bottom />
         </section>
     }
@@ -436,7 +462,7 @@ fn Card(task: Task, project_key: String, lane_id: String, next_id: Option<String
             }
             on:contextmenu=move |event| card_context_menu(state, context_id.clone(), &event)
         >
-            <TaskSummary task=task project_key=project_key />
+            <TaskSummary task=task project_key=project_key apply_display=true />
         </article>
     }
 }
@@ -602,12 +628,21 @@ fn label_chips(labels: Vec<Label>) -> AnyView {
 /// The parts a card and a list row share: type, id, title, priority, module, labels, due date,
 /// agent.
 #[component]
-pub fn TaskSummary(task: Task, project_key: String) -> impl IntoView {
+pub fn TaskSummary(
+    task: Task,
+    project_key: String,
+    /// Leaves out the parts the Display menu turns off.
+    #[prop(optional)]
+    apply_display: bool,
+) -> impl IntoView {
     let state = expect_context::<State>();
+    // The board and list redraw when Display changes.
+    let shown = if apply_display { state.display.get_untracked() } else { Display::default() };
     let labels: Vec<Label> = task.data.label_ids.iter().filter_map(|id| state.label(id)).collect();
     let data = task.data.clone();
     let display_id = task.display_id(&project_key);
-    let due = data.due_date.map(|due| match due_state(Some(&due), data.status, &today()) {
+    let due_date = data.due_date.filter(|_| shown.show_due);
+    let due = due_date.map(|due| match due_state(Some(&due), data.status, &today()) {
         DueState::Overdue => view! {
             <span class="chip due overdue" title=format!("Overdue: was due {due}")>{format!("Overdue {due}")}</span>
         }
@@ -625,7 +660,7 @@ pub fn TaskSummary(task: Task, project_key: String) -> impl IntoView {
     // Only the current project's modules are loaded; another project's task shows none.
     let module_id = data.module_id.clone();
     let module = move || {
-        let id = module_id.as_deref()?;
+        let id = module_id.as_deref().filter(|_| shown.show_module)?;
         let name = state
             .modules
             .with(|modules| modules.iter().find(|module| module.id == id).map(|module| module.name.clone()))?;
@@ -640,17 +675,18 @@ pub fn TaskSummary(task: Task, project_key: String) -> impl IntoView {
         <div class="card-top">
             <span class="card-id">
                 <TypeIcon kind=data.kind />
-                <span class="task-id">{display_id}</span>
+                {shown.show_id.then(|| view! { <span class="task-id">{display_id}</span> })}
             </span>
             <span class="card-signals">
-                <PriorityIcon priority=data.priority />
-                {(!data.assignee.is_empty()).then(|| view! { <Avatar name=data.assignee.clone() /> })}
+                {shown.show_priority.then(|| view! { <PriorityIcon priority=data.priority /> })}
+                {(shown.show_assignee && !data.assignee.is_empty())
+                    .then(|| view! { <Avatar name=data.assignee.clone() /> })}
             </span>
         </div>
         <div class="card-title">{data.title.clone()}</div>
         <div class="chips">
             {module}
-            {label_chips(labels)}
+            {shown.show_labels.then(|| label_chips(labels))}
             {due}
             {stale}
             {(!data.agent.is_empty() && !data.agent_session.is_empty()).then(|| view! {
@@ -728,10 +764,10 @@ fn AddField(lane_id: String, adding: RwSignal<Option<AddAt>>, place: AddAt) -> i
 pub fn List() -> impl IntoView {
     let state = expect_context::<State>();
     view! {
-        <div class="list">
+        <div class="list" class:compact=move || compact(state)>
             {move || {
                 let key = state.project().map(|project| project.key).unwrap_or_default();
-                let columns = visible_columns(state);
+                let columns: Vec<Column> = visible_columns(state).into_iter().map(|(column, _)| column).collect();
                 if columns.iter().all(|column| column.tasks.is_empty()) {
                     return view! { <p class="empty">"No work items match."</p> }.into_any();
                 }
@@ -753,7 +789,7 @@ pub fn List() -> impl IntoView {
                                         on:keydown=move |event| card_menu_key(state, key_id.clone(), &event)
                                         on:contextmenu=move |event| card_context_menu(state, context_id.clone(), &event)
                                     >
-                                        <TaskSummary task=task project_key=key.clone() />
+                                        <TaskSummary task=task project_key=key.clone() apply_display=true />
                                     </button>
                                 }
                             }).collect_view()}
