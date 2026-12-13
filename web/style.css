@@ -691,6 +691,44 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
   .dialog label.new-item-check { min-height: 44px; }
 }
 
+/* Home: two cards side by side, then the full-width ones. */
+.page-title { min-width: 0; }
+.page-date { margin: 2px 0 0; font-size: 13px; }
+.home { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px; align-content: start; align-items: start; flex: 1; min-height: 0; padding: 0 24px 24px; overflow: hidden auto; }
+.home > .wide { grid-column: 1 / -1; }
+.home .plan-row .plan-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.project-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 12px; }
+.project-tile { display: flex; flex-direction: column; gap: 8px; min-width: 0; padding: 12px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--background); text-align: left; cursor: pointer; }
+.project-tile:hover { border-color: var(--muted); }
+.tile-head { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.tile-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: 600; }
+.tile-figures { display: flex; justify-content: space-between; gap: 8px; color: var(--muted); font-size: 12px; font-variant-numeric: tabular-nums; }
+@media (max-width: 900px) { .home { padding-left: 16px; padding-right: 16px; } }
+@media (max-width: 699px) {
+  .home, .project-tiles { grid-template-columns: minmax(0, 1fr); }
+}
+
+/* Hidden sidebar: the page takes its place. */
+.shell.sidebar-hidden { grid-template-columns: minmax(0, 1fr) auto; }
+.shell.sidebar-hidden > .sidebar { display: none; }
+.button.show-sidebar { justify-content: center; flex: none; width: 32px; padding: 0; }
+@media (min-width: 901px) { .shell.sidebar-hidden > .page { margin-left: 8px; } }
+@media (max-width: 900px) {
+  .shell.sidebar-hidden { grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr); }
+  .button.show-sidebar { width: 36px; min-height: 36px; }
+}
+
+/* The "?" dialog */
+.dialog.shortcuts-dialog { width: min(440px, 100%); }
+.dialog.shortcuts-dialog:focus { outline: none; }
+/* Close stays in view while the list scrolls under it. The margins cancel the dialog's padding. */
+.dialog.shortcuts-dialog .dialog-actions { position: sticky; bottom: -16px; margin: 0 -16px -16px; padding: 8px 16px; border-top: 1px solid var(--border); background: var(--surface-raised); }
+.shortcut-list { display: flex; flex-direction: column; gap: 4px; margin: 0; padding: 0; list-style: none; }
+.shortcut-row { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.shortcut-row > span:first-child { min-width: 0; }
+.shortcut-keys { display: inline-flex; flex: none; gap: 4px; }
+.shortcut-keys kbd { min-width: 22px; margin: 0; padding: 2px 6px; background: var(--surface); text-align: center; }
+
 /* No scrim: the tint being edited stays in view. */
 .overlay.theme-overlay { justify-content: flex-end; padding-top: 4vh; background: transparent; }
 .dialog.theme-dialog { width: min(360px, 100%); }

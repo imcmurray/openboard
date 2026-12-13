@@ -25,6 +25,13 @@ pub fn TaskPanel() -> impl IntoView {
         state.find_task(&id)
     });
     let tab = RwSignal::new(Tab::Details);
+    // Renaming needs the Title, which is on Details.
+    Effect::new(move |_| {
+        state.rename_asked.track();
+        if tab.get_untracked() != Tab::Details {
+            tab.set(Tab::Details);
+        }
+    });
     view! {
         <aside class="panel" aria-label="Work item" aria-hidden=move || state.searching.get().then_some("true") inert=move || state.searching.get()>
             {move || match task.get() {

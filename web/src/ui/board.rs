@@ -455,7 +455,8 @@ fn Card(task: Task, project_key: String, lane_id: String, next_id: Option<String
                 let open_id = open_id.clone();
                 move |_| state.selected.set(Some(open_id.clone()))
             }
-            on:keydown=move |event| if event.key() == "Enter" {
+            // Ctrl/Cmd+Enter marks the open item Done, so it must not open this card first.
+            on:keydown=move |event| if event.key() == "Enter" && !event.ctrl_key() && !event.meta_key() {
                 state.selected.set(Some(open_id.clone()));
             } else {
                 card_menu_key(state, key_id.clone(), &event);

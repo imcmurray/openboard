@@ -7,7 +7,7 @@ use serde_json::json;
 use wasm_bindgen::JsCast;
 
 use super::sidebar::export_project;
-use super::{Layout, Page, State, Tab, board_menus};
+use super::{Layout, Page, State, Tab, board_menus, keys};
 use crate::api;
 use crate::board::columns;
 use crate::commands::{self, Action, Command, Context, OpenItem, ProjectRef, ShowAs};
@@ -17,7 +17,7 @@ use crate::spaces::is_pinned;
 const RESULT_LIMIT: u32 = 20;
 
 /// The work item open in the panel, as the commands need it.
-fn open_item(state: State) -> Option<OpenItem> {
+pub(super) fn open_item(state: State) -> Option<OpenItem> {
     let task = state.find_task(&state.selected.get()?)?;
     let data = &task.data;
     // Until its project is loaded, the page holds another project's lanes.
@@ -54,6 +54,7 @@ fn context(state: State) -> Context {
         team: state.team.with(|team| team.iter().map(|teammate| teammate.name.clone()).collect()),
         appearance: state.appearance.get(),
         item: open_item(state),
+        sidebar_hidden: state.sidebar_hidden.get(),
     }
 }
 
@@ -62,10 +63,18 @@ pub(super) fn run_command(state: State, action: Action) {
     state.searching.set(false);
     match action {
         Action::NewWorkItem => state.open_new_work_item(),
-        Action::NewProject => state.adding_project.set(true),
+        Action::NewProject => {
+            // The name field is in the sidebar.
+            state.set_sidebar_hidden(false);
+            state.adding_project.set(true);
+        }
+        Action::Home => state.open_page(Page::Home),
         Action::MyWork => state.open_page(Page::MyWork),
         Action::Team => state.open_page(Page::Team),
-        Action::AllProjects => state.project_list.set(true),
+        Action::AllProjects => state.open_all_projects(),
+        Action::Rename(_) => keys::rename(state),
+        Action::ToggleSidebar => state.set_sidebar_hidden(!state.sidebar_hidden.get_untracked()),
+        Action::Shortcuts => keys::show_shortcuts(state),
         Action::SwitchTo(id) => state.switch_project(id),
         Action::Surface(surface) => state.appearance.update(|appearance| appearance.surface = surface),
         Action::Scheme(scheme) => state.appearance.update(|appearance| appearance.scheme = scheme),
@@ -81,7 +90,11 @@ pub(super) fn run_command(state: State, action: Action) {
         }
         Action::ProjectSettings(id) => board_menus::open_settings(state, id),
         Action::EditTheme(id) => board_menus::open_theme(state, id),
-        Action::RenameProject => board_menus::rename_project(state),
+        Action::RenameProject => {
+            // As above; a field that can't take focus would never close.
+            state.set_sidebar_hidden(false);
+            board_menus::rename_project(state);
+        }
         Action::NewModule => board_menus::new_module(state),
         Action::Export(id) => export_project(state, id),
         Action::MarkDone { task_id, lane_id } | Action::MoveTo { task_id, lane_id } => {

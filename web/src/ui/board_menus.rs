@@ -7,6 +7,7 @@ use serde_json::{Value, json};
 use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
+use super::keys::ShortcutsDialog;
 use super::menu::{Entry, MenuMemory, PopupMenu};
 use super::new_item::NewWorkItem;
 use super::sidebar::export_project;
@@ -579,7 +580,10 @@ pub fn DialogHost() -> impl IntoView {
             }
             // An archived task is never among the board's, so its dialog stays. The new item's form
             // chooses again by itself when something it chose goes.
-            Some(Dialog::ModuleEditor(None) | Dialog::DeleteArchived { .. } | Dialog::NewWorkItem) | None => false,
+            Some(
+                Dialog::ModuleEditor(None) | Dialog::DeleteArchived { .. } | Dialog::NewWorkItem | Dialog::Shortcuts,
+            )
+            | None => false,
         });
         if gone {
             state.dialog.set(None);
@@ -597,6 +601,7 @@ pub fn DialogHost() -> impl IntoView {
             }
             Dialog::ThemeEditor(id) => state.is_admin().then(|| view! { <ThemeEditor id=id /> }).into_any(),
             Dialog::NewWorkItem => view! { <NewWorkItem /> }.into_any(),
+            Dialog::Shortcuts => view! { <ShortcutsDialog /> }.into_any(),
         })}
     }
 }
