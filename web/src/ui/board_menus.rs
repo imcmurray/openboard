@@ -9,7 +9,7 @@ use wasm_bindgen_futures::JsFuture;
 
 use super::menu::{Entry, MenuMemory, PopupMenu};
 use super::sidebar::export_project;
-use super::{Dialog, MenuKind, OpenMenu, State};
+use super::{Dialog, MenuKind, OpenMenu, State, Tab};
 use crate::board::{columns, delete_target, lane_move_index, other_lanes};
 use crate::menu::{Anchor, CardItem, LaneItem, card_items, lane_items};
 use crate::model::{Edit, Kind, Label, Lane, Priority, Status, Task, Teammate};
@@ -233,10 +233,11 @@ fn project_entries(state: State, project_id: &str) -> Vec<Entry> {
     let mut entries = Vec::new();
     if state.is_admin() {
         entries.push(action("Rename…", move || state.renaming_project.set(true)));
-        entries.push(action("New Module…", move || state.dialog.set(Some(Dialog::NewModule))));
+        entries.push(action("New Module…", move || state.dialog.set(Some(Dialog::ModuleEditor(None)))));
         entries.push(Entry::Separator);
     }
     entries.push(action("Export Project", move || export_project(state, id.clone())));
+    entries.push(action("Archived Items", move || state.open_tab(Tab::Archived)));
     entries
 }
 
@@ -402,7 +403,11 @@ pub fn DialogHost() -> impl IntoView {
         let gone = state.dialog.with(|dialog| match dialog {
             Some(Dialog::DeleteLane(id)) => !state.lanes.with(|lanes| lanes.iter().any(|lane| &lane.id == id)),
             Some(Dialog::DeleteTask(id)) => find_task(state, id).is_none(),
-            Some(Dialog::NewModule) | None => false,
+            Some(Dialog::ModuleEditor(Some(id)) | Dialog::DeleteModule(id)) => {
+                !state.modules.with(|modules| modules.iter().any(|module| &module.id == id))
+            }
+            // An archived task is never among the board's, so its dialog stays.
+            Some(Dialog::ModuleEditor(None) | Dialog::DeleteArchived { .. }) | None => false,
         });
         if gone {
             state.dialog.set(None);
@@ -412,49 +417,140 @@ pub fn DialogHost() -> impl IntoView {
         {move || state.dialog.get().map(|dialog| match dialog {
             Dialog::DeleteLane(id) => view! { <DeleteLane id=id /> }.into_any(),
             Dialog::DeleteTask(id) => view! { <DeleteTask id=id /> }.into_any(),
-            Dialog::NewModule => view! { <NewModule /> }.into_any(),
+            Dialog::ModuleEditor(id) => view! { <ModuleEditor id=id /> }.into_any(),
+            Dialog::DeleteModule(id) => view! { <DeleteModule id=id /> }.into_any(),
+            Dialog::DeleteArchived { id, title } => view! { <DeleteArchived id=id title=title /> }.into_any(),
         })}
     }
 }
 
+/// A new module (`id` None), or an existing one's name and description.
 #[component]
-fn NewModule() -> impl IntoView {
+fn ModuleEditor(id: Option<String>) -> impl IntoView {
     let state = expect_context::<State>();
-    let name = RwSignal::new(String::new());
+    let editing = id.is_some();
+    let find =
+        move |id: &str| state.modules.with_untracked(|modules| modules.iter().find(|module| module.id == id).cloned());
+    let module = id.as_deref().and_then(find).unwrap_or_default();
+    let name = RwSignal::new(module.name);
+    let description = RwSignal::new(module.description);
+    let id = StoredValue::new(id);
     let input = NodeRef::<html::Input>::new();
     Effect::new(move |_| {
         if let Some(input) = input.get() {
             let _ = input.focus();
         }
     });
-    let create = move || {
+    let blank = move || name.with(|name| name.trim().is_empty());
+    let save = move || {
         let typed = name.get_untracked().trim().to_string();
-        let Some(project_id) = state.project_id.get_untracked() else { return };
+        let about = description.get_untracked().trim().to_string();
         if typed.is_empty() {
             return;
         }
+        let (method, arguments) = match id.get_value() {
+            Some(id) => {
+                let Some(module) = find(&id) else { return };
+                ("update_module", module.update_arguments(&typed, &about))
+            }
+            None => {
+                let Some(project_id) = state.project_id.get_untracked() else { return };
+                ("create_module", json!({ "project_id": project_id, "name": typed, "description": about }))
+            }
+        };
         state.dialog.set(None);
-        change(state, "create_module", json!({ "project_id": project_id, "name": typed, "description": "" }));
+        change(state, method, arguments);
     };
     view! {
         <div class="overlay" on:click=move |_| state.dialog.set(None)>
             <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" on:click=|event| event.stop_propagation()>
-                <h2 id="dialog-title">"New Module"</h2>
+                <h2 id="dialog-title">{if editing { "Edit Module" } else { "New Module" }}</h2>
                 <label>
-                    "Module name"
+                    "Name"
                     <input
                         node_ref=input
                         class="dialog-input"
+                        placeholder="Onboarding"
+                        prop:value=move || name.get()
                         on:input=move |event| name.set(event_target_value(&event))
                         on:keydown=move |event| if event.key() == "Enter" {
                             event.prevent_default();
-                            create();
+                            save();
                         }
                     />
                 </label>
+                <label>
+                    "Description"
+                    <textarea
+                        class="dialog-input"
+                        placeholder="What this module delivers"
+                        prop:value=move || description.get()
+                        on:input=move |event| description.set(event_target_value(&event))
+                    ></textarea>
+                </label>
                 <div class="dialog-actions">
                     <button type="button" class="button" on:click=move |_| state.dialog.set(None)>"Cancel"</button>
-                    <button type="button" class="button primary" on:click=move |_| create()>"Create"</button>
+                    <button type="button" class="button primary" disabled=blank on:click=move |_| save()>
+                        {if editing { "Save" } else { "Create" }}
+                    </button>
+                </div>
+            </div>
+        </div>
+    }
+}
+
+#[component]
+fn DeleteModule(id: String) -> impl IntoView {
+    let state = expect_context::<State>();
+    let title_id = id.clone();
+    let name = move || {
+        state.modules.with(|modules| {
+            modules.iter().find(|module| module.id == title_id).map(|module| module.name.clone()).unwrap_or_default()
+        })
+    };
+    let cancel = NodeRef::<html::Button>::new();
+    Effect::new(move |_| {
+        if let Some(cancel) = cancel.get() {
+            let _ = cancel.focus();
+        }
+    });
+    view! {
+        <div class="overlay" on:click=move |_| state.dialog.set(None)>
+            <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" on:click=|event| event.stop_propagation()>
+                <h2 id="dialog-title">{move || format!("Delete the “{}” module?", name())}</h2>
+                <p>"Its work items stay, without a module."</p>
+                <div class="dialog-actions">
+                    <button type="button" class="button" node_ref=cancel on:click=move |_| state.dialog.set(None)>"Cancel"</button>
+                    <button type="button" class="button danger" on:click=move |_| {
+                        state.dialog.set(None);
+                        change(state, "delete_module", json!({ "id": id }));
+                    }>"Delete Module"</button>
+                </div>
+            </div>
+        </div>
+    }
+}
+
+#[component]
+fn DeleteArchived(id: String, title: String) -> impl IntoView {
+    let state = expect_context::<State>();
+    let cancel = NodeRef::<html::Button>::new();
+    Effect::new(move |_| {
+        if let Some(cancel) = cancel.get() {
+            let _ = cancel.focus();
+        }
+    });
+    view! {
+        <div class="overlay" on:click=move |_| state.dialog.set(None)>
+            <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" on:click=|event| event.stop_propagation()>
+                <h2 id="dialog-title">{format!("Delete “{title}”?")}</h2>
+                <p>"You can't undo this."</p>
+                <div class="dialog-actions">
+                    <button type="button" class="button" node_ref=cancel on:click=move |_| state.dialog.set(None)>"Cancel"</button>
+                    <button type="button" class="button danger" on:click=move |_| {
+                        state.dialog.set(None);
+                        change(state, "delete_task", json!({ "id": id }));
+                    }>"Delete Task"</button>
                 </div>
             </div>
         </div>

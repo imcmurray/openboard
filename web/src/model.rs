@@ -209,10 +209,26 @@ pub struct Label {
     pub color: String,
 }
 
-#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
 pub struct Module {
     pub id: String,
+    #[serde(default)]
+    pub project_id: String,
     pub name: String,
+    #[serde(default)]
+    pub description: String,
+    #[serde(default)]
+    pub sort_order: i64,
+}
+
+impl Module {
+    /// Arguments for `update_module`: the new name and description, everything else as it arrived.
+    pub fn update_arguments(&self, name: &str, description: &str) -> Value {
+        serde_json::json!({ "module": {
+            "id": self.id, "project_id": self.project_id, "name": name, "description": description,
+            "sort_order": self.sort_order,
+        } })
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -273,6 +289,8 @@ pub struct TaskData {
     pub created_at: i64,
     #[serde(default)]
     pub completed_at: Option<i64>,
+    #[serde(default)]
+    pub archived_at: Option<i64>,
     #[serde(default)]
     pub label_ids: Vec<String>,
     pub kind: Kind,

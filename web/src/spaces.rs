@@ -256,7 +256,7 @@ mod tests {
     #[test]
     fn should_list_loaded_pins_in_order() {
         let tasks = [task("t1", "l1", 1, 1)];
-        let modules = [Module { id: "m1".into(), name: "Board".into() }];
+        let modules = [Module { id: "m1".into(), name: "Board".into(), ..Default::default() }];
         let pins = [
             pin("3", PinKind::Task, "t1", 3),
             pin("1", PinKind::Module, "m1", 1),
