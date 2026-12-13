@@ -367,6 +367,27 @@ impl State {
         }
     }
 
+    /// Follows the address when it changes with the page open (Back, Forward, a typed or linked
+    /// `#KEY`), so the page always shows what the address says.
+    fn follow_address(&self) {
+        let hash = web_sys::window().and_then(|window| window.location().hash().ok()).unwrap_or_default();
+        match hash.trim_start_matches('#') {
+            "me" if self.page.get_untracked() != Page::MyWork => self.open_page(Page::MyWork),
+            "team" if self.page.get_untracked() != Page::Team => self.open_page(Page::Team),
+            "" | "me" | "team" => {}
+            key => {
+                let key = key.to_uppercase();
+                let found = self.projects.with_untracked(|projects| {
+                    projects.iter().find(|project| project.key == key).map(|project| project.id.clone())
+                });
+                let showing = self.page.get_untracked() == Page::Project && self.project_id.get_untracked() == found;
+                if let Some(id) = found.filter(|_| !showing) {
+                    self.open_project(id);
+                }
+            }
+        }
+    }
+
     pub fn reload_projects(&self) {
         let state = *self;
         spawn_local(async move {
@@ -588,6 +609,8 @@ pub fn App() -> impl IntoView {
             Err(error) => state.report(error),
         }
     });
+
+    let _address = window_event_listener(ev::hashchange, move |_| state.follow_address());
 
     let _keys = window_event_listener(ev::keydown, move |event| {
         let command = event.ctrl_key() || event.meta_key();
