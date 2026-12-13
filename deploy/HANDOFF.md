@@ -141,7 +141,7 @@ The plan in issue #1 (a homelab Dockge stack behind the Cloudflare tunnel) is **
 - [x] **`server/README.md`** and `deploy/office/README.md` (setup, people, leaked links, backups, upgrades).
 - ~~Cloudflare Access~~: not for court data (POLICY.md §3).
 - [ ] **Admin screens for project setup:** lanes, labels, modules. IT examples: labels Hardware, Network, Accounts, Software; lanes "Waiting on user" and "Waiting on vendor".
-- [ ] **Overdue and stale cues,** and a weekly summary on the Team page. A `/devteam` run started 2026-12-12 (branch `devteam/openboard-web-board-rust-leptos-wasm-in-0198`).
+- [x] **Overdue and stale cues,** and a weekly summary on the Team page (devteam run, merged 2026-12-12; stale = In Progress with no change for 5 days, from `task_activity`).
 - [ ] **Assignee in the agent CLI and MCP** (`core/src/agent.rs`, and the guide part of `AGENTS.md` above its marker line).
 - [ ] **Smaller items:**
   - Two tabs for the same person share one connection, so writes in one tab don't show in the other until a reload.

@@ -4,8 +4,9 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
 
-use super::State;
+use super::{State, today};
 use crate::api;
+use crate::cues::{DueState, due_state};
 use crate::markdown;
 use crate::model::{Change, Edit, Kind, Priority, Task};
 use crate::time;
@@ -158,7 +159,7 @@ fn Details(task: Memo<Option<Task>>) -> impl IntoView {
                     </select>
                 </dd>
                 <dt>"Due"</dt>
-                <dd>
+                <dd class="due-field">
                     <input
                         type="date"
                         aria-label="Due date"
@@ -168,6 +169,14 @@ fn Details(task: Memo<Option<Task>>) -> impl IntoView {
                             save(state, &current(), Edit::Due((!due.is_empty()).then_some(due)));
                         }
                     />
+                    {move || {
+                        let data = current().data;
+                        match due_state(data.due_date.as_deref(), data.status, &today()) {
+                            DueState::Overdue => Some(view! { <span class="due-cue overdue">"Overdue"</span> }.into_any()),
+                            DueState::Today => Some(view! { <span class="due-cue today">"Due today"</span> }.into_any()),
+                            DueState::Plain | DueState::None => None,
+                        }
+                    }}
                 </dd>
                 <dt>"Module"</dt>
                 <dd>

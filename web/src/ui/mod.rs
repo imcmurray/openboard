@@ -6,6 +6,7 @@ mod panel;
 mod people;
 mod search;
 
+use std::collections::HashMap;
 use std::time::Duration;
 
 use leptos::ev;
@@ -14,6 +15,7 @@ use leptos::task::spawn_local;
 use serde_json::{Value, json};
 
 use crate::api::{self, ApiError};
+use crate::cues;
 use crate::model::{Label, Lane, Me, Module, Project, Role, Task, Teammate};
 
 /// How often the page asks whether someone else changed the board.
@@ -57,6 +59,8 @@ pub struct State {
     /// Open items in every project, for My work and Team.
     pub all_tasks: RwSignal<Vec<Task>>,
     pub all_labels: RwSignal<Vec<Label>>,
+    /// When each loaded task last changed (ms since 1970), from `task_activity`, by task id.
+    pub activity: RwSignal<HashMap<String, i64>>,
     pub only_mine: RwSignal<bool>,
     /// The project key from the address when the page opened, used once projects arrive.
     wanted_key: RwSignal<Option<String>>,
@@ -94,6 +98,7 @@ impl State {
             page: RwSignal::new(Page::Project),
             all_tasks: RwSignal::new(Vec::new()),
             all_labels: RwSignal::new(Vec::new()),
+            activity: RwSignal::new(HashMap::new()),
             only_mine: RwSignal::new(false),
             wanted_key: RwSignal::new(None),
             projects: RwSignal::new(Vec::new()),
@@ -148,6 +153,13 @@ impl State {
         self.labels
             .with_untracked(|labels| labels.iter().find(|label| label.id == id).cloned())
             .or_else(|| self.all_labels.with_untracked(|labels| labels.iter().find(|label| label.id == id).cloned()))
+    }
+
+    /// Adds one project's change times, keeping those loaded for other projects.
+    fn merge_activity(&self, loaded: HashMap<String, i64>) {
+        let mut merged = self.activity.get_untracked();
+        merged.extend(loaded);
+        replace(self.activity, merged);
     }
 
     pub fn is_admin(&self) -> bool {
@@ -256,14 +268,16 @@ impl State {
                     api::call::<Vec<Lane>>("lanes", arguments.clone()).await?,
                     api::call::<Vec<Task>>("tasks", arguments.clone()).await?,
                     api::call::<Vec<Label>>("labels", arguments.clone()).await?,
-                    api::call::<Vec<Module>>("modules", arguments).await?,
+                    api::call::<Vec<Module>>("modules", arguments.clone()).await?,
+                    api::call::<HashMap<String, i64>>("task_activity", arguments).await?,
                 ))
             };
             match loaded.await {
-                Ok((lanes, tasks, labels, modules)) => {
+                Ok((lanes, tasks, labels, modules, activity)) => {
                     if state.project_id.get_untracked().as_deref() != Some(project_id.as_str()) {
                         return;
                     }
+                    state.merge_activity(activity);
                     replace(state.lanes, lanes);
                     replace(state.tasks, tasks);
                     replace(state.labels, labels);
@@ -284,15 +298,18 @@ impl State {
             let loaded = async {
                 let mut tasks = Vec::new();
                 let mut labels = Vec::new();
+                let mut activity = HashMap::new();
                 for project_id in project_ids {
                     let arguments = json!({ "project_id": project_id });
                     tasks.extend(api::call::<Vec<Task>>("tasks", arguments.clone()).await?);
-                    labels.extend(api::call::<Vec<Label>>("labels", arguments).await?);
+                    labels.extend(api::call::<Vec<Label>>("labels", arguments.clone()).await?);
+                    activity.extend(api::call::<HashMap<String, i64>>("task_activity", arguments).await?);
                 }
-                Ok::<_, ApiError>((tasks, labels))
+                Ok::<_, ApiError>((tasks, labels, activity))
             };
             match loaded.await {
-                Ok((tasks, labels)) => {
+                Ok((tasks, labels, activity)) => {
+                    state.merge_activity(activity);
                     replace(state.all_labels, labels);
                     replace(state.all_tasks, tasks);
                     state.revision.update(|revision| *revision += 1);
@@ -339,6 +356,12 @@ impl State {
             }
         });
     }
+}
+
+/// Today's date in the browser's local time zone, `YYYY-MM-DD`.
+pub fn today() -> String {
+    let now = js_sys::Date::new_0();
+    cues::ymd(now.get_full_year(), now.get_month() + 1, now.get_date())
 }
 
 /// Sets `signal` only when the value changed, so views showing it don't redraw (and lose focus or a

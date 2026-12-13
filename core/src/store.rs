@@ -855,6 +855,12 @@ impl ProjectStore {
         Ok(edited)
     }
 
+    /// Each open (not archived) task in the project, by id: when it last changed, in milliseconds since
+    /// 1970: its newest History entry, or its creation time if that is later or it has no History.
+    pub fn task_activity(&self, project_id: String) -> Result<std::collections::HashMap<String, i64>, CoreError> {
+        db::task_activity(&self.connection(), &project_id)
+    }
+
     pub fn set_actor(&self, actor: impl Into<String>) {
         *self.actor.lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = actor.into().trim().to_string();
     }
@@ -1268,6 +1274,77 @@ mod tests {
         assert!(cleared.commit_date.is_none());
         let history = store.task_history(task.id).unwrap();
         assert_eq!(history.iter().filter(|change| change.field == "commit ID").count(), 2);
+    }
+
+    /// A project with one To Do task.
+    fn project_with_task(store: &ProjectStore, name: &str) -> (Project, TaskItem) {
+        let project = store.create_project(name.into()).unwrap();
+        let todo = lane(store, &project, TaskStatus::Todo);
+        let task = store.create_task(todo.id, "Ship".into(), false).unwrap();
+        (project, task)
+    }
+
+    /// Rewrites when the task was created and when each of its changes happened.
+    fn set_times(store: &ProjectStore, task_id: &str, created_at: i64, changed_at: i64) {
+        let connection = store.connection();
+        let task = "UPDATE task SET created_at = ?1 WHERE id = ?2";
+        let changes = "UPDATE task_change SET at = ?1 WHERE task_id = ?2";
+        connection.execute(task, rusqlite::params![created_at, task_id]).unwrap();
+        assert_ne!(connection.execute(changes, rusqlite::params![changed_at, task_id]).unwrap(), 0);
+    }
+
+    #[test]
+    fn task_activity_leaves_out_archived_tasks_and_other_projects() {
+        let store = store();
+        let (project, task) = project_with_task(&store, "Website");
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let archived = store.create_task(todo.id, "Old".into(), false).unwrap();
+        store.archive_task(archived.id).unwrap();
+        project_with_task(&store, "Book");
+
+        let activity = store.task_activity(project.id).unwrap();
+
+        assert_eq!(activity.into_keys().collect::<Vec<_>>(), [task.id]);
+    }
+
+    #[test]
+    fn task_activity_is_the_newest_change() {
+        let store = store();
+        let (project, task) = project_with_task(&store, "Website");
+        store.set_task_status(task.id.clone(), TaskStatus::Doing).unwrap();
+        set_times(&store, &task.id, 1_000, 2_000);
+        let newest = "UPDATE task_change SET at = 3000 WHERE task_id = ?1 AND field <> 'created'";
+        assert_ne!(store.connection().execute(newest, [&task.id]).unwrap(), 0);
+
+        assert_eq!(store.task_activity(project.id).unwrap()[&task.id], 3_000);
+    }
+
+    #[test]
+    fn task_activity_falls_back_to_the_creation_time_without_history() {
+        let store = store();
+        let (project, task) = project_with_task(&store, "Website");
+        set_times(&store, &task.id, 5_000, 6_000);
+        store.connection().execute("DELETE FROM task_change WHERE task_id = ?1", [&task.id]).unwrap();
+
+        assert_eq!(store.task_activity(project.id).unwrap()[&task.id], 5_000);
+    }
+
+    #[test]
+    fn task_activity_is_never_before_the_creation_time() {
+        let store = store();
+        let (project, task) = project_with_task(&store, "Website");
+        set_times(&store, &task.id, 5_000, 4_000);
+
+        assert_eq!(store.task_activity(project.id).unwrap()[&task.id], 5_000);
+    }
+
+    #[test]
+    fn task_activity_of_an_unknown_project_is_empty() {
+        let store = store();
+        project_with_task(&store, "Website");
+
+        assert!(store.task_activity("missing".into()).unwrap().is_empty());
+        assert!(store.task_activity(String::new()).unwrap().is_empty());
     }
 
     #[test]

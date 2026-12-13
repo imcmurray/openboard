@@ -140,6 +140,9 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 .chip.kind-feature { color: var(--purple); }
 .chip.kind-improvement { color: var(--teal); }
 .chip.agent { color: var(--accent); }
+.chip.due.overdue { color: var(--red); font-weight: 600; border-color: color-mix(in srgb, var(--red) 55%, transparent); background: color-mix(in srgb, var(--red) 10%, transparent); }
+.chip.due.today { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 55%, transparent); }
+.chip.stale { color: var(--muted); border-style: dashed; }
 .color-indigo { --chip-color: var(--indigo); } .color-blue { --chip-color: var(--blue); }
 .color-teal { --chip-color: var(--teal); } .color-green { --chip-color: var(--green); }
 .color-orange { --chip-color: var(--orange); } .color-pink { --chip-color: var(--pink); }
@@ -174,6 +177,11 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 .fields dt { color: var(--muted); }
 .fields dd { margin: 0; }
 .fields select, .fields input { width: 100%; min-height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.fields dd.due-field { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.fields dd.due-field input { flex: 1; width: auto; min-width: 0; }
+.due-cue { font-size: 12px; font-weight: 600; white-space: nowrap; }
+.due-cue.overdue { color: var(--red); }
+.due-cue.today { color: var(--orange); }
 .notes header { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }
 .notes h3 { flex: 1; font-size: 13px; color: var(--muted); font-weight: 600; }
 .notes-editor { width: 100%; min-height: 220px; padding: 12px; border: 1px solid var(--border); border-radius: 8px; background: var(--background); font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 13px; line-height: 1.5; resize: vertical; }
@@ -238,7 +246,21 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 .person-section { display: flex; flex-direction: column; gap: 4px; }
 .person-section h3 { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .person-section p { margin: 0; font-size: 13px; }
-.person .row { grid-template-columns: 128px 1fr; background: var(--background); }
+.person .row { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "title" "chips"; align-items: start; background: var(--background); }
+.person header .count-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
+.count-badge { padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; white-space: nowrap; }
+.count-badge.overdue { color: var(--red); font-weight: 600; border-color: color-mix(in srgb, var(--red) 55%, transparent); }
+.count-badge.stale { color: var(--muted); border-style: dashed; }
+.week { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
+.week h2 { font-size: 16px; }
+.week p { margin: 0; font-size: 13px; }
+.week-person { display: flex; flex-direction: column; gap: 4px; }
+.week-person h3 { display: flex; gap: 8px; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
+.week-entry { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-height: 36px; padding: 8px 12px; border: 1px solid transparent; border-radius: 8px; background: var(--background); text-align: left; cursor: pointer; }
+.week-entry:hover { border-color: var(--border); }
+.week-entry.selected { border-color: var(--accent); }
+.week-title { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
+.week-when { font-size: 12px; white-space: nowrap; }
 .team-note { padding: 0 24px 24px; margin: 0; font-size: 12px; }
 @media (max-width: 900px) {
   .views { flex-direction: row; border-bottom: 0; padding-bottom: 0; }
@@ -254,4 +276,9 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 @media (prefers-reduced-motion: reduce) {
   .drop-slot { transition: none; }
   .card.dragging { transition: none; transform: none; }
+}
+
+/* Narrow screens: list rows stack like the Team page rows. */
+@media (max-width: 600px) {
+  .row { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "title" "chips"; align-items: start; }
 }

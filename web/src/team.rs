@@ -1,7 +1,8 @@
 //! 👥 Who is doing what: "My work" and the Team page.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap};
 
+use crate::cues;
 use crate::model::{Status, Task, Teammate};
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
@@ -58,6 +59,10 @@ pub struct Person {
     pub doing: Vec<Task>,
     pub next: Vec<Task>,
     pub done_lately: Vec<Task>,
+    /// Their items that are not Done and are overdue (`cues::is_overdue`), any status incl. Backlog.
+    pub overdue: usize,
+    /// Their In Progress items that are stale (`cues::stale_days` is Some).
+    pub stale: usize,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -68,8 +73,15 @@ pub struct TeamSummary {
 }
 
 /// Each person's work: in progress, to do next, and done in the last `RECENT_DAYS` days before
-/// `now` (milliseconds since 1970). Team members come in team order, then anyone else named on a task.
-pub fn summary(team: &[Teammate], tasks: &[Task], now: i64) -> TeamSummary {
+/// `now` (milliseconds since 1970), with how many of their items are overdue on `today` or stale by
+/// `activity`. Team members come in team order, then anyone else named on a task.
+pub fn summary(
+    team: &[Teammate],
+    tasks: &[Task],
+    now: i64,
+    today: &str,
+    activity: &HashMap<String, i64>,
+) -> TeamSummary {
     let since = now - RECENT_DAYS * DAY;
     let listed: BTreeSet<&str> = team.iter().map(|teammate| teammate.name.as_str()).collect();
     let others: BTreeSet<&str> = tasks
@@ -91,12 +103,15 @@ pub fn summary(team: &[Teammate], tasks: &[Task], now: i64) -> TeamSummary {
                 task.data.status == Status::Done && task.data.completed_at.is_some_and(|at| at >= since)
             });
             done_lately.sort_by_key(|task| std::cmp::Reverse(task.data.completed_at));
+            let theirs = || tasks.iter().filter(|task| task.data.assignee == name);
             Person {
                 name: name.to_string(),
                 on_team,
                 doing: pick(name, &|task| task.data.status == Status::Doing),
                 next: pick(name, &|task| task.data.status == Status::Todo),
                 done_lately,
+                overdue: theirs().filter(|task| cues::is_overdue(task, today)).count(),
+                stale: theirs().filter(|task| cues::stale_days(task, activity, now).is_some()).count(),
             }
         })
         .collect();
@@ -111,6 +126,11 @@ mod tests {
     use serde_json::json;
 
     const NOW: i64 = 1_797_105_339_621;
+    const TODAY: &str = "2026-12-12";
+
+    fn summed(team: &[Teammate], tasks: &[Task]) -> TeamSummary {
+        summary(team, tasks, NOW, TODAY, &HashMap::new())
+    }
 
     fn ids(tasks: &[Task]) -> Vec<&str> {
         tasks.iter().map(|task| task.data.id.as_str()).collect()
@@ -164,7 +184,7 @@ mod tests {
             task_with("d", 4, json!({ "status": "backlog", "assignee": "Sam" })),
         ];
 
-        let summary = summary(&team, &tasks, NOW);
+        let summary = summed(&team, &tasks);
 
         assert_eq!(summary.people.iter().map(|person| person.name.as_str()).collect::<Vec<_>>(), vec!["Ian", "Sam"]);
         let sam = &summary.people[1];
@@ -182,7 +202,7 @@ mod tests {
             task_with("unstamped", 4, json!({ "status": "done", "assignee": "Sam", "completed_at": null })),
         ];
 
-        assert_eq!(ids(&summary(&team, &tasks, NOW).people[0].done_lately), vec!["new", "edge"]);
+        assert_eq!(ids(&summed(&team, &tasks).people[0].done_lately), vec!["new", "edge"]);
     }
 
     #[test]
@@ -194,7 +214,7 @@ mod tests {
             task_with("done", 4, json!({ "status": "done", "completed_at": NOW })),
         ];
 
-        assert_eq!(ids(&summary(&[], &tasks, NOW).unassigned), vec!["doing", "todo"]);
+        assert_eq!(ids(&summed(&[], &tasks).unassigned), vec!["doing", "todo"]);
     }
 
     #[test]
@@ -202,10 +222,48 @@ mod tests {
         let team = [teammate("Sam")];
         let tasks = [task_with("a", 1, json!({ "status": "doing", "assignee": "Former Colleague" }))];
 
-        let summary = summary(&team, &tasks, NOW);
+        let summary = summed(&team, &tasks);
 
         assert_eq!(summary.people.len(), 2);
         assert_eq!((summary.people[1].name.as_str(), summary.people[1].on_team), ("Former Colleague", false));
         assert_eq!(ids(&summary.people[1].doing), vec!["a"]);
+    }
+
+    #[test]
+    fn should_count_each_persons_overdue_items_in_any_open_status() {
+        let team = [teammate("Ian"), teammate("Sam")];
+        let past = "2026-12-01";
+        let tasks = [
+            task_with("a", 1, json!({ "status": "backlog", "assignee": "Sam", "due_date": past })),
+            task_with("b", 2, json!({ "status": "todo", "assignee": "Sam", "due_date": past })),
+            task_with("c", 3, json!({ "status": "doing", "assignee": "Sam", "due_date": past })),
+            task_with("d", 4, json!({ "status": "done", "assignee": "Sam", "due_date": past })),
+            task_with("e", 5, json!({ "status": "todo", "assignee": "Sam", "due_date": TODAY })),
+            task_with("f", 6, json!({ "status": "todo", "assignee": "Ian", "due_date": past })),
+            task_with("g", 7, json!({ "status": "todo", "due_date": past })),
+        ];
+
+        let summary = summed(&team, &tasks);
+
+        assert_eq!(summary.people.iter().map(|person| person.overdue).collect::<Vec<_>>(), vec![1, 3]);
+    }
+
+    #[test]
+    fn should_count_each_persons_stale_items_under_way() {
+        let team = [teammate("Ian"), teammate("Sam")];
+        let tasks = [
+            task_with("old", 1, json!({ "status": "doing", "assignee": "Sam" })),
+            task_with("fresh", 2, json!({ "status": "doing", "assignee": "Sam" })),
+            task_with("waiting", 3, json!({ "status": "todo", "assignee": "Sam" })),
+            task_with("nobodys", 4, json!({ "status": "doing" })),
+        ];
+        let activity: HashMap<String, i64> = [("old", 6), ("fresh", 1), ("waiting", 6), ("nobodys", 6)]
+            .into_iter()
+            .map(|(id, days)| (id.to_string(), NOW - days * DAY))
+            .collect();
+
+        let summary = summary(&team, &tasks, NOW, TODAY, &activity);
+
+        assert_eq!(summary.people.iter().map(|person| person.stale).collect::<Vec<_>>(), vec![0, 1]);
     }
 }
