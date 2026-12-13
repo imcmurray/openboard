@@ -135,10 +135,13 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 .lane-name { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .lane-header .count { flex: none; }
 .lane-actions { display: flex; flex: none; gap: 2px; margin-left: auto; }
-.lane-button { width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); font-size: 16px; line-height: 1; cursor: pointer; }
+.lane-button { display: inline-grid; place-items: center; width: 24px; height: 24px; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); cursor: pointer; }
+.lane-icon { width: 14px; height: 14px; fill: currentColor; stroke: currentColor; stroke-width: 1.6; stroke-linecap: round; }
+.lane-icon circle { stroke: none; }
+@media (max-width: 900px) { .lane-actions { gap: 4px; } .lane-button { width: 36px; height: 36px; } .lane-icon { width: 16px; height: 16px; } }
 .lane-button:hover, .lane-button:focus-visible, .lane-button[aria-expanded="true"] { background: var(--surface); color: var(--text); }
 .lane-rename { flex: 1; min-width: 0; height: 24px; padding: 0 4px; border: 1px solid var(--accent); border-radius: 6px; background: var(--surface); }
-.add-lane { flex: none; width: 36px; height: 36px; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: none; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; }
+.add-lane { display: inline-grid; place-items: center; flex: none; width: 36px; height: 36px; padding: 0; border: 1px solid var(--border); border-radius: 50%; background: none; color: var(--muted); font-size: 20px; line-height: 1; cursor: pointer; }
 .add-lane:hover, .add-lane:focus-visible { background: var(--surface); color: var(--text); }
 .new-lane { flex: 0 0 220px; min-height: 36px; padding: 0 8px; border: 1px solid var(--accent); border-radius: 8px; background: var(--surface); }
 

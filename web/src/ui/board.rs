@@ -225,7 +225,7 @@ fn LaneHeader(lane_id: String, name: String, count: usize, adding: RwSignal<Opti
                     aria-label=add_label.clone()
                     title=add_label
                     on:click=move |_| adding.set(Some(AddAt::Top))
-                ><span aria-hidden="true">"+"</span></button>
+                ><svg class="lane-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg></button>
                 {move || state.is_admin().then(|| {
                     let (id, expanded_id) = (options_id.clone(), options_id.clone());
                     view! {
@@ -249,7 +249,7 @@ fn LaneHeader(lane_id: String, name: String, count: usize, adding: RwSignal<Opti
                                     open_menu(state, kind, Anchor::Below(below));
                                 }
                             }
-                        ><span aria-hidden="true">"…"</span></button>
+                        ><svg class="lane-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="12.5" cy="8" r="1.3" /></svg></button>
                     }
                 })}
             </span>
@@ -337,7 +337,7 @@ fn AddLane() -> impl IntoView {
         } else {
             view! {
                 <button type="button" class="add-lane" aria-label="Add lane" title="Add lane" on:click=move |_| adding.set(true)>
-                    <span aria-hidden="true">"+"</span>
+                    <svg class="lane-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
                 </button>
             }.into_any()
         }}
