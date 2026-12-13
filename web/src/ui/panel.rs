@@ -26,7 +26,7 @@ pub fn TaskPanel() -> impl IntoView {
     });
     let tab = RwSignal::new(Tab::Details);
     view! {
-        <aside class="panel" aria-label="Work item">
+        <aside class="panel" aria-label="Work item" aria-hidden=move || state.searching.get().then_some("true") inert=move || state.searching.get()>
             {move || match task.get() {
                 None => view! { <p class="empty">"This item is no longer on the board."</p> }.into_any(),
                 Some(current) => {

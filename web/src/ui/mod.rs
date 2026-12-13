@@ -4,6 +4,7 @@
 mod board;
 mod board_menus;
 mod menu;
+mod new_item;
 mod panel;
 mod people;
 mod planning;
@@ -104,6 +105,8 @@ pub enum Dialog {
     ProjectSettings(String),
     /// A project's theme editor, by project id.
     ThemeEditor(String),
+    /// The New Work Item form.
+    NewWorkItem,
 }
 
 #[derive(Clone, Copy)]
@@ -124,6 +127,8 @@ pub struct State {
     pub projects: RwSignal<Vec<Project>>,
     pub project_id: RwSignal<Option<String>>,
     pub lanes: RwSignal<Vec<Lane>>,
+    /// The project `lanes`, `labels` and `modules` were last loaded for.
+    lanes_of: RwSignal<Option<String>>,
     pub tasks: RwSignal<Vec<Task>>,
     pub labels: RwSignal<Vec<Label>>,
     pub modules: RwSignal<Vec<Module>>,
@@ -142,6 +147,8 @@ pub struct State {
     pub project_list: RwSignal<bool>,
     /// Whether the project's name field is open.
     pub renaming_project: RwSignal<bool>,
+    /// Whether the new project's name field is open.
+    pub adding_project: RwSignal<bool>,
     /// Set only by a project switch: which way to slide, and a count that tells switches apart.
     pub slide: RwSignal<Option<(Direction, u64)>>,
     /// A pin or project being dragged.
@@ -192,6 +199,7 @@ impl State {
             projects: RwSignal::new(Vec::new()),
             project_id: RwSignal::new(None),
             lanes: RwSignal::new(Vec::new()),
+            lanes_of: RwSignal::new(None),
             tasks: RwSignal::new(Vec::new()),
             labels: RwSignal::new(Vec::new()),
             modules: RwSignal::new(Vec::new()),
@@ -203,6 +211,7 @@ impl State {
             session_filters: StoredValue::new(HashMap::new()),
             project_list: RwSignal::new(false),
             renaming_project: RwSignal::new(false),
+            adding_project: RwSignal::new(false),
             slide: RwSignal::new(None),
             reordering: RwSignal::new(None),
             selected: RwSignal::new(None),
@@ -316,6 +325,18 @@ impl State {
             },
             Duration::from_secs(2),
         );
+    }
+
+    /// Opens the New Work Item dialog. Does nothing when there are no projects.
+    pub fn open_new_work_item(&self) {
+        if self.projects.with_untracked(Vec::is_empty) {
+            return;
+        }
+        self.menu.set(None);
+        replace(self.project_list, false);
+        replace(self.searching, false);
+        // A form already open keeps what was typed.
+        replace(self.dialog, Some(Dialog::NewWorkItem));
     }
 
     /// Closes what belongs to the page being left.
@@ -589,6 +610,7 @@ impl State {
                     replace(state.tasks, tasks);
                     replace(state.labels, labels);
                     replace(state.modules, modules);
+                    replace(state.lanes_of, Some(project_id));
                     state.revision.update(|revision| *revision += 1);
                 }
                 Err(error) => state.report(error),
@@ -806,6 +828,8 @@ pub fn App() -> impl IntoView {
             state.menu.set(None);
             replace(state.project_list, false);
             state.searching.set(true);
+            // A palette not yet drawn focuses itself.
+            search::focus_input();
         } else if event.alt_key() && event.shift_key() && !command {
             let direction = match event.key().as_str() {
                 "ArrowLeft" => Direction::Previous,
@@ -819,6 +843,19 @@ pub fn App() -> impl IntoView {
             state.menu.set(None);
             replace(state.project_list, false);
             state.step_project(direction);
+        } else if !command && !event.alt_key() && event.key().eq_ignore_ascii_case("n") {
+            let busy = typing_in(&event)
+                || state.menu.with_untracked(Option::is_some)
+                || state.dialog.with_untracked(Option::is_some)
+                || state.searching.get_untracked()
+                || state.project_list.get_untracked()
+                || state.adding_project.get_untracked();
+            if busy || state.me.with_untracked(Option::is_none) || state.projects.with_untracked(Vec::is_empty) {
+                return;
+            }
+            // Or the "n" would be typed into the Title field.
+            event.prevent_default();
+            state.open_new_work_item();
         } else if event.key() == "Escape" {
             if state.menu.get_untracked().is_some() {
                 board_menus::close_menu(state, true);
@@ -838,7 +875,8 @@ pub fn App() -> impl IntoView {
     view! {
         <div class="shell" style=move || theme.with(theme::css_variables)>
             <Sidebar />
-            <main class="page">
+            // The palette acts as a modal: hide what is behind it from focus and assistive technology.
+            <main class="page" aria-hidden=move || state.searching.get().then_some("true") inert=move || state.searching.get()>
                 <PageHeader />
                 {move || match (state.me.get().is_some(), state.page.get(), state.project_id.get().is_some()) {
                     (false, _, _) => view! { <p class="empty">"Loading…"</p> }.into_any(),
@@ -878,7 +916,6 @@ pub fn App() -> impl IntoView {
 #[component]
 fn Sidebar() -> impl IntoView {
     let state = expect_context::<State>();
-    let adding = RwSignal::new(false);
     // Made once, so reloads and project switches leave the sections as they were.
     let (pinned, modules, labels) =
         (sidebar::fold_signal("pinned"), sidebar::fold_signal("modules"), sidebar::fold_signal("labels"));
@@ -887,7 +924,7 @@ fn Sidebar() -> impl IntoView {
     sidebar::drive_slide(state);
     let mode = Memo::new(move |_| state.space_theme().mode);
     view! {
-        <aside class="sidebar" node_ref=node data-space-mode=move || mode.get().word()>
+        <aside class="sidebar" node_ref=node data-space-mode=move || mode.get().word() aria-hidden=move || state.searching.get().then_some("true") inert=move || state.searching.get()>
             <div class="brand">"OpenBoard"</div>
             <nav class="views" aria-label="People">
                 <button class="project" class:selected=move || state.page.get() == Page::MyWork on:click=move |_| state.open_page(Page::MyWork)>
@@ -912,8 +949,8 @@ fn Sidebar() -> impl IntoView {
                 </div>
                 <sidebar::AppearanceButton />
             </div>
-            <sidebar::NewProjectField adding=adding />
-            <sidebar::SpaceBar adding=adding />
+            <sidebar::NewProjectField />
+            <sidebar::SpaceBar />
         </aside>
     }
 }
@@ -1003,6 +1040,18 @@ fn PageHeader() -> impl IntoView {
                         on:click=move |_| state.dialog.set(Some(Dialog::ModuleEditor(None)))
                     >"New Module"</button>
                 })}
+                <Show when=move || state.projects.with(|projects| !projects.is_empty())>
+                    <button
+                        type="button"
+                        class="button new-item"
+                        aria-label="New Work Item"
+                        title="New Work Item (N)"
+                        on:click=move |_| state.open_new_work_item()
+                    >
+                        <svg class="lane-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg>
+                        <span class="new-item-text">"New Work Item"</span>
+                    </button>
+                </Show>
                 <button class="button" title="Search all projects (Ctrl K)" on:click=move |_| state.searching.set(true)>
                     "Search"<kbd>"Ctrl K"</kbd>
                 </button>

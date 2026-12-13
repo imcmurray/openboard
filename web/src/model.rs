@@ -422,6 +422,20 @@ pub enum Edit {
     Module(Option<String>),
 }
 
+impl Edit {
+    /// The field of the task's JSON this changes, and its new value.
+    fn field(&self) -> (&'static str, Value) {
+        match self {
+            Edit::Title(title) => ("title", Value::from(title.as_str())),
+            Edit::Notes(notes) => ("notes", Value::from(notes.as_str())),
+            Edit::Priority(priority) => ("priority", Value::from(priority.word())),
+            Edit::Kind(kind) => ("kind", Value::from(kind.word())),
+            Edit::Due(due) => ("due_date", due.as_deref().map_or(Value::Null, Value::from)),
+            Edit::Module(module) => ("module_id", module.as_deref().map_or(Value::Null, Value::from)),
+        }
+    }
+}
+
 impl Task {
     /// `HELP-12`.
     pub fn display_id(&self, project_key: &str) -> String {
@@ -444,18 +458,23 @@ impl Task {
     pub fn update_arguments(&self, edit: &Edit) -> Value {
         let mut task = self.raw.clone();
         let fields = task.as_object_mut().expect("A task arrives as a JSON object.");
-        let (name, value) = match edit {
-            Edit::Title(title) => ("title", Value::from(title.as_str())),
-            Edit::Notes(notes) => ("notes", Value::from(notes.as_str())),
-            Edit::Priority(priority) => ("priority", Value::from(priority.word())),
-            Edit::Kind(kind) => ("kind", Value::from(kind.word())),
-            Edit::Due(due) => ("due_date", due.as_deref().map_or(Value::Null, Value::from)),
-            Edit::Module(module) => ("module_id", module.as_deref().map_or(Value::Null, Value::from)),
-        };
+        let (name, value) = edit.field();
         fields.insert(name.to_string(), value);
         fields.remove("commit_id");
         fields.remove("commit_date");
         serde_json::json!({ "task": task })
+    }
+
+    /// Arguments for `update_task_from`: the task as it arrived, and the same with every edit applied.
+    /// The commit fields are the same in both, so the store keeps the linked commit.
+    pub fn edited_arguments(&self, edits: &[Edit]) -> Value {
+        let mut task = self.raw.clone();
+        let fields = task.as_object_mut().expect("A task arrives as a JSON object.");
+        for edit in edits {
+            let (name, value) = edit.field();
+            fields.insert(name.to_string(), value);
+        }
+        serde_json::json!({ "base": self.raw, "task": task })
     }
 }
 

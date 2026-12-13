@@ -8,6 +8,7 @@ use wasm_bindgen::{JsCast, JsValue};
 use wasm_bindgen_futures::JsFuture;
 
 use super::menu::{Entry, MenuMemory, PopupMenu};
+use super::new_item::NewWorkItem;
 use super::sidebar::export_project;
 use super::{Dialog, MenuKind, OpenMenu, State, Tab};
 use crate::api;
@@ -309,6 +310,58 @@ fn change(state: State, method: &'static str, arguments: Value) {
     state.change(method, arguments, |_| {});
 }
 
+/// What the menus and the palette's commands both do.
+pub(super) fn move_to_lane(state: State, task_id: &str, lane_id: &str) {
+    change(state, "move_task", json!({ "id": task_id, "lane_id": lane_id, "index": 0 }));
+}
+
+pub(super) fn set_priority(state: State, task: &Task, priority: Priority) {
+    change(state, "update_task", task.update_arguments(&Edit::Priority(priority)));
+}
+
+pub(super) fn assign(state: State, task_id: &str, name: String) {
+    change(state, "set_task_assignee", json!({ "id": task_id, "assignee": name }));
+}
+
+pub(super) fn set_pinned(state: State, task_id: &str, pin: bool) {
+    let method = if pin { "pin_item" } else { "unpin_item" };
+    change(state, method, json!({ "kind": "task", "item_id": task_id }));
+}
+
+pub(super) fn copy_id(state: State, shown: String) {
+    spawn_local(async move {
+        match copy_text(shown.clone()).await {
+            Ok(()) => state.notify(format!("Copied {shown}")),
+            Err(()) => state.notify(format!("Couldn't copy {shown}")),
+        }
+    });
+}
+
+pub(super) fn archive(state: State, task_id: &str) {
+    close_panel_of(state, task_id);
+    change(state, "archive_task", json!({ "id": task_id }));
+}
+
+pub(super) fn ask_delete(state: State, task_id: &str) {
+    state.dialog.set(Some(Dialog::DeleteTask(task_id.to_string())));
+}
+
+pub(super) fn open_settings(state: State, project_id: String) {
+    state.dialog.set(Some(Dialog::ProjectSettings(project_id)));
+}
+
+pub(super) fn open_theme(state: State, project_id: String) {
+    state.dialog.set(Some(Dialog::ThemeEditor(project_id)));
+}
+
+pub(super) fn new_module(state: State) {
+    state.dialog.set(Some(Dialog::ModuleEditor(None)));
+}
+
+pub(super) fn rename_project(state: State) {
+    state.renaming_project.set(true);
+}
+
 fn lane_entries(state: State, lane_id: &str) -> Vec<Entry> {
     let lanes = state.lanes.get_untracked();
     let id = lane_id.to_string();
@@ -360,13 +413,11 @@ fn project_entries(state: State, project_id: &str) -> Vec<Entry> {
     let id = project_id.to_string();
     let mut entries = Vec::new();
     if state.is_admin() {
-        entries.push(action("Rename…", move || state.renaming_project.set(true)));
-        entries.push(action("New Module…", move || state.dialog.set(Some(Dialog::ModuleEditor(None)))));
+        entries.push(action("Rename…", move || rename_project(state)));
+        entries.push(action("New Module…", move || new_module(state)));
         let (settings, theme) = (id.clone(), id.clone());
-        entries.push(action("Project Settings…", move || {
-            state.dialog.set(Some(Dialog::ProjectSettings(settings.clone())));
-        }));
-        entries.push(action("Edit Theme…", move || state.dialog.set(Some(Dialog::ThemeEditor(theme.clone())))));
+        entries.push(action("Project Settings…", move || open_settings(state, settings.clone())));
+        entries.push(action("Edit Theme…", move || open_theme(state, theme.clone())));
         entries.push(Entry::Separator);
     }
     entries.push(action("Export Project", move || export_project(state, id.clone())));
@@ -388,9 +439,9 @@ fn card_entries(state: State, task_id: &str) -> Vec<Entry> {
     let labels = state.labels.get_untracked();
     let me = state.my_name();
     let id = task.data.id.clone();
-    let assign = |name: String| {
+    let assigning = |name: String| {
         let id = id.clone();
-        move || change(state, "set_task_assignee", json!({ "id": id, "assignee": name }))
+        move || assign(state, &id, name.clone())
     };
     let mut entries = Vec::new();
     let pinned = state.pins.with_untracked(|pins| is_pinned(pins, task_id));
@@ -399,9 +450,8 @@ fn card_entries(state: State, task_id: &str) -> Vec<Entry> {
         match item {
             CardItem::Open => entries.push(action("Open", move || state.selected.set(Some(id.clone())))),
             CardItem::Pin { pinned } => {
-                let (label, method) =
-                    if pinned { ("Unpin from Sidebar", "unpin_item") } else { ("Pin to Sidebar", "pin_item") };
-                entries.push(action(label, move || change(state, method, json!({ "kind": "task", "item_id": id }))));
+                let label = if pinned { "Unpin from Sidebar" } else { "Pin to Sidebar" };
+                entries.push(action(label, move || set_pinned(state, &id, !pinned)));
             }
             CardItem::Status => {
                 let lanes = state.lanes.with_untracked(|lanes| columns(lanes, &[]));
@@ -411,7 +461,7 @@ fn card_entries(state: State, task_id: &str) -> Vec<Entry> {
                         let id = id.clone();
                         let lane = column.lane;
                         radio(&lane.name, lane.id == task.data.lane_id, Some(lane.status), move || {
-                            change(state, "move_task", json!({ "id": id, "lane_id": lane.id, "index": 0 }));
+                            move_to_lane(state, &id, &lane.id);
                         })
                     })
                     .collect();
@@ -423,9 +473,7 @@ fn card_entries(state: State, task_id: &str) -> Vec<Entry> {
                     .map(|priority| {
                         let task = task.clone();
                         let title = if priority == Priority::None { "None" } else { priority.title() };
-                        radio(title, priority == task.data.priority, None, move || {
-                            change(state, "update_task", task.update_arguments(&Edit::Priority(priority)));
-                        })
+                        radio(title, priority == task.data.priority, None, move || set_priority(state, &task, priority))
                     })
                     .collect();
                 entries.push(submenu("Priority", choices));
@@ -462,7 +510,7 @@ fn card_entries(state: State, task_id: &str) -> Vec<Entry> {
                     .collect();
                 entries.push(submenu("Labels", choices));
             }
-            CardItem::AssignToMe => entries.push(action("Assign to me", assign(me.clone()))),
+            CardItem::AssignToMe => entries.push(action("Assign to me", assigning(me.clone()))),
             CardItem::Assignee => {
                 let current = task.data.assignee.clone();
                 let mut names: Vec<String> =
@@ -475,7 +523,7 @@ fn card_entries(state: State, task_id: &str) -> Vec<Entry> {
                     .map(|name| {
                         let label = if name.is_empty() { "Nobody".to_string() } else { name.clone() };
                         let checked = name == current;
-                        let run = assign(name);
+                        let run = assigning(name);
                         Entry::Radio { label, checked, icon: None, run: Callback::new(move |()| run()) }
                     })
                     .collect();
@@ -484,24 +532,11 @@ fn card_entries(state: State, task_id: &str) -> Vec<Entry> {
             }
             CardItem::CopyId => {
                 let shown = display_id(state, &task);
-                entries.push(action("Copy ID", move || {
-                    let shown = shown.clone();
-                    spawn_local(async move {
-                        match copy_text(shown.clone()).await {
-                            Ok(()) => state.notify(format!("Copied {shown}")),
-                            Err(()) => state.notify(format!("Couldn't copy {shown}")),
-                        }
-                    });
-                }));
+                entries.push(action("Copy ID", move || copy_id(state, shown.clone())));
                 entries.push(Entry::Separator);
             }
-            CardItem::Archive => entries.push(action("Archive", move || {
-                close_panel_of(state, &id);
-                change(state, "archive_task", json!({ "id": id }));
-            })),
-            CardItem::Delete => entries.push(destructive("Delete…", move || {
-                state.dialog.set(Some(Dialog::DeleteTask(id.clone())));
-            })),
+            CardItem::Archive => entries.push(action("Archive", move || archive(state, &id))),
+            CardItem::Delete => entries.push(destructive("Delete…", move || ask_delete(state, &id))),
         }
     }
     entries
@@ -542,8 +577,9 @@ pub fn DialogHost() -> impl IntoView {
             Some(Dialog::ProjectSettings(id) | Dialog::ThemeEditor(id)) => {
                 !state.projects.with(|projects| projects.iter().any(|project| &project.id == id))
             }
-            // An archived task is never among the board's, so its dialog stays.
-            Some(Dialog::ModuleEditor(None) | Dialog::DeleteArchived { .. }) | None => false,
+            // An archived task is never among the board's, so its dialog stays. The new item's form
+            // chooses again by itself when something it chose goes.
+            Some(Dialog::ModuleEditor(None) | Dialog::DeleteArchived { .. } | Dialog::NewWorkItem) | None => false,
         });
         if gone {
             state.dialog.set(None);
@@ -560,6 +596,7 @@ pub fn DialogHost() -> impl IntoView {
                 state.is_admin().then(|| view! { <ProjectSettings id=id /> }).into_any()
             }
             Dialog::ThemeEditor(id) => state.is_admin().then(|| view! { <ThemeEditor id=id /> }).into_any(),
+            Dialog::NewWorkItem => view! { <NewWorkItem /> }.into_any(),
         })}
     }
 }

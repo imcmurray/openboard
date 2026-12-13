@@ -574,7 +574,7 @@ pub fn LabelsSection(folded: RwSignal<bool>) -> impl IntoView {
 
 /// The row at the bottom that lists every project.
 #[component]
-pub fn SpaceBar(adding: RwSignal<bool>) -> impl IntoView {
+pub fn SpaceBar() -> impl IntoView {
     let state = expect_context::<State>();
     let all = NodeRef::<html::Button>::new();
     let nav = NodeRef::<html::Nav>::new();
@@ -625,7 +625,7 @@ pub fn SpaceBar(adding: RwSignal<bool>) -> impl IntoView {
                     class="bar-button"
                     aria-label="New project"
                     title="New project"
-                    on:click=move |_| adding.set(true)
+                    on:click=move |_| state.adding_project.set(true)
                 ><svg class="lane-icon" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 3v10M3 8h10" /></svg></button>
             })}
             <Show when=move || state.project_list.get()>
@@ -797,7 +797,7 @@ fn create_project(state: State, name: &str) {
 
 /// The new project's name field, above the bar.
 #[component]
-pub fn NewProjectField(adding: RwSignal<bool>) -> impl IntoView {
+pub fn NewProjectField() -> impl IntoView {
     let state = expect_context::<State>();
     let node = NodeRef::<html::Input>::new();
     Effect::new(move |_| {
@@ -806,7 +806,7 @@ pub fn NewProjectField(adding: RwSignal<bool>) -> impl IntoView {
         }
     });
     view! {
-        {move || adding.get().then(|| view! {
+        {move || state.adding_project.get().then(|| view! {
             <input
                 node_ref=node
                 class="new-project"
@@ -815,16 +815,16 @@ pub fn NewProjectField(adding: RwSignal<bool>) -> impl IntoView {
                 on:keydown=move |event| match event.key().as_str() {
                     "Enter" => {
                         let name = event_target_value(&event);
-                        adding.set(false);
+                        state.adding_project.set(false);
                         create_project(state, &name);
                     }
                     "Escape" => {
                         event.stop_propagation();
-                        adding.set(false);
+                        state.adding_project.set(false);
                     }
                     _ => {}
                 }
-                on:blur=move |_| adding.set(false)
+                on:blur=move |_| state.adding_project.set(false)
             />
         })}
     }
