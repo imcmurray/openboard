@@ -32,3 +32,4 @@
 /deploy/office/certs/*
 !/deploy/office/certs/.keep
 /deploy/office/dist/
+/deploy/office/backups/

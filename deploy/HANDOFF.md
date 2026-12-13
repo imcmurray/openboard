@@ -137,7 +137,7 @@ The plan in issue #1 (a homelab Dockge stack behind the Cloudflare tunnel) is **
 
 ## 🔜 Follow-ups (in priority order)
 
-- [ ] **Nightly backups.** The server writes `export_json` to a mounted `/backups` daily and keeps the last 14. Write the Rust tests first (naming, pruning).
+- [x] **Nightly backups.** The server writes `export_json` to a mounted `/backups` daily and keeps the last 14. Write the Rust tests first (naming, pruning).
 - [x] **`server/README.md`** and `deploy/office/README.md` (setup, people, leaked links, backups, upgrades).
 - ~~Cloudflare Access~~: not for court data (POLICY.md §3).
 - [ ] **Admin screens for project setup:** lanes, labels, modules. IT examples: labels Hardware, Network, Accounts, Software; lanes "Waiting on user" and "Waiting on vendor".

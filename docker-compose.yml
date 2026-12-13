@@ -16,6 +16,10 @@ services:
     volumes:
       - openboard-data:/data
       - ./server/team.json:/config/team.json:ro
+    # Nightly backups: uncomment these lines. The host folder ./backups must be owned by uid 10001.
+    #   - ./backups:/backups
+    # environment:
+    #   OPENBOARD_BACKUPS: /backups
 
 volumes:
   openboard-data:
