@@ -313,7 +313,7 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 .icon:hover { background: var(--sunken); color: var(--text); }
 .segmented { display: inline-flex; padding: 2px; border-radius: 999px; background: var(--sunken); }
 .segmented button { min-height: 28px; padding: 0 12px; border: 0; border-radius: 999px; background: none; cursor: pointer; color: var(--muted); }
-.segmented button.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow); }
+.segmented button.active { background: var(--surface); color: var(--text); box-shadow: var(--shadow), inset 0 0 0 1px var(--border); font-weight: 600; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* Glass header controls. */
@@ -425,7 +425,7 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 
 .priority { display: inline-flex; flex: none; }
 .priority svg { width: 14px; height: 14px; }
-.priority rect { fill: var(--border); }
+.priority rect { fill: color-mix(in srgb, var(--muted) 35%, transparent); }
 .priority rect.on { fill: currentColor; }
 .priority .mark { fill: none; stroke: #ffffff; stroke-width: 2; stroke-linecap: round; }
 .priority-urgent { color: var(--red); }
@@ -502,7 +502,7 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
   .sidebar > .space-area { flex: none; overflow: visible; }
   .space-bar { position: sticky; bottom: 0; padding-bottom: 8px; }
   /* A fade above the bar says there is more of the sidebar to scroll to. */
-  .space-bar::after { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 24px; background: linear-gradient(transparent, var(--sunken)); pointer-events: none; }
+  .space-bar::after { content: ""; position: absolute; left: 0; right: 0; bottom: 100%; height: 24px; background: linear-gradient(transparent, var(--glass-bar)); pointer-events: none; }
   .sidebar > .space-area { padding-bottom: 16px; }
   .sidebar-footer, .new-project { margin-bottom: 16px; }
   /* Touch targets. */
