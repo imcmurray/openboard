@@ -23,3 +23,5 @@
 
 # Personal links for the team server: never commit them
 /server/team.json
+/deploy/dockge/team.json
+/deploy/dockge/.env
