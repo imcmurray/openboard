@@ -849,6 +849,10 @@ fn ThemeEditor(id: String) -> impl IntoView {
     Effect::new(move |_| {
         if let Some(button) = cancel_button.get() {
             let _ = button.focus();
+            // Focusing the last control scrolls a tall dialog to its end on a phone: start at the top.
+            if let Ok(Some(dialog)) = button.closest(".dialog") {
+                dialog.set_scroll_top(0);
+            }
         }
     });
     let cancel = move || state.dialog.set(None);
