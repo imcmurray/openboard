@@ -234,6 +234,7 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         )),
         "archived_tasks" => to_json(store.archived_tasks(a.get("project_id")?)),
         "task_history" => to_json(store.task_history(a.get("task_id")?)),
+        "task_activity" => to_json(store.task_activity(a.get("project_id")?)),
         "set_task_assignee" => to_json(store.set_task_assignee(a.get("id")?, a.get("assignee")?)),
 
         "search" => to_json(store.search(a.get("query")?, a.get("limit")?)),
@@ -395,6 +396,21 @@ mod tests {
         let fresh = self::store();
         let summary = ok(call(&fresh, "import_json", &json!({ "json": exported, "mode": "replace" })));
         assert_eq!(summary, json!({ "projects": 1, "tasks": 1 }));
+    }
+
+    #[test]
+    fn answers_task_activity_by_task_id() {
+        let store = store();
+        let project = ok(call(&store, "create_project", &json!({ "name": "Website" })));
+        let lanes = ok(call(&store, "lanes", &json!({ "project_id": project["id"] })));
+        let task =
+            ok(call(&store, "create_task", &json!({ "lane_id": lanes[1]["id"], "title": "Ship", "at_top": false })));
+
+        let activity = ok(call(&store, "task_activity", &json!({ "project_id": project["id"] })));
+
+        assert_eq!(activity.as_object().unwrap().len(), 1);
+        assert!(activity[task["id"].as_str().unwrap()].is_i64(), "{activity}");
+        assert_eq!(call(&store, "task_activity", &json!({}))["error"]["kind"], "bad_call");
     }
 
     #[test]

@@ -16,6 +16,7 @@ const MEMBER_METHODS: &[&str] = &[
     "tasks",
     "archived_tasks",
     "task_history",
+    "task_activity",
     "search",
     "search_tasks",
     "data_version",
@@ -45,9 +46,16 @@ mod tests {
 
     #[test]
     fn should_let_a_member_work_on_items() {
-        for method in
-            ["tasks", "create_task", "update_task", "move_task", "archive_task", "task_history", "set_task_assignee"]
-        {
+        for method in [
+            "tasks",
+            "create_task",
+            "update_task",
+            "move_task",
+            "archive_task",
+            "task_history",
+            "task_activity",
+            "set_task_assignee",
+        ] {
             assert!(allows(Role::Member, method), "{method}");
         }
     }

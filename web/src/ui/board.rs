@@ -4,8 +4,9 @@ use leptos::html;
 use leptos::prelude::*;
 use serde_json::json;
 
-use super::State;
+use super::{State, today};
 use crate::board::{Column, Target, apply_move, columns, drop_index, is_noop, matches};
+use crate::cues::{DueState, due_state, stale_days};
 use crate::model::{Label, Priority, Task};
 use crate::team::initials;
 
@@ -275,9 +276,25 @@ pub fn TaskSummary(task: Task, project_key: String) -> impl IntoView {
     let state = expect_context::<State>();
     let labels: Vec<Label> = task.data.label_ids.iter().filter_map(|id| state.label(id)).collect();
     let data = task.data.clone();
+    let display_id = task.display_id(&project_key);
+    let due = data.due_date.map(|due| match due_state(Some(&due), data.status, &today()) {
+        DueState::Overdue => view! {
+            <span class="chip due overdue" title=format!("Overdue: was due {due}")>{format!("Overdue {due}")}</span>
+        }
+        .into_any(),
+        DueState::Today => view! { <span class="chip due today">"Due today"</span> }.into_any(),
+        DueState::Plain | DueState::None => view! { <span class="chip due">{format!("Due {due}")}</span> }.into_any(),
+    });
+    // Reads the change times in its own closure, so the chip appears when they arrive.
+    let stale = move || {
+        let now = js_sys::Date::now() as i64;
+        state.activity.with(|activity| stale_days(&task, activity, now)).map(|days| {
+            view! { <span class="chip stale" title=format!("No change for {days} days")>{format!("stale {days} d")}</span> }
+        })
+    };
     view! {
         <div class="card-top">
-            <span class="task-id">{task.display_id(&project_key)}</span>
+            <span class="task-id">{display_id}</span>
             <span class="card-signals">
                 <PriorityBars priority=data.priority />
                 {(!data.assignee.is_empty()).then(|| view! { <Avatar name=data.assignee.clone() /> })}
@@ -289,7 +306,8 @@ pub fn TaskSummary(task: Task, project_key: String) -> impl IntoView {
             {labels.into_iter().map(|label| view! {
                 <span class=format!("chip label color-{}", label.color)>{label.name}</span>
             }).collect_view()}
-            {data.due_date.map(|due| view! { <span class="chip due">{format!("Due {due}")}</span> })}
+            {due}
+            {stale}
             {(!data.agent.is_empty() && !data.agent_session.is_empty()).then(|| view! {
                 <span class="chip agent">{format!("{} · {}", data.agent, data.agent_session)}</span>
             })}

@@ -287,6 +287,18 @@ async fn todo_task(app: &Router) -> Value {
 }
 
 #[tokio::test]
+async fn should_let_a_member_read_task_activity() {
+    let fixture = fixture();
+    let task = todo_task(&fixture.app).await;
+
+    let (status, answer) =
+        call(&fixture.app, MEMBER_TOKEN, "task_activity", json!({ "project_id": task["project_id"] })).await;
+
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(answer["ok"][task["id"].as_str().unwrap()].is_number(), "{answer}");
+}
+
+#[tokio::test]
 async fn should_let_a_member_assign_a_teammate() {
     let fixture = fixture();
     let task = todo_task(&fixture.app).await;

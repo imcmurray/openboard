@@ -1,3 +1,4 @@
+use std::collections::HashMap;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use rusqlite::{Connection, OptionalExtension, Row, params};
@@ -402,6 +403,20 @@ pub(crate) fn task_changes(conn: &Connection, task_id: Option<&str>) -> Result<V
         })?
         .collect::<Result<_, _>>()?;
     Ok(changes)
+}
+
+/// Each open task in the project, by id: its newest change time, or its creation time if that is
+/// later or nothing has changed it.
+pub(crate) fn task_activity(conn: &Connection, project_id: &str) -> Result<HashMap<String, i64>, CoreError> {
+    let activity = conn
+        .prepare_cached(
+            "SELECT t.id, MAX(t.created_at, COALESCE(MAX(c.at), t.created_at))
+             FROM task t LEFT JOIN task_change c ON c.task_id = t.id
+             WHERE t.project_id = ?1 AND t.archived_at IS NULL GROUP BY t.id",
+        )?
+        .query_map([project_id], |row| Ok((row.get(0)?, row.get(1)?)))?
+        .collect::<Result<_, _>>()?;
+    Ok(activity)
 }
 
 /// Sidebar pins. One column per kind of item, so deleting the item deletes its pin.

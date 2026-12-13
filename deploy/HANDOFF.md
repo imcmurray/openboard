@@ -151,7 +151,7 @@ Read this before you start. It carries the context from the Claude Code session 
 - [ ] **`server/README.md`.** Setup, adding a person, replacing a leaked link, backups, upgrading with Dockge's "Update".
 - [ ] **Cloudflare Access,** with an email one-time code for UTB addresses. Only when Ian asks.
 - [ ] **Admin screens for project setup:** lanes, labels, modules. IT examples: labels Hardware, Network, Accounts, Software; lanes "Waiting on user" and "Waiting on vendor".
-- [ ] **Overdue and stale cues,** and a weekly summary on the Team page.
+- [x] **Overdue and stale cues,** and a weekly summary on the Team page.
 - [ ] **Assignee in the agent CLI and MCP** (`core/src/agent.rs`, and the guide part of `AGENTS.md` above its marker line).
 - [ ] **Smaller items:**
   - Two tabs for the same person share one connection, so writes in one tab don't show in the other until a reload.

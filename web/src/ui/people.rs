@@ -2,10 +2,11 @@
 
 use leptos::prelude::*;
 
-use super::State;
 use super::board::{Avatar, TaskSummary};
+use super::{State, today};
 use crate::model::{Status, Task};
 use crate::team::{self, Person, RECENT_DAYS};
+use crate::time;
 
 /// A task as a row that opens it in the panel, with its project's key.
 #[component]
@@ -88,6 +89,7 @@ fn PersonCard(person: Person) -> impl IntoView {
         (0, next) => format!("{next} to do, nothing in progress"),
         (doing, next) => format!("{doing} in progress · {next} to do"),
     };
+    let (overdue, stale) = (person.overdue, person.stale);
     view! {
         <article class="person" class:me=is_me>
             <header>
@@ -95,17 +97,58 @@ fn PersonCard(person: Person) -> impl IntoView {
                 <div>
                     <h2>{person.name.clone()}{is_me.then_some(" (you)")}{(!person.on_team).then_some(" (not on the team)")}</h2>
                     <p class="muted">{status}</p>
+                    {(overdue > 0 || stale > 0).then(|| view! {
+                        <p class="count-badges">
+                            {(overdue > 0).then(|| view! { <span class="count-badge overdue">{format!("{overdue} overdue")}</span> })}
+                            {(stale > 0).then(|| view! { <span class="count-badge stale">{format!("{stale} stale")}</span> })}
+                        </p>
+                    })}
                 </div>
             </header>
             <Section title="In progress" status=Status::Doing tasks=person.doing empty="Nothing in progress." />
             <Section title="Up next" status=Status::Todo tasks=person.next empty="Nothing to do next." />
-            <Section
-                title="Done in the last 7 days"
-                status=Status::Done
-                tasks=person.done_lately
-                empty="Nothing finished this week."
-            />
         </article>
+    }
+}
+
+/// A finished item: its id, title, and when it was done. Opens it in the panel.
+#[component]
+fn DoneEntry(task: Task, now: i64) -> impl IntoView {
+    let state = expect_context::<State>();
+    let display_id = task.display_id(&state.project_key(&task.data.project_id));
+    let title = task.data.title.clone();
+    let finished = task.data.completed_at.map(|at| time::relative(now, at));
+    let selected_id = task.data.id.clone();
+    view! {
+        <button
+            class="week-entry"
+            class:selected=move || state.selected.get().as_deref() == Some(selected_id.as_str())
+            on:click=move |_| state.select_task(&task)
+        >
+            <span class="task-id">{display_id}</span>
+            <span class="week-title">{title}</span>
+            <span class="week-when muted">{finished}</span>
+        </button>
+    }
+}
+
+/// What each person finished in the last `RECENT_DAYS` days, newest first.
+#[component]
+fn DoneThisWeek(people: Vec<(String, Vec<Task>)>, now: i64) -> impl IntoView {
+    view! {
+        <section class="week">
+            <h2>"Done this week"</h2>
+            {if people.is_empty() {
+                view! { <p class="muted">{format!("Nothing finished in the last {RECENT_DAYS} days.")}</p> }.into_any()
+            } else {
+                people.into_iter().map(|(name, tasks)| view! {
+                    <div class="week-person">
+                        <h3>{name}<span class="count">{tasks.len()}</span></h3>
+                        {tasks.into_iter().map(|task| view! { <DoneEntry task=task now=now /> }).collect_view()}
+                    </div>
+                }).collect_view().into_any()
+            }}
+        </section>
     }
 }
 
@@ -116,8 +159,19 @@ pub fn TeamPage() -> impl IntoView {
         <div class="team">
             {move || {
                 let now = js_sys::Date::now() as i64;
-                let summary = state.team.with(|members| state.all_tasks.with(|tasks| team::summary(members, tasks, now)));
+                let today = today();
+                let summary = state.team.with(|members| {
+                    state.all_tasks.with(|tasks| {
+                        state.activity.with(|activity| team::summary(members, tasks, now, &today, activity))
+                    })
+                });
                 let unassigned = summary.unassigned;
+                let finished: Vec<(String, Vec<Task>)> = summary
+                    .people
+                    .iter()
+                    .filter(|person| !person.done_lately.is_empty())
+                    .map(|person| (person.name.clone(), person.done_lately.clone()))
+                    .collect();
                 view! {
                     {summary.people.into_iter().map(|person| view! { <PersonCard person=person /> }).collect_view()}
                     <article class="person unassigned">
@@ -130,6 +184,7 @@ pub fn TeamPage() -> impl IntoView {
                         </header>
                         <Section title="Open" status=Status::Todo tasks=unassigned empty="Everything open has an owner." />
                     </article>
+                    <DoneThisWeek people=finished now=now />
                 }
             }}
         </div>
