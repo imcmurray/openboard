@@ -27,6 +27,8 @@
 /deploy/dockge/.env
 /deploy/office/team.json
 /deploy/office/.env
+/deploy/office/links.txt
+/deploy/office/.team.*
 /deploy/office/certs/*
 !/deploy/office/certs/.keep
 /deploy/office/dist/

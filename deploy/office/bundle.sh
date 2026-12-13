@@ -31,13 +31,13 @@ mkdir -p "$out/certs"
 local_tag="openboard-server:bundle-$short"
 docker tag "$image" "$local_tag"
 docker save "$local_tag" "$caddy" | gzip -6 > "$out/images.tar.gz"
-cp "$here/compose.yaml" "$here/Caddyfile" "$here/.env.example" "$here/team.example.json" "$here/README.md" "$out/"
+cp "$here/compose.yaml" "$here/Caddyfile" "$here/.env.example" "$here/team.example.json" "$here/make-team.sh" "$here/README.md" "$out/"
 touch "$out/certs/.keep"
 # The bundle carries the exact image it was made from, so pin it.
 sed -i "s|^# OPENBOARD_IMAGE=.*|OPENBOARD_IMAGE=$local_tag|" "$out/.env.example"
 image_id=$(docker image inspect --format '{{.Id}}' "$image")
 printf 'tag:    %s\nfrom:   %s\nid:     %s\ncaddy:  %s\n' "$local_tag" "$digest" "$image_id" "$caddy" > "$out/IMAGE-DIGEST"
-(cd "$out" && sha256sum images.tar.gz compose.yaml Caddyfile .env.example team.example.json README.md IMAGE-DIGEST > SHA256SUMS)
+(cd "$out" && sha256sum images.tar.gz compose.yaml Caddyfile .env.example team.example.json make-team.sh README.md IMAGE-DIGEST > SHA256SUMS)
 
 mkdir -p "$here/dist"
 tar -C "$work" -czf "$here/dist/$name.tar.gz" "$name"

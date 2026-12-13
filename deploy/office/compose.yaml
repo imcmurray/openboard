@@ -4,8 +4,7 @@
 # host's court address; OpenBoard itself has no host port. Setup steps are in README.md beside this file.
 #
 #   1. cp .env.example .env            and set OPENBOARD_HOSTNAME, HOST_BIND, OPENBOARD_TLS
-#   2. cp team.example.json team.json  one entry per person, a token each from
-#                                      `docker run --rm ghcr.io/imcmurray/openboard-server:latest new-token`
+#   2. ./make-team.sh new "Name:admin" "Name" …   writes team.json and links.txt (README.md)
 #   3. docker compose up -d            then send each person https://<hostname>/u/<their token>/
 #
 # Data lives in the `openboard-data` volume; take a backup before every upgrade (README.md).

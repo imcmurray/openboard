@@ -30,19 +30,19 @@ Do this in the stack folder (the bundle folder, or `deploy/office/`; with Dockge
 
 ```bash
 cp .env.example .env              # set OPENBOARD_HOSTNAME, HOST_BIND, OPENBOARD_TLS
-cp team.example.json team.json
 ```
 
-**`team.json`.** Add one entry per person: `name`, `token`, and `role` (`admin` or `member`).
-- Make a token for each person with `docker run --rm <image> new-token`.
-- Choose names that won't change, because assignments are stored by name.
-- Members can work on items and assign them. Admins can do everything, including project setup and import.
-
-The server runs as user 10001, so it must be able to read the file, while nobody else can:
+**`team.json`, with `make-team.sh`** (needs `jq`). Set `OPENBOARD_HOSTNAME` in `.env` first, because the links are built from it.
 
 ```bash
+./make-team.sh new "Ian McMurray:admin" "First Last" "First Last" "First Last" "First Last"
 sudo chown 10001 team.json && sudo chmod 400 team.json
 ```
+
+- One person per argument, `Name[:role]`. The role is `admin` or `member`, and defaults to member. Members can work on items and assign them; admins can do everything, including project setup and import.
+- Choose names that won't change, because assignments and History are stored by name.
+- The script writes `team.json` and `links.txt`, both mode 600. `links.txt` has one line per person: name, role, link. It's a password list: send each person only their own line, then `shred -u links.txt`.
+- The server runs as user 10001, so `team.json` has to belong to it, as the `chown` above does. After that, run the script with `sudo` for `add` and `rotate`, then chown again.
 
 **Certificate.**
 - **Court CA (recommended).** Put `cert.pem` (with the chain) and `key.pem` in `./certs`, and set `OPENBOARD_TLS=/certs/cert.pem /certs/key.pem`. The key has to be readable inside the Caddy container.
@@ -61,8 +61,8 @@ Open the admin link in a browser. Then give each person their link, one at a tim
 
 ## Running it
 
-- **Adding a person, or changing a role.** Edit `team.json`, then run `docker compose restart openboard`. The team file is read only at startup.
-- **A link leaked.** Give that person a new token in `team.json` and run `docker compose restart openboard`. The old link stops working at once. Their History and assignments are kept, because those are stored by name.
+- **Adding a person.** Run `sudo ./make-team.sh add "Name[:role]"`, chown `team.json` again, then `docker compose restart openboard`. The team file is read only at startup. To change a role, edit `team.json` the same way.
+- **A link leaked.** Run `sudo ./make-team.sh rotate "Name"`, chown `team.json` again, then `docker compose restart openboard`. The old link stops working once the server restarts. Their History and assignments are kept, because those are stored by name.
 - **Removing a person.** Delete their entry and restart. Their name stays on past History, and any task still assigned to them keeps their name until someone reassigns it.
 - **Logs.** `docker compose logs`. Neither the server nor this Caddyfile logs request paths, because the paths hold the tokens. Keep it that way: don't add a `log` directive.
 
