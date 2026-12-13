@@ -3,6 +3,7 @@
 //! - `GET /healthz` answers `ok`, for Docker's health check.
 //! - `GET /u/<token>/` is the person's page; `/u/<token>` sends them there.
 //! - `GET /u/<token>/api/me` names them: `{"ok": {"name": "Ada", "role": "admin"}}`.
+//! - `GET /u/<token>/api/team` lists everyone's name and role (never their tokens), for assigning work.
 //! - `POST /u/<token>/api/call/<method>` runs a store method with the JSON body as its arguments and
 //!   answers as the core's bridge does (`{"ok": …}` or `{"error": {"kind", "message"}}`).
 //! - `GET /assets/…` serves the web app's files, which hold no secrets.
@@ -39,9 +40,18 @@ struct Member {
     store: Arc<ProjectStore>,
 }
 
+/// Someone on the team as others see them: no token.
+#[derive(Clone, serde::Serialize)]
+struct Teammate {
+    name: String,
+    role: Role,
+}
+
 #[derive(Clone)]
 pub struct Server {
     members: Arc<HashMap<String, Member>>,
+    /// In the team file's order.
+    team: Arc<Vec<Teammate>>,
     web_directory: PathBuf,
 }
 
@@ -55,7 +65,25 @@ impl Server {
             store.set_actor(person.name.clone());
             members.insert(person.token.clone(), Member { name: person.name.clone(), role: person.role, store });
         }
-        Ok(Self { members: Arc::new(members), web_directory: web_directory.to_path_buf() })
+        let team =
+            team.people().iter().map(|person| Teammate { name: person.name.clone(), role: person.role }).collect();
+        Ok(Self { members: Arc::new(members), team: Arc::new(team), web_directory: web_directory.to_path_buf() })
+    }
+
+    /// An assignee is someone on the team, or nobody (an empty name). The store accepts any short
+    /// name, so the server keeps assignments to the people who can open the board.
+    fn check_assignee(&self, arguments: &Value) -> Result<(), Response> {
+        let Some(assignee) = arguments.get("assignee").and_then(Value::as_str) else { return Ok(()) };
+        let assignee = assignee.trim();
+        if assignee.is_empty() || self.team.iter().any(|teammate| teammate.name == assignee) {
+            return Ok(());
+        }
+        let names: Vec<&str> = self.team.iter().map(|teammate| teammate.name.as_str()).collect();
+        Err(error(
+            StatusCode::UNPROCESSABLE_ENTITY,
+            "invalid_input",
+            &format!("'{assignee}' is not on the team. Pick one of: {}.", names.join(", ")),
+        ))
     }
 
     fn member(&self, token: &str) -> Result<&Member, Response> {
@@ -69,6 +97,7 @@ pub fn router(server: Server) -> Router {
         .route("/u/{token}", get(redirect_to_page))
         .route("/u/{token}/", get(page))
         .route("/u/{token}/api/me", get(me))
+        .route("/u/{token}/api/team", get(team))
         .route("/u/{token}/api/call/{method}", post(call))
         .layer(SetResponseHeaderLayer::overriding(header::CACHE_CONTROL, HeaderValue::from_static("no-store")));
     Router::new()
@@ -109,6 +138,13 @@ async fn me(State(server): State<Server>, UrlPath(token): UrlPath<String>) -> Re
     }
 }
 
+async fn team(State(server): State<Server>, UrlPath(token): UrlPath<String>) -> Response {
+    match server.member(&token) {
+        Ok(_) => Json(json!({ "ok": *server.team })).into_response(),
+        Err(response) => response,
+    }
+}
+
 async fn call(
     State(server): State<Server>,
     UrlPath((token, method)): UrlPath<(String, String)>,
@@ -120,6 +156,11 @@ async fn call(
     };
     if !access::allows(member.role, &method) {
         return error(StatusCode::FORBIDDEN, "forbidden", &format!("Only an admin can use '{method}'."));
+    }
+    if method == "set_task_assignee"
+        && let Err(response) = server.check_assignee(&arguments)
+    {
+        return response;
     }
     let store = Arc::clone(&member.store);
     let name = member.name.clone();

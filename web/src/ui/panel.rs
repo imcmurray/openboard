@@ -21,7 +21,7 @@ pub fn TaskPanel() -> impl IntoView {
     let state = expect_context::<State>();
     let task = Memo::new(move |_| {
         let id = state.selected.get()?;
-        state.tasks.with(|tasks| tasks.iter().find(|task| task.data.id == id).cloned())
+        state.find_task(&id)
     });
     let tab = RwSignal::new(Tab::Details);
     view! {
@@ -55,6 +55,10 @@ fn save(state: State, task: &Task, edit: Edit) {
     state.change("update_task", task.update_arguments(&edit), |_| {});
 }
 
+fn assign(state: State, task: &Task, assignee: String) {
+    state.change("set_task_assignee", json!({ "id": task.data.id, "assignee": assignee }), |_| {});
+}
+
 #[component]
 fn Details(task: Memo<Option<Task>>) -> impl IntoView {
     let state = expect_context::<State>();
@@ -79,6 +83,33 @@ fn Details(task: Memo<Option<Task>>) -> impl IntoView {
                 }
             />
             <dl class="fields">
+                <dt>"Assignee"</dt>
+                <dd class="assignee">
+                    <select aria-label="Assignee" on:change=move |event| {
+                        assign(state, &current(), event_target_value(&event));
+                    }>
+                        {move || {
+                            let chosen = current().data.assignee;
+                            let mut names: Vec<String> = state.team.get().into_iter().map(|teammate| teammate.name).collect();
+                            if !chosen.is_empty() && !names.contains(&chosen) {
+                                names.push(chosen.clone());
+                            }
+                            view! {
+                                <option value="" prop:selected=chosen.is_empty()>"Nobody"</option>
+                                {names.into_iter().map(|name| {
+                                    let selected = name == chosen;
+                                    view! { <option value=name.clone() prop:selected=selected>{name.clone()}</option> }
+                                }).collect_view()}
+                            }
+                        }}
+                    </select>
+                    {move || {
+                        let me = state.my_name();
+                        (current().data.assignee != me).then(|| view! {
+                            <button class="button subtle" on:click=move |_| assign(state, &current(), me.clone())>"Assign to me"</button>
+                        })
+                    }}
+                </dd>
                 <dt>"Lane"</dt>
                 <dd>
                     <select aria-label="Lane" on:change=move |event| {

@@ -257,6 +257,11 @@ pub struct TaskItem {
     /// nothing holds the task. Never exported: a claim in a file is stale.
     #[serde(default, skip_serializing)]
     pub agent_claim: String,
+    /// The person the task is for, by name (`Sam`); empty when nobody is. Only
+    /// `ProjectStore::set_task_assignee` changes it, so a save from an app that doesn't know the field
+    /// leaves it alone.
+    #[serde(default)]
+    pub assignee: String,
 }
 
 /// One change to a task, for its history: which field, from what, to what, and when. Values are the
@@ -536,6 +541,22 @@ pub(crate) fn normalize_claim_key(value: &str) -> Result<String, CoreError> {
         )));
     }
     Ok(key.to_string())
+}
+
+/// The longest assignee name, in characters.
+pub const MAX_ASSIGNEE_NAME: usize = 64;
+
+/// An assignee in its stored form: trimmed, one line, at most `MAX_ASSIGNEE_NAME` characters. Empty
+/// means nobody.
+pub(crate) fn normalize_assignee(value: &str) -> Result<String, CoreError> {
+    let name = value.trim();
+    if name.chars().any(char::is_control) {
+        return Err(CoreError::invalid("An assignee is a name on one line."));
+    }
+    if name.chars().count() > MAX_ASSIGNEE_NAME {
+        return Err(CoreError::invalid(format!("An assignee's name is at most {MAX_ASSIGNEE_NAME} characters.")));
+    }
+    Ok(name.to_string())
 }
 
 /// An agent name in its stored form: trimmed and lowercase, 1 to `MAX_AGENT_NAME` letters, digits,

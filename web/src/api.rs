@@ -87,6 +87,12 @@ pub async fn me() -> Result<crate::model::Me, ApiError> {
     decode(&fetch_text("GET", &url, None).await?)
 }
 
+/// Everyone on the team, by name and role.
+pub async fn team() -> Result<Vec<crate::model::Teammate>, ApiError> {
+    let url = format!("{}/api/team", page_base()?);
+    decode(&fetch_text("GET", &url, None).await?)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

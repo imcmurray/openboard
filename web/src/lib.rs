@@ -7,5 +7,6 @@ pub mod api;
 pub mod board;
 pub mod markdown;
 pub mod model;
+pub mod team;
 pub mod time;
 pub mod ui;

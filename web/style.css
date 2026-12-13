@@ -123,7 +123,7 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 .card.selected { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
 .card.dragging { opacity: 0.4; }
 .card-top { display: flex; align-items: center; justify-content: space-between; }
-.task-id { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.task-id { font-size: 12px; color: var(--muted); font-variant-numeric: tabular-nums; white-space: nowrap; }
 .card-title { font-weight: 500; line-height: 1.35; overflow-wrap: anywhere; }
 .add { min-height: 36px; border: 0; border-radius: 8px; background: none; color: var(--muted); text-align: left; padding: 0 8px; cursor: pointer; }
 .add:hover { background: var(--surface); color: var(--text); }
@@ -156,7 +156,7 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 .list { padding: 0 24px 24px; overflow-y: auto; display: flex; flex-direction: column; gap: 24px; }
 .list-group { display: flex; flex-direction: column; gap: 4px; }
 .list-group h2 { padding-bottom: 4px; }
-.row { display: grid; grid-template-columns: 96px 1fr; grid-template-areas: "top title" "top chips"; align-items: center; gap: 4px 16px; padding: 8px 12px; border: 1px solid transparent; border-radius: 8px; background: var(--surface); text-align: left; cursor: pointer; }
+.row { display: grid; grid-template-columns: 136px 1fr; grid-template-areas: "top title" "top chips"; align-items: center; gap: 4px 16px; padding: 8px 12px; border: 1px solid transparent; border-radius: 8px; background: var(--surface); text-align: left; cursor: pointer; }
 .row:hover { border-color: var(--border); }
 .row.selected { border-color: var(--accent); }
 .row .card-top { grid-area: top; gap: 8px; justify-content: flex-start; }
@@ -217,4 +217,30 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
   .panel { position: fixed; inset: 0 0 0 auto; width: min(100%, 440px); z-index: 5; box-shadow: -8px 0 24px rgb(0 0 0 / 20%); }
   .page-header, .board, .list { padding-left: 16px; padding-right: 16px; }
   .filter { width: 140px; }
+}
+
+/* People: avatars, My work, Team */
+.card-signals { display: inline-flex; align-items: center; gap: 8px; }
+.avatar { display: inline-flex; align-items: center; justify-content: center; flex: none; width: 24px; height: 24px; border-radius: 50%; background: color-mix(in srgb, var(--accent) 18%, var(--surface)); color: var(--accent); font-size: 11px; font-weight: 700; letter-spacing: 0.02em; }
+.person header .avatar { width: 40px; height: 40px; font-size: 15px; }
+.empty-avatar { background: var(--sunken); color: var(--muted); }
+.views { display: flex; flex-direction: column; gap: 2px; padding-bottom: 8px; border-bottom: 1px solid var(--border); }
+.view-icon { width: 10px; text-align: center; color: var(--accent); font-size: 12px; }
+.fields dd.assignee { display: flex; gap: 8px; align-items: center; }
+.fields dd.assignee select { flex: 1; min-width: 0; }
+.fields dd.assignee .button { white-space: nowrap; }
+.team { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; padding: 0 24px 16px; overflow-y: auto; align-items: start; }
+.person { display: flex; flex-direction: column; gap: 16px; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
+.person.me { border-color: var(--accent); }
+.person header { display: flex; align-items: center; gap: 12px; }
+.person h2 { font-size: 16px; }
+.person header p { margin: 2px 0 0; font-size: 12px; }
+.person-section { display: flex; flex-direction: column; gap: 4px; }
+.person-section h3 { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
+.person-section p { margin: 0; font-size: 13px; }
+.person .row { grid-template-columns: 128px 1fr; background: var(--background); }
+.team-note { padding: 0 24px 24px; margin: 0; font-size: 12px; }
+@media (max-width: 900px) {
+  .views { flex-direction: row; border-bottom: 0; padding-bottom: 0; }
+  .team { grid-template-columns: 1fr; padding: 0 16px 16px; }
 }

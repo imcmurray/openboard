@@ -7,8 +7,8 @@ use crate::db;
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, TaskChange,
-    TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent, normalize_claim_key, normalized_key,
-    normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
+    TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent, normalize_assignee, normalize_claim_key,
+    normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
 use crate::transfer::{self, ImportMode, ImportSummary};
@@ -407,6 +407,7 @@ impl ProjectStore {
             agent: String::new(),
             agent_session: AgentSession::None,
             agent_claim: String::new(),
+            assignee: String::new(),
         }
         .with_status(lane.status);
         if at_top {
@@ -805,6 +806,21 @@ impl ProjectStore {
     }
 
     /// The task's changes, newest first.
+    /// Sets who the task is for (an empty name for nobody) and records the change in its history.
+    pub fn set_task_assignee(&self, id: String, assignee: String) -> Result<TaskItem, CoreError> {
+        let assignee = normalize_assignee(&assignee)?;
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let task = db::task(&transaction, &id)?;
+        if task.assignee != assignee {
+            db::set_task_assignee(&transaction, &id, &assignee)?;
+            record(&transaction, &id, "assignee", &task.assignee, &assignee, &self.current_actor())?;
+        }
+        let saved = db::task(&transaction, &id)?;
+        transaction.commit()?;
+        Ok(saved)
+    }
+
     pub fn task_history(&self, task_id: String) -> Result<Vec<TaskChange>, CoreError> {
         db::task_changes(&self.connection(), Some(&task_id))
     }
@@ -1185,7 +1201,7 @@ fn updated_label(connection: &Connection, label: TaskLabel) -> Result<TaskLabel,
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::ThemeMode;
+    use crate::model::{MAX_ASSIGNEE_NAME, ThemeMode};
 
     fn store() -> Arc<ProjectStore> {
         ProjectStore::open(IN_MEMORY.into()).unwrap()
@@ -2350,5 +2366,94 @@ mod tests {
             .unwrap();
         assert_eq!(saved.name, "Site");
         assert_eq!(label_names(&web), ["Defect", "Design"]);
+    }
+
+    fn todo_task(store: &ProjectStore) -> TaskItem {
+        let project = store.create_project("Help Desk".into()).unwrap();
+        store.create_task(lane(store, &project, TaskStatus::Todo).id, "Reset printer".into(), false).unwrap()
+    }
+
+    #[test]
+    fn assignee_is_set_trimmed_and_recorded_with_the_actor() {
+        let store = store();
+        let task = todo_task(&store);
+        store.set_actor("Ian");
+
+        let assigned = store.set_task_assignee(task.id.clone(), "  Sam ".into()).unwrap();
+
+        assert_eq!(assigned.assignee, "Sam");
+        assert_eq!(store.tasks(task.project_id.clone()).unwrap()[0].assignee, "Sam");
+        let change = &store.task_history(task.id).unwrap()[0];
+        assert_eq!(
+            (change.field.as_str(), change.old_value.as_str(), change.new_value.as_str(), change.actor.as_str()),
+            ("assignee", "", "Sam", "Ian")
+        );
+    }
+
+    #[test]
+    fn assignee_clears_with_an_empty_name() {
+        let store = store();
+        let task = todo_task(&store);
+        store.set_task_assignee(task.id.clone(), "Sam".into()).unwrap();
+
+        let cleared = store.set_task_assignee(task.id.clone(), " ".into()).unwrap();
+
+        assert_eq!(cleared.assignee, "");
+        let change = &store.task_history(task.id).unwrap()[0];
+        assert_eq!((change.old_value.as_str(), change.new_value.as_str()), ("Sam", ""));
+    }
+
+    #[test]
+    fn assigning_the_same_person_again_records_nothing() {
+        let store = store();
+        let task = todo_task(&store);
+        store.set_task_assignee(task.id.clone(), "Sam".into()).unwrap();
+        let before = store.task_history(task.id.clone()).unwrap().len();
+
+        store.set_task_assignee(task.id.clone(), "Sam".into()).unwrap();
+
+        assert_eq!(store.task_history(task.id).unwrap().len(), before);
+    }
+
+    #[test]
+    fn assignee_names_must_be_short_single_lines() {
+        let store = store();
+        let task = todo_task(&store);
+
+        let control = store.set_task_assignee(task.id.clone(), "Sam\nIan".into()).unwrap_err();
+        let long = store.set_task_assignee(task.id.clone(), "x".repeat(MAX_ASSIGNEE_NAME + 1)).unwrap_err();
+
+        assert_eq!(control.to_string(), CoreError::invalid("An assignee is a name on one line.").to_string());
+        assert_eq!(
+            long.to_string(),
+            CoreError::invalid(format!("An assignee's name is at most {MAX_ASSIGNEE_NAME} characters.")).to_string()
+        );
+        assert_eq!(
+            store.set_task_assignee(task.id, "x".repeat(MAX_ASSIGNEE_NAME)).unwrap().assignee.len(),
+            MAX_ASSIGNEE_NAME
+        );
+    }
+
+    #[test]
+    fn assigning_a_missing_task_is_not_found() {
+        let store = store();
+
+        let error = store.set_task_assignee("missing".into(), "Sam".into()).unwrap_err();
+
+        assert!(matches!(error, CoreError::NotFound { .. }), "{error}");
+    }
+
+    #[test]
+    fn saving_a_task_whole_keeps_its_assignee() {
+        let store = store();
+        let task = todo_task(&store);
+        let assigned = store.set_task_assignee(task.id.clone(), "Sam".into()).unwrap();
+
+        let saved = store
+            .update_task(TaskItem { title: "Reset the printer".into(), assignee: String::new(), ..assigned })
+            .unwrap();
+
+        assert_eq!(saved.assignee, "Sam");
+        assert_eq!(saved.title, "Reset the printer");
     }
 }

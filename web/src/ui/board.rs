@@ -6,12 +6,20 @@ use serde_json::json;
 use super::State;
 use crate::board::{Column, columns, drop_index, matches};
 use crate::model::{Label, Priority, Task};
+use crate::team::initials;
 
 fn visible_columns(state: State) -> Vec<Column> {
     let key = state.project().map(|project| project.key).unwrap_or_default();
     let filter = state.filter.get();
-    let tasks: Vec<Task> =
-        state.tasks.with(|tasks| tasks.iter().filter(|task| matches(task, &key, &filter)).cloned().collect());
+    let mine = state.only_mine.get().then(|| state.my_name());
+    let tasks: Vec<Task> = state.tasks.with(|tasks| {
+        tasks
+            .iter()
+            .filter(|task| matches(task, &key, &filter))
+            .filter(|task| mine.as_ref().is_none_or(|name| &task.data.assignee == name))
+            .cloned()
+            .collect()
+    });
     state.lanes.with(|lanes| columns(lanes, &tasks))
 }
 
@@ -116,16 +124,17 @@ fn Card(task: Task, project_key: String, lane_id: String) -> impl IntoView {
 
 /// The parts a card and a list row share: id, title, priority, type, labels, due date, agent.
 #[component]
-fn TaskSummary(task: Task, project_key: String) -> impl IntoView {
+pub fn TaskSummary(task: Task, project_key: String) -> impl IntoView {
     let state = expect_context::<State>();
-    let labels: Vec<Label> = state.labels.with_untracked(|labels| {
-        labels.iter().filter(|label| task.data.label_ids.contains(&label.id)).cloned().collect()
-    });
+    let labels: Vec<Label> = task.data.label_ids.iter().filter_map(|id| state.label(id)).collect();
     let data = task.data.clone();
     view! {
         <div class="card-top">
             <span class="task-id">{task.display_id(&project_key)}</span>
-            <PriorityBars priority=data.priority />
+            <span class="card-signals">
+                <PriorityBars priority=data.priority />
+                {(!data.assignee.is_empty()).then(|| view! { <Avatar name=data.assignee.clone() /> })}
+            </span>
         </div>
         <div class="card-title">{data.title.clone()}</div>
         <div class="chips">
@@ -139,6 +148,12 @@ fn TaskSummary(task: Task, project_key: String) -> impl IntoView {
             })}
         </div>
     }
+}
+
+/// A person's initials in a circle, their name on hover.
+#[component]
+pub fn Avatar(name: String) -> impl IntoView {
+    view! { <span class="avatar" title=name.clone() aria-label=format!("Assigned to {name}")>{initials(&name)}</span> }
 }
 
 #[component]

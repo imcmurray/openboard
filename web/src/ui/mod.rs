@@ -3,6 +3,7 @@
 
 mod board;
 mod panel;
+mod people;
 mod search;
 
 use std::time::Duration;
@@ -13,7 +14,7 @@ use leptos::task::spawn_local;
 use serde_json::{Value, json};
 
 use crate::api::{self, ApiError};
-use crate::model::{Label, Lane, Me, Module, Project, Role, Task};
+use crate::model::{Label, Lane, Me, Module, Project, Role, Task, Teammate};
 
 /// How often the page asks whether someone else changed the board.
 const POLL_INTERVAL: Duration = Duration::from_millis(1500);
@@ -24,9 +25,41 @@ pub enum Layout {
     List,
 }
 
+/// What the page area shows. The address keeps it: `#me`, `#team`, or a project key.
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub enum Page {
+    Project,
+    MyWork,
+    Team,
+}
+
+impl Page {
+    fn hash(self) -> Option<&'static str> {
+        match self {
+            Page::Project => None,
+            Page::MyWork => Some("me"),
+            Page::Team => Some("team"),
+        }
+    }
+}
+
+fn set_address(hash: &str) {
+    if let Some(window) = web_sys::window() {
+        let _ = window.location().set_hash(hash);
+    }
+}
+
 #[derive(Clone, Copy)]
 pub struct State {
     pub me: RwSignal<Option<Me>>,
+    pub team: RwSignal<Vec<Teammate>>,
+    pub page: RwSignal<Page>,
+    /// Open items in every project, for My work and Team.
+    pub all_tasks: RwSignal<Vec<Task>>,
+    pub all_labels: RwSignal<Vec<Label>>,
+    pub only_mine: RwSignal<bool>,
+    /// The project key from the address when the page opened, used once projects arrive.
+    wanted_key: RwSignal<Option<String>>,
     pub projects: RwSignal<Vec<Project>>,
     pub project_id: RwSignal<Option<String>>,
     pub lanes: RwSignal<Vec<Lane>>,
@@ -48,6 +81,12 @@ impl State {
     fn new() -> Self {
         Self {
             me: RwSignal::new(None),
+            team: RwSignal::new(Vec::new()),
+            page: RwSignal::new(Page::Project),
+            all_tasks: RwSignal::new(Vec::new()),
+            all_labels: RwSignal::new(Vec::new()),
+            only_mine: RwSignal::new(false),
+            wanted_key: RwSignal::new(None),
             projects: RwSignal::new(Vec::new()),
             project_id: RwSignal::new(None),
             lanes: RwSignal::new(Vec::new()),
@@ -80,6 +119,24 @@ impl State {
         })
     }
 
+    pub fn my_name(&self) -> String {
+        self.me.with(|me| me.as_ref().map(|me| me.name.clone()).unwrap_or_default())
+    }
+
+    /// Any task loaded, on the board or for My work and Team.
+    pub fn find_task(&self, id: &str) -> Option<Task> {
+        self.tasks
+            .with(|tasks| tasks.iter().find(|task| task.data.id == id).cloned())
+            .or_else(|| self.all_tasks.with(|tasks| tasks.iter().find(|task| task.data.id == id).cloned()))
+    }
+
+    /// A label from the board's project or any other.
+    pub fn label(&self, id: &str) -> Option<Label> {
+        self.labels
+            .with_untracked(|labels| labels.iter().find(|label| label.id == id).cloned())
+            .or_else(|| self.all_labels.with_untracked(|labels| labels.iter().find(|label| label.id == id).cloned()))
+    }
+
     pub fn is_admin(&self) -> bool {
         self.me.with(|me| me.as_ref().is_some_and(|me| me.role == Role::Admin))
     }
@@ -90,20 +147,56 @@ impl State {
         set_timeout(move || message.set(None), Duration::from_secs(6));
     }
 
-    /// Opens a project: its board, its key in the address, nothing selected.
+    /// Opens a project's board, with its key in the address.
     pub fn open_project(&self, project_id: String) {
-        if let Some(key) = self.projects.with_untracked(|projects| {
-            projects.iter().find(|project| project.id == project_id).map(|project| project.key.clone())
-        }) && let Some(window) = web_sys::window()
-        {
-            let _ = window.location().set_hash(&key);
-        }
-        if self.project_id.get_untracked().as_deref() != Some(project_id.as_str()) {
+        set_address(&self.project_key(&project_id));
+        if self.page.get_untracked() != Page::Project {
             self.selected.set(None);
+            self.page.set(Page::Project);
+        }
+        self.use_project(project_id);
+    }
+
+    /// Opens My work or Team.
+    pub fn open_page(&self, page: Page) {
+        if let Some(hash) = page.hash() {
+            set_address(hash);
+        }
+        self.selected.set(None);
+        self.page.set(page);
+        self.reload_all_tasks();
+    }
+
+    /// Makes `project_id` the project the board and the task panel read lanes, labels, and modules
+    /// from, without changing the page.
+    fn use_project(&self, project_id: String) {
+        if self.project_id.get_untracked().as_deref() != Some(project_id.as_str()) {
+            if self.page.get_untracked() == Page::Project {
+                self.selected.set(None);
+            }
             self.filter.set(String::new());
             self.project_id.set(Some(project_id));
         }
         self.reload_board();
+    }
+
+    /// Opens a task in the panel, from any page.
+    pub fn select_task(&self, task: &Task) {
+        if self.project_id.get_untracked().as_deref() != Some(task.data.project_id.as_str()) {
+            self.use_project(task.data.project_id.clone());
+        }
+        self.selected.set(Some(task.data.id.clone()));
+    }
+
+    /// Reads the page and project from the address, once, when the page opens.
+    fn read_address(&self) {
+        let hash = web_sys::window().and_then(|window| window.location().hash().ok()).unwrap_or_default();
+        match hash.trim_start_matches('#') {
+            "me" => self.page.set(Page::MyWork),
+            "team" => self.page.set(Page::Team),
+            "" => {}
+            key => self.wanted_key.set(Some(key.to_uppercase())),
+        }
     }
 
     pub fn reload_projects(&self) {
@@ -112,18 +205,21 @@ impl State {
             match api::call::<Vec<Project>>("projects", json!({ "include_archived": false })).await {
                 Ok(projects) => {
                     let current = state.project_id.get_untracked();
-                    let hashed = web_sys::window()
-                        .and_then(|window| window.location().hash().ok())
-                        .map(|hash| hash.trim_start_matches('#').to_uppercase());
                     let still_there = current.filter(|id| projects.iter().any(|project| &project.id == id));
-                    let from_address = hashed
+                    let from_address = state
+                        .wanted_key
+                        .get_untracked()
                         .and_then(|key| projects.iter().find(|project| project.key == key))
                         .map(|project| project.id.clone());
+                    state.wanted_key.set(None);
                     let first = projects.first().map(|project| project.id.clone());
                     replace(state.projects, projects);
                     match still_there.or(from_address).or(first) {
-                        Some(id) => state.open_project(id),
+                        Some(id) => state.use_project(id),
                         None => state.project_id.set(None),
+                    }
+                    if state.page.get_untracked() != Page::Project {
+                        state.reload_all_tasks();
                     }
                 }
                 Err(error) => state.report(error),
@@ -160,7 +256,42 @@ impl State {
         });
     }
 
-    /// Runs a change, then reloads the board; `done` gets the answer when it worked.
+    /// Loads every project's tasks and labels, for My work and Team.
+    pub fn reload_all_tasks(&self) {
+        let state = *self;
+        let project_ids: Vec<String> =
+            self.projects.with_untracked(|projects| projects.iter().map(|project| project.id.clone()).collect());
+        spawn_local(async move {
+            let loaded = async {
+                let mut tasks = Vec::new();
+                let mut labels = Vec::new();
+                for project_id in project_ids {
+                    let arguments = json!({ "project_id": project_id });
+                    tasks.extend(api::call::<Vec<Task>>("tasks", arguments.clone()).await?);
+                    labels.extend(api::call::<Vec<Label>>("labels", arguments).await?);
+                }
+                Ok::<_, ApiError>((tasks, labels))
+            };
+            match loaded.await {
+                Ok((tasks, labels)) => {
+                    replace(state.all_labels, labels);
+                    replace(state.all_tasks, tasks);
+                    state.revision.update(|revision| *revision += 1);
+                }
+                Err(error) => state.report(error),
+            }
+        });
+    }
+
+    /// Reloads what the open page shows.
+    fn refresh(&self) {
+        self.reload_board();
+        if self.page.get_untracked() != Page::Project {
+            self.reload_all_tasks();
+        }
+    }
+
+    /// Runs a change, then reloads what the page shows; `done` gets the answer when it worked.
     pub fn change<F>(&self, method: &'static str, arguments: Value, done: F)
     where
         F: FnOnce(Value) + 'static,
@@ -170,7 +301,7 @@ impl State {
             match api::call::<Value>(method, arguments).await {
                 Ok(answer) => {
                     done(answer);
-                    state.reload_board();
+                    state.refresh();
                 }
                 Err(error) => state.report(error),
             }
@@ -204,10 +335,13 @@ pub fn App() -> impl IntoView {
     let state = State::new();
     provide_context(state);
 
+    state.read_address();
     spawn_local(async move {
-        match api::me().await {
-            Ok(me) => {
+        let loaded = async { Ok::<_, ApiError>((api::me().await?, api::team().await?)) };
+        match loaded.await {
+            Ok((me, team)) => {
                 state.me.set(Some(me));
+                state.team.set(team);
                 state.reload_projects();
                 set_interval(move || state.poll(), POLL_INTERVAL);
             }
@@ -234,10 +368,12 @@ pub fn App() -> impl IntoView {
             <Sidebar />
             <main class="page">
                 <PageHeader />
-                {move || match (state.me.get().is_some(), state.project_id.get().is_some()) {
-                    (false, _) => view! { <p class="empty">"Loading…"</p> }.into_any(),
-                    (true, false) => view! { <NoProjects /> }.into_any(),
-                    (true, true) => match state.layout.get() {
+                {move || match (state.me.get().is_some(), state.page.get(), state.project_id.get().is_some()) {
+                    (false, _, _) => view! { <p class="empty">"Loading…"</p> }.into_any(),
+                    (true, Page::MyWork, _) => view! { <people::MyWork /> }.into_any(),
+                    (true, Page::Team, _) => view! { <people::TeamPage /> }.into_any(),
+                    (true, Page::Project, false) => view! { <NoProjects /> }.into_any(),
+                    (true, Page::Project, true) => match state.layout.get() {
                         Layout::Board => view! { <board::Board /> }.into_any(),
                         Layout::List => view! { <board::List /> }.into_any(),
                     },
@@ -270,15 +406,26 @@ fn Sidebar() -> impl IntoView {
         }
         let state = state;
         state.change("create_project", json!({ "name": name }), move |project| {
+            state.reload_projects();
             if let Some(id) = project["id"].as_str() {
+                state.page.set(Page::Project);
                 state.project_id.set(Some(id.to_string()));
             }
-            state.reload_projects();
         });
     };
     view! {
         <aside class="sidebar">
             <div class="brand">"OpenBoard"</div>
+            <nav class="views" aria-label="People">
+                <button class="project" class:selected=move || state.page.get() == Page::MyWork on:click=move |_| state.open_page(Page::MyWork)>
+                    <span class="view-icon" aria-hidden="true">"◉"</span>
+                    <span class="project-name">"My work"</span>
+                </button>
+                <button class="project" class:selected=move || state.page.get() == Page::Team on:click=move |_| state.open_page(Page::Team)>
+                    <span class="view-icon" aria-hidden="true">"◎"</span>
+                    <span class="project-name">"Team"</span>
+                </button>
+            </nav>
             <nav class="projects" aria-label="Projects">
                 <For
                     each=move || state.projects.get()
@@ -291,7 +438,7 @@ fn Sidebar() -> impl IntoView {
                         view! {
                             <button
                                 class="project"
-                                class:selected=move || state.project_id.get().as_deref() == Some(selected.as_str())
+                                class:selected=move || state.page.get() == Page::Project && state.project_id.get().as_deref() == Some(selected.as_str())
                                 on:click=move |_| state.open_project(id.clone())
                             >
                                 <span class=format!("dot color-{}", project.color)></span>
@@ -333,8 +480,13 @@ fn PageHeader() -> impl IntoView {
     let state = expect_context::<State>();
     view! {
         <header class="page-header">
-            <h1>{move || state.project().map(|project| project.name).unwrap_or_default()}</h1>
+            <h1>{move || match state.page.get() {
+                Page::Project => state.project().map(|project| project.name).unwrap_or_default(),
+                Page::MyWork => "My work".to_string(),
+                Page::Team => "Team".to_string(),
+            }}</h1>
             <div class="tools">
+                <Show when=move || state.page.get() == Page::Project>
                 <input
                     class="filter"
                     type="search"
@@ -343,6 +495,13 @@ fn PageHeader() -> impl IntoView {
                     prop:value=move || state.filter.get()
                     on:input=move |event| state.filter.set(event_target_value(&event))
                 />
+                <button
+                    class="button"
+                    class:primary=move || state.only_mine.get()
+                    aria-pressed=move || state.only_mine.get().to_string()
+                    title="Show only items assigned to you"
+                    on:click=move |_| state.only_mine.update(|only| *only = !*only)
+                >"Mine"</button>
                 <div class="segmented" role="tablist">
                     <button
                         role="tab"
@@ -355,6 +514,7 @@ fn PageHeader() -> impl IntoView {
                         on:click=move |_| state.layout.set(Layout::List)
                     >"List"</button>
                 </div>
+                </Show>
                 <button class="button" title="Search all projects (Ctrl K)" on:click=move |_| state.searching.set(true)>
                     "Search"<kbd>"Ctrl K"</kbd>
                 </button>

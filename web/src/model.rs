@@ -20,6 +20,13 @@ pub struct Me {
     pub role: Role,
 }
 
+/// Someone on the team, as `/api/team` lists them.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct Teammate {
+    pub name: String,
+    pub role: Role,
+}
+
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
 pub struct Project {
     pub id: String,
@@ -85,7 +92,15 @@ impl Priority {
     pub fn from_word(word: &str) -> Option<Self> {
         Self::ALL.into_iter().find(|priority| priority.word() == word)
     }
+
+    /// Higher is more pressing.
+    pub fn rank(self) -> PriorityRank {
+        PriorityRank(Self::ALL.iter().position(|priority| *priority == self).expect("ALL lists every priority") as u8)
+    }
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub struct PriorityRank(u8);
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -210,6 +225,8 @@ pub struct TaskData {
     pub agent: String,
     #[serde(default)]
     pub agent_session: String,
+    #[serde(default)]
+    pub assignee: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -283,6 +300,15 @@ pub(crate) mod tests {
 
     pub(crate) fn task(id: &str, lane_id: &str, number: i64, sort_order: i64) -> Task {
         serde_json::from_value(task_json(id, lane_id, number, sort_order)).unwrap()
+    }
+
+    /// A task with some fields replaced, like `{"status": "doing", "assignee": "Sam"}`.
+    pub(crate) fn task_with(id: &str, number: i64, fields: Value) -> Task {
+        let mut json = task_json(id, "l1", number, number);
+        for (name, value) in fields.as_object().unwrap() {
+            json[name] = value.clone();
+        }
+        serde_json::from_value(json).unwrap()
     }
 
     #[test]

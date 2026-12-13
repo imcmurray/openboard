@@ -1,0 +1,211 @@
+//! 👥 Who is doing what: "My work" and the Team page.
+
+use std::collections::BTreeSet;
+
+use crate::model::{Status, Task, Teammate};
+
+const DAY: i64 = 24 * 60 * 60 * 1000;
+
+/// "Done lately" looks back this far.
+pub const RECENT_DAYS: i64 = 7;
+
+/// Initials for an avatar: "Sam Lee" is "SL", "Ian" is "I".
+pub fn initials(name: &str) -> String {
+    let words: Vec<&str> = name.split_whitespace().collect();
+    let first = |word: &str| word.chars().next().map(|letter| letter.to_uppercase().collect::<String>());
+    match words.as_slice() {
+        [] => String::new(),
+        [only] => first(only).unwrap_or_default(),
+        [head, .., tail] => format!("{}{}", first(head).unwrap_or_default(), first(tail).unwrap_or_default()),
+    }
+}
+
+fn rank(status: Status) -> u8 {
+    match status {
+        Status::Doing => 0,
+        Status::Todo => 1,
+        Status::Backlog => 2,
+        Status::Done => 3,
+    }
+}
+
+/// Puts what's under way first, then what's next, the urgent before the rest, then by due date
+/// (items without one last).
+fn work_order(task: &Task) -> (u8, std::cmp::Reverse<crate::model::PriorityRank>, bool, String, i64) {
+    let due = task.data.due_date.clone();
+    (
+        rank(task.data.status),
+        std::cmp::Reverse(task.data.priority.rank()),
+        due.is_none(),
+        due.unwrap_or_default(),
+        task.data.created_at,
+    )
+}
+
+/// Open items assigned to `name`, across projects, in working order.
+pub fn my_work(tasks: &[Task], name: &str) -> Vec<Task> {
+    let mut mine: Vec<Task> =
+        tasks.iter().filter(|task| task.data.assignee == name && task.data.status != Status::Done).cloned().collect();
+    mine.sort_by_key(work_order);
+    mine
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct Person {
+    pub name: String,
+    /// False for a name only found on tasks: someone since taken off the team.
+    pub on_team: bool,
+    pub doing: Vec<Task>,
+    pub next: Vec<Task>,
+    pub done_lately: Vec<Task>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub struct TeamSummary {
+    pub people: Vec<Person>,
+    /// Items in progress or to do that nobody has taken.
+    pub unassigned: Vec<Task>,
+}
+
+/// Each person's work: in progress, to do next, and done in the last `RECENT_DAYS` days before
+/// `now` (milliseconds since 1970). Team members come in team order, then anyone else named on a task.
+pub fn summary(team: &[Teammate], tasks: &[Task], now: i64) -> TeamSummary {
+    let since = now - RECENT_DAYS * DAY;
+    let listed: BTreeSet<&str> = team.iter().map(|teammate| teammate.name.as_str()).collect();
+    let others: BTreeSet<&str> = tasks
+        .iter()
+        .map(|task| task.data.assignee.as_str())
+        .filter(|name| !name.is_empty() && !listed.contains(name))
+        .collect();
+    let names =
+        team.iter().map(|teammate| (teammate.name.as_str(), true)).chain(others.into_iter().map(|name| (name, false)));
+    let pick = |name: &str, wanted: &dyn Fn(&Task) -> bool| -> Vec<Task> {
+        let mut picked: Vec<Task> =
+            tasks.iter().filter(|task| task.data.assignee == name && wanted(task)).cloned().collect();
+        picked.sort_by_key(work_order);
+        picked
+    };
+    let people = names
+        .map(|(name, on_team)| {
+            let mut done_lately = pick(name, &|task| {
+                task.data.status == Status::Done && task.data.completed_at.is_some_and(|at| at >= since)
+            });
+            done_lately.sort_by_key(|task| std::cmp::Reverse(task.data.completed_at));
+            Person {
+                name: name.to_string(),
+                on_team,
+                doing: pick(name, &|task| task.data.status == Status::Doing),
+                next: pick(name, &|task| task.data.status == Status::Todo),
+                done_lately,
+            }
+        })
+        .collect();
+    TeamSummary { people, unassigned: pick("", &|task| matches!(task.data.status, Status::Doing | Status::Todo)) }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::model::Role;
+    use crate::model::tests::task_with;
+    use serde_json::json;
+
+    const NOW: i64 = 1_797_105_339_621;
+
+    fn ids(tasks: &[Task]) -> Vec<&str> {
+        tasks.iter().map(|task| task.data.id.as_str()).collect()
+    }
+
+    fn teammate(name: &str) -> Teammate {
+        Teammate { name: name.into(), role: Role::Member }
+    }
+
+    #[test]
+    fn should_make_initials_from_first_and_last_words() {
+        assert_eq!(initials("Sam Lee"), "SL");
+        assert_eq!(initials("Mary Jo van Dyke"), "MD");
+        assert_eq!(initials("ian"), "I");
+        assert_eq!(initials("  "), "");
+        assert_eq!(initials("Élodie Ünal"), "ÉÜ");
+    }
+
+    #[test]
+    fn should_list_my_open_items_under_way_first() {
+        let tasks = [
+            task_with("done", 1, json!({ "status": "done", "assignee": "Sam" })),
+            task_with("todo", 2, json!({ "status": "todo", "assignee": "Sam" })),
+            task_with("doing", 3, json!({ "status": "doing", "assignee": "Sam" })),
+            task_with("backlog", 4, json!({ "status": "backlog", "assignee": "Sam" })),
+            task_with("theirs", 5, json!({ "status": "doing", "assignee": "Ian" })),
+        ];
+
+        assert_eq!(ids(&my_work(&tasks, "Sam")), vec!["doing", "todo", "backlog"]);
+    }
+
+    #[test]
+    fn should_put_urgent_then_soonest_due_first_within_a_status() {
+        let tasks = [
+            task_with("later", 1, json!({ "assignee": "Sam", "due_date": "2026-12-30" })),
+            task_with("undated", 2, json!({ "assignee": "Sam" })),
+            task_with("urgent", 3, json!({ "assignee": "Sam", "priority": "urgent" })),
+            task_with("sooner", 4, json!({ "assignee": "Sam", "due_date": "2026-12-14" })),
+        ];
+
+        assert_eq!(ids(&my_work(&tasks, "Sam")), vec!["urgent", "sooner", "later", "undated"]);
+    }
+
+    #[test]
+    fn should_sum_up_each_person_in_team_order() {
+        let team = [teammate("Ian"), teammate("Sam")];
+        let tasks = [
+            task_with("a", 1, json!({ "status": "doing", "assignee": "Sam" })),
+            task_with("b", 2, json!({ "status": "todo", "assignee": "Sam" })),
+            task_with("c", 3, json!({ "status": "done", "assignee": "Sam", "completed_at": NOW - DAY })),
+            task_with("d", 4, json!({ "status": "backlog", "assignee": "Sam" })),
+        ];
+
+        let summary = summary(&team, &tasks, NOW);
+
+        assert_eq!(summary.people.iter().map(|person| person.name.as_str()).collect::<Vec<_>>(), vec!["Ian", "Sam"]);
+        let sam = &summary.people[1];
+        assert_eq!((ids(&sam.doing), ids(&sam.next), ids(&sam.done_lately)), (vec!["a"], vec!["b"], vec!["c"]));
+        assert_eq!(summary.people[0].doing, vec![]);
+    }
+
+    #[test]
+    fn should_count_only_items_done_in_the_last_week_newest_first() {
+        let team = [teammate("Sam")];
+        let tasks = [
+            task_with("old", 1, json!({ "status": "done", "assignee": "Sam", "completed_at": NOW - 8 * DAY })),
+            task_with("edge", 2, json!({ "status": "done", "assignee": "Sam", "completed_at": NOW - 7 * DAY })),
+            task_with("new", 3, json!({ "status": "done", "assignee": "Sam", "completed_at": NOW - 60_000 })),
+            task_with("unstamped", 4, json!({ "status": "done", "assignee": "Sam", "completed_at": null })),
+        ];
+
+        assert_eq!(ids(&summary(&team, &tasks, NOW).people[0].done_lately), vec!["new", "edge"]);
+    }
+
+    #[test]
+    fn should_list_open_unassigned_items_but_not_the_backlog() {
+        let tasks = [
+            task_with("doing", 1, json!({ "status": "doing" })),
+            task_with("todo", 2, json!({ "status": "todo" })),
+            task_with("backlog", 3, json!({ "status": "backlog" })),
+            task_with("done", 4, json!({ "status": "done", "completed_at": NOW })),
+        ];
+
+        assert_eq!(ids(&summary(&[], &tasks, NOW).unassigned), vec!["doing", "todo"]);
+    }
+
+    #[test]
+    fn should_keep_people_named_on_tasks_who_left_the_team() {
+        let team = [teammate("Sam")];
+        let tasks = [task_with("a", 1, json!({ "status": "doing", "assignee": "Former Colleague" }))];
+
+        let summary = summary(&team, &tasks, NOW);
+
+        assert_eq!(summary.people.len(), 2);
+        assert_eq!((summary.people[1].name.as_str(), summary.people[1].on_team), ("Former Colleague", false));
+        assert_eq!(ids(&summary.people[1].doing), vec!["a"]);
+    }
+}

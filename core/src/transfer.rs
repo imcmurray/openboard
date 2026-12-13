@@ -7,18 +7,19 @@ use crate::db;
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, Project, TaskChange, TaskItem,
-    TaskLabel, TaskStatus, normalize_agent, normalized_key, normalized_theme_colors, required_text, suggested_key,
-    validate_cycle_dates, validate_date,
+    TaskLabel, TaskStatus, normalize_agent, normalize_assignee, normalized_key, normalized_theme_colors, required_text,
+    suggested_key, validate_cycle_dates, validate_date,
 };
 
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
-/// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor.
+/// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor,
+/// version 12 task assignees.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 11;
+const VERSION: u32 = 12;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -241,6 +242,12 @@ fn place_task(connection: &Connection, task: &TaskItem, number: i64, version: u3
     if !live_claim && version >= 9 {
         let (agent, session) = imported_claim(&placed);
         db::set_task_agent(connection, &placed.id, &agent, session, "")?;
+    }
+    // Like the agent: files before version 12 know nothing of assignees, so a task already in the
+    // store keeps its own. A name the store wouldn't accept comes in as nobody.
+    if version >= 12 {
+        let assignee = normalize_assignee(&placed.assignee).unwrap_or_default();
+        db::set_task_assignee(connection, &placed.id, &assignee)?;
     }
     let label_ids: Vec<String> = task
         .label_ids
@@ -567,5 +574,52 @@ mod tests {
         let legacy_history = legacy_store.task_history("t1".into()).unwrap();
         assert_eq!(legacy_history.len(), 1);
         assert_eq!(legacy_history[0].actor, "");
+    }
+
+    #[test]
+    fn assignees_round_trip_through_export() {
+        let source = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let project = source.create_project("Help Desk".into()).unwrap();
+        let lane = source.lanes(project.id).unwrap().remove(1);
+        let task = source.create_task(lane.id, "Reset printer".into(), false).unwrap();
+        source.set_task_assignee(task.id.clone(), "Sam".into()).unwrap();
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+
+        target.import_json(source.export_json().unwrap(), ImportMode::Replace).unwrap();
+
+        let imported = target.tasks(task.project_id).unwrap().remove(0);
+        assert_eq!(imported.assignee, "Sam");
+    }
+
+    #[test]
+    fn files_from_before_assignees_keep_the_assignee_already_in_the_store() {
+        let store = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let project = store.create_project("Help Desk".into()).unwrap();
+        let lane = store.lanes(project.id).unwrap().remove(1);
+        let task = store.create_task(lane.id, "Reset printer".into(), false).unwrap();
+        let mut file: serde_json::Value = serde_json::from_str(&store.export_json().unwrap()).unwrap();
+        file["version"] = serde_json::json!(11);
+        for exported in file["tasks"].as_array_mut().unwrap() {
+            exported.as_object_mut().unwrap().remove("assignee");
+        }
+        store.set_task_assignee(task.id.clone(), "Sam".into()).unwrap();
+
+        store.import_json(file.to_string(), ImportMode::Merge).unwrap();
+
+        assert_eq!(store.tasks(task.project_id).unwrap()[0].assignee, "Sam");
+    }
+
+    #[test]
+    fn an_invalid_assignee_in_a_file_comes_in_unassigned() {
+        let store = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let project = store.create_project("Help Desk".into()).unwrap();
+        let lane = store.lanes(project.id).unwrap().remove(1);
+        let task = store.create_task(lane.id, "Reset printer".into(), false).unwrap();
+        let mut file: serde_json::Value = serde_json::from_str(&store.export_json().unwrap()).unwrap();
+        file["tasks"][0]["assignee"] = serde_json::json!("Sam\u{7}");
+
+        store.import_json(file.to_string(), ImportMode::Replace).unwrap();
+
+        assert_eq!(store.tasks(task.project_id).unwrap()[0].assignee, "");
     }
 }

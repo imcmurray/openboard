@@ -263,3 +263,80 @@ async fn should_compress_large_assets_for_browsers_that_accept_gzip() {
     assert_eq!(headers[header::CONTENT_ENCODING], "gzip");
     assert!(body.len() < 4096, "{} bytes", body.len());
 }
+
+#[tokio::test]
+async fn should_list_the_team_by_name_and_role_without_tokens() {
+    let fixture = fixture();
+
+    let (status, _, body) = get(&fixture.app, &format!("/u/{MEMBER_TOKEN}/api/team")).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({ "ok": [{ "name": "Ada", "role": "admin" }, { "name": "Grace", "role": "member" }] })
+    );
+}
+
+async fn todo_task(app: &Router) -> Value {
+    let project_id = project(app).await;
+    let lane_id = first_lane(app, &project_id).await;
+    let (_, created) =
+        call(app, ADMIN_TOKEN, "create_task", json!({ "lane_id": lane_id, "title": "Reset printer", "at_top": false }))
+            .await;
+    created["ok"].clone()
+}
+
+#[tokio::test]
+async fn should_let_a_member_assign_a_teammate() {
+    let fixture = fixture();
+    let task = todo_task(&fixture.app).await;
+
+    let (status, assigned) =
+        call(&fixture.app, MEMBER_TOKEN, "set_task_assignee", json!({ "id": task["id"], "assignee": "Ada" })).await;
+    let (_, history) = call(&fixture.app, MEMBER_TOKEN, "task_history", json!({ "task_id": task["id"] })).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(assigned["ok"]["assignee"], "Ada");
+    assert_eq!(history["ok"][0]["field"], "assignee");
+    assert_eq!(history["ok"][0]["actor"], "Grace");
+}
+
+#[tokio::test]
+async fn should_let_a_member_unassign_a_task() {
+    let fixture = fixture();
+    let task = todo_task(&fixture.app).await;
+    call(&fixture.app, MEMBER_TOKEN, "set_task_assignee", json!({ "id": task["id"], "assignee": "Grace" })).await;
+
+    let (status, cleared) =
+        call(&fixture.app, MEMBER_TOKEN, "set_task_assignee", json!({ "id": task["id"], "assignee": "" })).await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(cleared["ok"]["assignee"], "");
+}
+
+#[tokio::test]
+async fn should_refuse_an_assignee_who_is_not_on_the_team() {
+    let fixture = fixture();
+    let task = todo_task(&fixture.app).await;
+
+    let (status, answer) =
+        call(&fixture.app, ADMIN_TOKEN, "set_task_assignee", json!({ "id": task["id"], "assignee": "Bob" })).await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(
+        answer,
+        json!({ "error": { "kind": "invalid_input", "message": "'Bob' is not on the team. Pick one of: Ada, Grace." } })
+    );
+}
+
+#[tokio::test]
+async fn should_refuse_an_assignee_that_is_not_text() {
+    let fixture = fixture();
+    let task = todo_task(&fixture.app).await;
+
+    let (status, answer) =
+        call(&fixture.app, ADMIN_TOKEN, "set_task_assignee", json!({ "id": task["id"], "assignee": 7 })).await;
+
+    assert_eq!(status, StatusCode::BAD_REQUEST);
+    assert_eq!(answer["error"]["kind"], "bad_call");
+}
