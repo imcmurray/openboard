@@ -8,7 +8,8 @@
 #                                      `docker run --rm ghcr.io/imcmurray/openboard-server:latest new-token`
 #   3. docker compose up -d            then send each person https://<hostname>/u/<their token>/
 #
-# Data lives in the `openboard-data` volume; take a backup before every upgrade (README.md).
+# Data lives in the `openboard-data` volume, and nightly backups go to `./backups` (create it first;
+# see README.md). Take a backup before every upgrade.
 name: openboard
 
 services:
@@ -18,6 +19,9 @@ services:
     volumes:
       - openboard-data:/data
       - ./team.json:/config/team.json:ro
+      - ./backups:/backups
+    environment:
+      OPENBOARD_BACKUPS: /backups
     # Container logs never include request paths (they hold the personal tokens).
 
   caddy:

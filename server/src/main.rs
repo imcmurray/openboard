@@ -6,11 +6,14 @@
 //! - `OPENBOARD_TEAM`: the team file (default `/config/team.json`).
 //! - `OPENBOARD_WEB`: the web app's files (default `/app/web`).
 //! - `OPENBOARD_LISTEN`: the address to listen on (default `0.0.0.0:8080`).
+//! - `OPENBOARD_BACKUPS`: a folder for nightly `export_json` backups (default unset: no backups).
+//! - `OPENBOARD_BACKUP_KEEP`: how many backups to keep, 1 or more (default `14`).
 
 use std::path::PathBuf;
 use std::process::ExitCode;
 
 use openboard_server::app::{Server, router};
+use openboard_server::backup;
 use openboard_server::team::{Team, new_token};
 
 fn setting(name: &str, default: &str) -> String {
@@ -45,11 +48,22 @@ async fn serve() -> Result<(), String> {
     let web = PathBuf::from(setting("OPENBOARD_WEB", "/app/web"));
     let listen = setting("OPENBOARD_LISTEN", "0.0.0.0:8080");
 
+    let backups = backup::settings_from(
+        std::env::var("OPENBOARD_BACKUPS").ok().as_deref(),
+        std::env::var("OPENBOARD_BACKUP_KEEP").ok().as_deref(),
+    )?;
+
     let team = Team::load(&team_path).map_err(|error| error.to_string())?;
     let server = Server::open(&team, &store, &web)?;
     let listener =
         tokio::net::TcpListener::bind(&listen).await.map_err(|error| format!("Can't listen on {listen}: {error}"))?;
     println!("OpenBoard is serving {} people from {store} on http://{listen}", team.people().len());
+    if let Some(settings) = backups {
+        let line = format!("Backups: every 24 h to {}, keeping {}", settings.directory.display(), settings.keep);
+        // Not awaited: shutting down drops the task.
+        backup::spawn(&store, settings)?;
+        println!("{line}");
+    }
     axum::serve(listener, router(server))
         .with_graceful_shutdown(stopped())
         .await

@@ -44,6 +44,12 @@ The server runs as user 10001, so it must be able to read the file, while nobody
 sudo chown 10001 team.json && sudo chmod 400 team.json
 ```
 
+**Backups folder.** Create it before the first start, so that the server can write to it (see [Backups](#backups)):
+
+```bash
+sudo install -d -o 10001 -m 700 backups
+```
+
 **Certificate.**
 - **Court CA (recommended).** Put `cert.pem` (with the chain) and `key.pem` in `./certs`, and set `OPENBOARD_TLS=/certs/cert.pem /certs/key.pem`. The key has to be readable inside the Caddy container.
 - **Caddy's own CA.** Leave `OPENBOARD_TLS=internal`. Browsers will warn until each PC trusts Caddy's root. To get the root, run `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt .` after the first start, then distribute it (for example by GPO).
@@ -68,21 +74,27 @@ Open the admin link in a browser. Then give each person their link, one at a tim
 
 ## Backups
 
-Take one daily (from cron) and before every upgrade. Pass the admin's token in a variable, not on the command line, so it doesn't land in shell history:
+**Built in.** The server writes a backup to `./backups` (mounted at `/backups`) at startup if the last one is a day old or more, then every 24 h. It keeps the newest 14 (set `OPENBOARD_BACKUP_KEEP` under `environment` in `compose.yaml` to change that). They are named `openboard-YYYYMMDDTHHMMSSZ.json`, with the time in UTC. Each is one JSON file with every project, task, label and history entry.
+
+**The folder.** It must exist and be writable by uid 10001 before the first start: `sudo install -d -o 10001 -m 700 backups`. If Docker creates it instead, it will be owned by root, and each backup fails with a line in `docker compose logs openboard`.
+
+**Checking.** Look for `Backup written:` or `Backup failed:` in `docker compose logs openboard`, and run `sudo ls backups/`.
+
+**Court data.** The files are court data. Copy them to other court storage regularly, because a backup on the same host doesn't survive losing the host.
+
+To **restore**, send a file back as an admin. `replace` deletes everything first; `merge` adds and overwrites by id. Pass the admin's token in a variable, not on the command line, so it doesn't land in shell history:
+
+```bash
+sudo cat backups/openboard-20261212T020000Z.json | jq -Rs '{json: ., mode: "replace"}' \
+  | curl -s --resolve "$HOST:443:$IP" -X POST -H 'content-type: application/json' --data-binary @- \
+    "https://$HOST/u/$ADMIN_TOKEN/api/call/import_json"
+```
+
+**Manual or off-host.** To take a backup by hand, for example before an upgrade, or to pull one onto another machine:
 
 ```bash
 curl -s --resolve "$HOST:443:$IP" -X POST -H 'content-type: application/json' -d 'null' \
   "https://$HOST/u/$ADMIN_TOKEN/api/call/export_json" | jq -r .ok > "openboard-$(date +%F).json"
-```
-
-The export is one JSON file with every project, task, label and history entry. It is court data, so keep it on court storage.
-
-To **restore**, send the file back as an admin. `replace` deletes everything first; `merge` adds and overwrites by id.
-
-```bash
-jq -n --rawfile json openboard-2026-12-12.json '{json: $json, mode: "replace"}' \
-  | curl -s --resolve "$HOST:443:$IP" -X POST -H 'content-type: application/json' --data-binary @- \
-    "https://$HOST/u/$ADMIN_TOKEN/api/call/import_json"
 ```
 
 For a whole-volume copy, stop the stack and tar the `openboard_openboard-data` volume.

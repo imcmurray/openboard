@@ -15,6 +15,10 @@ These are environment variables:
 | `OPENBOARD_TEAM` | `/config/team.json`, read at startup |
 | `OPENBOARD_WEB` | `/app/web` |
 | `OPENBOARD_LISTEN` | `0.0.0.0:8080` |
+| `OPENBOARD_BACKUPS` | unset = off; a folder for nightly backups |
+| `OPENBOARD_BACKUP_KEEP` | `14`, must be 1 or more |
+
+The office setup's [Backups section](../deploy/office/README.md#backups) covers the folder, restoring and off-host copies.
 
 `openboard-server new-token` prints a token (64 hex characters).
 
