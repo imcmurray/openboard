@@ -24,11 +24,67 @@ pub fn columns(lanes: &[Lane], tasks: &[Task]) -> Vec<Column> {
 
 /// The index `move_task` takes to put `dragged` in `lane_tasks` just before `before`, or at the end
 /// when `before` is `None` or not in the lane. The store counts positions with the dragged task left
-/// out, so it is left out here too.
+/// out, so it is left out here too. Dropping a card before itself keeps it where it is.
 pub fn drop_index(lane_tasks: &[Task], dragged: &str, before: Option<&str>) -> u32 {
+    let own = lane_tasks.iter().position(|task| task.data.id == dragged);
     let others: Vec<&Task> = lane_tasks.iter().filter(|task| task.data.id != dragged).collect();
-    let index = before.and_then(|before| others.iter().position(|task| task.data.id == before)).unwrap_or(others.len());
+    let index = match before {
+        Some(before) if before == dragged => own.unwrap_or(others.len()),
+        Some(before) => others.iter().position(|task| task.data.id == before).unwrap_or(others.len()),
+        None => others.len(),
+    };
     u32::try_from(index).expect("A lane holds fewer than 4 billion tasks.")
+}
+
+/// Where a dragged card would land: in `lane_id`, before the card `before`, or at the end.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Target {
+    pub lane_id: String,
+    pub before: Option<String>,
+}
+
+/// The tasks of `lane_id` in board order.
+fn lane_tasks(tasks: &[Task], lane_id: &str) -> Vec<Task> {
+    let mut lane: Vec<Task> = tasks.iter().filter(|task| task.data.lane_id == lane_id).cloned().collect();
+    lane.sort_by_key(|task| task.data.sort_order);
+    lane
+}
+
+/// Whether dropping `dragged` on `target` would leave it where it is.
+pub fn is_noop(tasks: &[Task], dragged: &str, target: &Target) -> bool {
+    let Some(task) = tasks.iter().find(|task| task.data.id == dragged) else { return true };
+    if task.data.lane_id != target.lane_id {
+        return false;
+    }
+    let lane = lane_tasks(tasks, &target.lane_id);
+    let current = lane.iter().position(|task| task.data.id == dragged).expect("the dragged task is in its lane");
+    drop_index(&lane, dragged, target.before.as_deref()) as usize == current
+}
+
+/// The tasks as they will be once `dragged` moves to `target`, to show before the server answers:
+/// the task takes the lane and its status, and the lane's order is renumbered from 1 as the store
+/// does, so the server's answer usually matches what's already on screen. `None` when the
+/// task or lane isn't loaded.
+pub fn apply_move(tasks: &[Task], lanes: &[Lane], dragged: &str, target: &Target) -> Option<Vec<Task>> {
+    let lane = lanes.iter().find(|lane| lane.id == target.lane_id)?;
+    let moving = tasks.iter().find(|task| task.data.id == dragged)?.clone();
+    let current = lane_tasks(tasks, &lane.id);
+    let index = drop_index(&current, dragged, target.before.as_deref()) as usize;
+    let mut order: Vec<Task> = current.into_iter().filter(|task| task.data.id != dragged).collect();
+    order.insert(index, moving);
+    let placed: Vec<Task> = order
+        .into_iter()
+        .enumerate()
+        .map(|(position, task)| task.moved(&lane.id, lane.status, position as i64 + 1))
+        .collect();
+    Some(
+        tasks
+            .iter()
+            .filter(|task| task.data.lane_id != lane.id && task.data.id != dragged)
+            .cloned()
+            .chain(placed)
+            .collect(),
+    )
 }
 
 /// Tasks whose title or id contains every word of `filter`, ignoring case.
@@ -88,6 +144,14 @@ mod tests {
     }
 
     #[test]
+    fn should_keep_a_card_dropped_before_itself_in_place() {
+        let lane = [task("a", "l", 1, 0), task("b", "l", 2, 1), task("c", "l", 3, 2)];
+
+        assert_eq!(drop_index(&lane, "b", Some("b")), 1);
+        assert_eq!(drop_index(&lane, "a", Some("a")), 0);
+    }
+
+    #[test]
     fn should_drop_at_the_end_of_a_lane() {
         let lane = [task("a", "l", 1, 0)];
 
@@ -104,5 +168,73 @@ mod tests {
         assert!(matches(&task, "HELP", "help-12"));
         assert!(matches(&task, "HELP", "task 12"));
         assert!(!matches(&task, "HELP", "task printer"));
+    }
+
+    fn ids_in(tasks: &[Task], lane_id: &str) -> Vec<String> {
+        lane_tasks(tasks, lane_id).into_iter().map(|task| task.data.id).collect()
+    }
+
+    fn board() -> (Vec<Lane>, Vec<Task>) {
+        let lanes = vec![lane("todo", Status::Todo, 0), lane("doing", Status::Doing, 1)];
+        let tasks =
+            vec![task("a", "todo", 1, 0), task("b", "todo", 2, 1), task("c", "todo", 3, 2), task("x", "doing", 4, 0)];
+        (lanes, tasks)
+    }
+
+    fn target(lane_id: &str, before: Option<&str>) -> Target {
+        Target { lane_id: lane_id.into(), before: before.map(str::to_string) }
+    }
+
+    #[test]
+    fn should_see_a_drop_in_place_as_no_move() {
+        let (_, tasks) = board();
+
+        assert!(is_noop(&tasks, "b", &target("todo", Some("b"))));
+        assert!(is_noop(&tasks, "b", &target("todo", Some("c"))));
+        assert!(is_noop(&tasks, "c", &target("todo", None)));
+        assert!(!is_noop(&tasks, "b", &target("todo", Some("a"))));
+        assert!(!is_noop(&tasks, "a", &target("todo", None)));
+        assert!(!is_noop(&tasks, "a", &target("doing", None)));
+    }
+
+    #[test]
+    fn should_move_a_card_to_another_lane_before_a_card() {
+        let (lanes, tasks) = board();
+
+        let moved = apply_move(&tasks, &lanes, "b", &target("doing", Some("x"))).unwrap();
+
+        assert_eq!(ids_in(&moved, "todo"), vec!["a", "c"]);
+        assert_eq!(ids_in(&moved, "doing"), vec!["b", "x"]);
+        let b = moved.iter().find(|task| task.data.id == "b").unwrap();
+        assert_eq!(b.data.status, Status::Doing);
+        assert_eq!(moved.len(), 4);
+    }
+
+    #[test]
+    fn should_reorder_a_card_within_its_lane() {
+        let (lanes, tasks) = board();
+
+        let moved = apply_move(&tasks, &lanes, "c", &target("todo", Some("a"))).unwrap();
+
+        assert_eq!(ids_in(&moved, "todo"), vec!["c", "a", "b"]);
+        let orders: Vec<i64> = lane_tasks(&moved, "todo").iter().map(|task| task.data.sort_order).collect();
+        assert_eq!(orders, vec![1, 2, 3]);
+    }
+
+    #[test]
+    fn should_move_a_card_to_the_end_of_a_lane() {
+        let (lanes, tasks) = board();
+
+        let moved = apply_move(&tasks, &lanes, "a", &target("doing", None)).unwrap();
+
+        assert_eq!(ids_in(&moved, "doing"), vec!["x", "a"]);
+    }
+
+    #[test]
+    fn should_not_move_what_is_not_loaded() {
+        let (lanes, tasks) = board();
+
+        assert_eq!(apply_move(&tasks, &lanes, "missing", &target("doing", None)), None);
+        assert_eq!(apply_move(&tasks, &lanes, "a", &target("missing", None)), None);
     }
 }

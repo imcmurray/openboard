@@ -46,6 +46,15 @@ pub enum Status {
 }
 
 impl Status {
+    pub fn word(self) -> &'static str {
+        match self {
+            Status::Backlog => "backlog",
+            Status::Todo => "todo",
+            Status::Doing => "doing",
+            Status::Done => "done",
+        }
+    }
+
     pub fn css_class(self) -> &'static str {
         match self {
             Status::Backlog => "status-backlog",
@@ -261,6 +270,15 @@ impl Task {
         format!("{project_key}-{}", self.data.number)
     }
 
+    /// The task placed in another lane and position, as the server will have it after `move_task`.
+    pub fn moved(&self, lane_id: &str, status: Status, sort_order: i64) -> Task {
+        let mut raw = self.raw.clone();
+        raw["lane_id"] = Value::from(lane_id);
+        raw["status"] = Value::from(status.word());
+        raw["sort_order"] = Value::from(sort_order);
+        Task { data: TaskData { lane_id: lane_id.to_string(), status, sort_order, ..self.data.clone() }, raw }
+    }
+
     /// Arguments for `update_task`: the task as it arrived with one field changed.
     ///
     /// The commit fields are left out, which tells the store to keep the linked commit: sent back, a
@@ -333,6 +351,20 @@ pub(crate) mod tests {
         fields.remove("commit_id");
         fields.remove("commit_date");
         assert_eq!(arguments, json!({ "task": expected }));
+    }
+
+    #[test]
+    fn should_place_a_task_in_another_lane_in_its_fields_and_its_json() {
+        let task = task("t1", "l1", 12, 3);
+
+        let moved = task.moved("l2", Status::Doing, 0);
+
+        assert_eq!((moved.data.lane_id.as_str(), moved.data.status, moved.data.sort_order), ("l2", Status::Doing, 0));
+        let arguments = moved.update_arguments(&Edit::Title("Same".into()));
+        assert_eq!(
+            (&arguments["task"]["lane_id"], &arguments["task"]["status"], &arguments["task"]["sort_order"]),
+            (&json!("l2"), &json!("doing"), &json!(0))
+        );
     }
 
     #[test]

@@ -72,6 +72,15 @@ pub struct State {
     pub message: RwSignal<Option<String>>,
     pub searching: RwSignal<bool>,
     pub dragging: RwSignal<Option<String>>,
+    /// Where the dragged card would land; `None` when nowhere new.
+    pub drop_target: RwSignal<Option<crate::board::Target>>,
+    /// The dragged card's height, for the gap that opens for it.
+    pub drag_height: RwSignal<f64>,
+    /// Where the pointer took hold of the dragged card, from its top left corner.
+    pub grab: RwSignal<(f64, f64)>,
+    /// Until this time (milliseconds since 1970) cards are gliding into place, so the board doesn't
+    /// redraw under them.
+    pub settle_until: RwSignal<f64>,
     /// Bumped after every reload, so open views (History) fetch again.
     pub revision: RwSignal<u64>,
     data_version: RwSignal<Option<i64>>,
@@ -99,6 +108,10 @@ impl State {
             message: RwSignal::new(None),
             searching: RwSignal::new(false),
             dragging: RwSignal::new(None),
+            drop_target: RwSignal::new(None),
+            drag_height: RwSignal::new(0.0),
+            grab: RwSignal::new((0.0, 0.0)),
+            settle_until: RwSignal::new(0.0),
             revision: RwSignal::new(0),
             data_version: RwSignal::new(None),
         }
@@ -230,6 +243,12 @@ impl State {
     pub fn reload_board(&self) {
         let state = *self;
         let Some(project_id) = self.project_id.get_untracked() else { return };
+        // A redraw would drop a drag in progress and cut a glide short, so the reload waits.
+        let wait = self.settle_until.get_untracked() - js_sys::Date::now();
+        if self.dragging.get_untracked().is_some() || wait > 0.0 {
+            set_timeout(move || state.reload_board(), Duration::from_millis(wait.max(200.0) as u64));
+            return;
+        }
         spawn_local(async move {
             let arguments = json!({ "project_id": project_id });
             let loaded = async {
