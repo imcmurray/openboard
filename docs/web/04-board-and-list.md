@@ -128,6 +128,12 @@ When the cues apply:
 
 You can hide the ID, priority, due date, labels, module, and assignee with the [Display menu](#display-menu). The stale and agent chips always show.
 
+### New items
+
+An item someone else added to the project in the last 24 hours has a soft accent-colored glow around its border. That includes items an admin moved in from another project. The glow is full for the first hour, then fades evenly until it's gone at 24 hours. Hover the card for "New · 2 h ago, from Sam Lee". Items you added yourself don't glow.
+
+The glow shows on board cards, List rows, and the rows on Home, My work and Team. It looks different from a selected card, which has a crisp accent ring. To turn it off for your browser, clear **Highlight new items** in the [Display menu](#display-menu).
+
 ### Dragging cards
 
 Drag a card to move it to another lane or to another place in its lane.
@@ -158,6 +164,7 @@ Right-click a card, or focus it and press `Shift+F10` or the `ContextMenu` key, 
 | **Labels** ▸ | Everyone, when the project has labels | A checkbox per label. Each choice adds or removes that label. |
 | **Assign to me** | Everyone, unless the item is already yours | Assigns the item to you. |
 | **Assignee** ▸ | Everyone | **Nobody**, then everyone on the team. If the item's assignee is no longer on the team, that name is listed too. |
+| **Move to Project** ▸ | Admins, when there is another project | Lists the other projects. Choosing one moves the item there: see [Move to another project](05-work-items.md#move-to-another-project). |
 | **Copy ID** | Everyone | Copies the ID, such as `OB-12`. A message says "Copied OB-12". If the browser has no clipboard access, it says "Couldn't copy OB-12". Browsers allow copying only on pages served over HTTPS. |
 | **Archive** | Everyone | Archives the item at once, with no confirmation. It leaves the board, and the panel closes if it showed that item. See [Archive, restore and delete](05-work-items.md#archive-restore-and-delete). |
 | **Delete…** | Admins | Asks "Delete OB-12 for good? This can't be undone." Choose **Delete** to delete, or **Cancel**. |
@@ -234,7 +241,7 @@ Where filters are kept:
 | Section | Choices | Default |
 |---|---|---|
 | **Show on cards** | **ID**, **Priority**, **Due date**, **Labels**, **Module**, **Assignee**. Each is a checkbox. | All on |
-| (no heading) | **Backlog**: shows or hides the Backlog lane. | On |
+| (no heading) | **Backlog**: shows or hides the Backlog lane. **Highlight new items**: the glow on items others added in the last day (see [New items](#new-items)); it also applies to the rows on Home, My work and Team. | On, On |
 | **Density** | **Comfortable** or **Compact**. Compact uses smaller gaps, padding, and chips. | Comfortable |
 | **Done lanes show** | **All**, **Last 7 days**, or **Last 30 days**. | All |
 
@@ -276,5 +283,6 @@ At 600 px wide or less, List rows stack, and **New Work Item** shows only its ic
 | Add lane | No | Yes |
 | Pin to Sidebar / Unpin from Sidebar | No | Yes |
 | Delete an item | No | Yes |
+| Move an item to another project | No | Yes |
 
 The full list is in [Roles and permissions](09-roles-and-permissions.md).

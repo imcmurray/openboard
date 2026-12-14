@@ -4,7 +4,7 @@ use leptos::prelude::*;
 use serde_json::json;
 use wasm_bindgen::JsCast;
 
-use super::board::{Avatar, StatusIcon, TaskSummary};
+use super::board::{Avatar, StatusIcon, TaskSummary, fresh_style, new_highlight};
 use super::{State, today};
 use crate::model::{Status, Task};
 use crate::team::{self, Person, RECENT_DAYS};
@@ -18,13 +18,26 @@ fn TaskRow(task: Task, #[prop(optional)] draggable: bool) -> impl IntoView {
     let key = state.project_key(&task.data.project_id);
     let (selected_id, dragging_id, drag_id) = (task.data.id.clone(), task.data.id.clone(), task.data.id.clone());
     let (opened, keyed) = (task.clone(), task.clone());
+    let (fresh_id, title_id) = (task.data.id.clone(), task.data.id.clone());
+    let fresh = Memo::new(move |_| fresh_style(state, &fresh_id));
+    // A new item says so first; the drag hint follows on the Team page.
+    let title = move || {
+        let new = new_highlight(state, &title_id).map(|(_, title)| title);
+        let drag = draggable.then_some("Drag onto a person to assign it to them".to_string());
+        match (new, drag) {
+            (Some(new), Some(drag)) => Some(format!("{new}. {drag}")),
+            (new, drag) => new.or(drag),
+        }
+    };
     view! {
         <div
             class="row"
             role="button"
             tabindex="0"
             draggable=draggable.then_some("true")
-            title=draggable.then_some("Drag onto a person to assign it to them")
+            title=title
+            class:fresh=move || fresh.with(Option::is_some)
+            style=move || fresh.get()
             class:selected=move || state.selected.get().as_deref() == Some(selected_id.as_str())
             class:dragging=move || state.dragging.get().as_deref() == Some(dragging_id.as_str())
             on:click=move |_| state.select_task(&opened)

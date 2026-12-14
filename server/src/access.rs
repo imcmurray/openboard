@@ -17,6 +17,7 @@ const MEMBER_METHODS: &[&str] = &[
     "archived_tasks",
     "task_history",
     "task_activity",
+    "task_arrivals",
     "search",
     "search_tasks",
     "data_version",
@@ -54,6 +55,7 @@ mod tests {
             "archive_task",
             "task_history",
             "task_activity",
+            "task_arrivals",
             "set_task_assignee",
         ] {
             assert!(allows(Role::Member, method), "{method}");
@@ -73,6 +75,7 @@ mod tests {
             "import_json",
             "pin_item",
             "claim_task",
+            "move_task_to_project",
         ] {
             assert!(!allows(Role::Member, method), "{method}");
         }

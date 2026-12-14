@@ -10,7 +10,7 @@ use crate::board::{
     Column, LabelDisplay, Target, apply_move, collapsed_label_text, columns, drop_index, is_noop, label_display,
     matches,
 };
-use crate::cues::{DueState, due_state, stale_days};
+use crate::cues::{DueState, due_state, freshness, new_title, stale_days};
 use crate::display::{Density, Display, done_cutoff, hidden_text, split_done};
 use crate::glyphs::{self, PriorityGlyph, StatusGlyph};
 use crate::menu::{Anchor, Rect};
@@ -408,6 +408,25 @@ fn Slot(lane_id: String, before: Option<String>) -> impl IntoView {
     }
 }
 
+/// How new the task is to its project (0–1, see `cues::freshness`) and the hover text saying so; None
+/// when it isn't new, or Display's Highlight new items is off. Reads the clock, so it fades as it goes.
+pub(super) fn new_highlight(state: State, task_id: &str) -> Option<(f64, String)> {
+    if !state.display.with(|display| display.highlight_new) {
+        return None;
+    }
+    let now = state.minute.get();
+    let me = state.my_name();
+    state.arrivals.with(|arrivals| {
+        let arrival = arrivals.get(task_id)?;
+        freshness(Some(arrival), &me, now).map(|fresh| (fresh, new_title(arrival, now)))
+    })
+}
+
+/// `style` for a card or row: its `--fresh` value when it is new.
+pub(super) fn fresh_style(state: State, task_id: &str) -> Option<String> {
+    new_highlight(state, task_id).map(|(fresh, _)| format!("--fresh: {fresh:.3}"))
+}
+
 #[component]
 fn Card(task: Task, project_key: String, lane_id: String, next_id: Option<String>) -> impl IntoView {
     let state = expect_context::<State>();
@@ -416,11 +435,16 @@ fn Card(task: Task, project_key: String, lane_id: String, next_id: Option<String
     let (drag_id, aim_id, open_id, selected_id, dragging_id) =
         (id.clone(), id.clone(), id.clone(), id.clone(), id.clone());
     let (context_id, key_id) = (id.clone(), id.clone());
+    let (fresh_id, title_id) = (id.clone(), id.clone());
+    let fresh = Memo::new(move |_| fresh_style(state, &fresh_id));
     view! {
         <article
             node_ref=node
             class="card"
             data-task-id=id
+            class:fresh=move || fresh.with(Option::is_some)
+            style=move || fresh.get()
+            title=move || new_highlight(state, &title_id).map(|(_, title)| title)
             draggable="true"
             tabindex="0"
             class:selected=move || state.selected.get().as_deref() == Some(selected_id.as_str())
@@ -781,10 +805,15 @@ pub fn List() -> impl IntoView {
                                 let id = task.data.id.clone();
                                 let selected_id = id.clone();
                                 let (row_id, context_id, key_id) = (id.clone(), id.clone(), id.clone());
+                                let (fresh_id, title_id) = (id.clone(), id.clone());
+                                let fresh = Memo::new(move |_| fresh_style(state, &fresh_id));
                                 view! {
                                     <button
                                         class="row"
                                         data-task-id=row_id
+                                        class:fresh=move || fresh.with(Option::is_some)
+                                        style=move || fresh.get()
+                                        title=move || new_highlight(state, &title_id).map(|(_, title)| title)
                                         class:selected=move || state.selected.get().as_deref() == Some(selected_id.as_str())
                                         on:click=move |_| state.selected.set(Some(id.clone()))
                                         on:keydown=move |event| card_menu_key(state, key_id.clone(), &event)

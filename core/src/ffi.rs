@@ -234,7 +234,9 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         )),
         "archived_tasks" => to_json(store.archived_tasks(a.get("project_id")?)),
         "task_history" => to_json(store.task_history(a.get("task_id")?)),
+        "task_arrivals" => to_json(store.task_arrivals(a.get("project_id")?, a.get("since")?)),
         "task_activity" => to_json(store.task_activity(a.get("project_id")?)),
+        "move_task_to_project" => to_json(store.move_task_to_project(a.get("id")?, a.get("project_id")?)),
         "set_task_assignee" => to_json(store.set_task_assignee(a.get("id")?, a.get("assignee")?)),
 
         "search" => to_json(store.search(a.get("query")?, a.get("limit")?)),
@@ -411,6 +413,21 @@ mod tests {
         assert_eq!(activity.as_object().unwrap().len(), 1);
         assert!(activity[task["id"].as_str().unwrap()].is_i64(), "{activity}");
         assert_eq!(call(&store, "task_activity", &json!({}))["error"]["kind"], "bad_call");
+    }
+
+    #[test]
+    fn moves_a_task_to_another_project() {
+        let store = store();
+        let from = ok(call(&store, "create_project", &json!({ "name": "Management" })));
+        let to = ok(call(&store, "create_project", &json!({ "name": "Servers" })));
+        let lanes = ok(call(&store, "lanes", &json!({ "project_id": from["id"] })));
+        let task =
+            ok(call(&store, "create_task", &json!({ "lane_id": lanes[1]["id"], "title": "Ship", "at_top": false })));
+
+        let moved = ok(call(&store, "move_task_to_project", &json!({ "id": task["id"], "project_id": to["id"] })));
+
+        assert_eq!((moved["project_id"].clone(), moved["number"].clone()), (to["id"].clone(), json!(1)));
+        assert_eq!(call(&store, "move_task_to_project", &json!({ "id": task["id"] }))["error"]["kind"], "bad_call");
     }
 
     #[test]

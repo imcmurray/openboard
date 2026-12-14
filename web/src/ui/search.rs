@@ -25,6 +25,7 @@ pub(super) fn open_item(state: State) -> Option<OpenItem> {
     let lanes = if loaded { state.lanes.with(|lanes| columns(lanes, &[])) } else { Vec::new() };
     Some(OpenItem {
         task_id: data.id.clone(),
+        project_id: data.project_id.clone(),
         shown_id: task.display_id(&state.project_key(&data.project_id)),
         lane_id: data.lane_id.clone(),
         status: data.status,
@@ -106,6 +107,7 @@ pub(super) fn run_command(state: State, action: Action) {
         },
         Action::Assign { task_id, name } => board_menus::assign(state, &task_id, name),
         Action::Unassign(id) => board_menus::assign(state, &id, String::new()),
+        Action::MoveToProject { task_id, project_id } => board_menus::move_to_project(state, &task_id, &project_id),
         Action::CopyId(shown) => board_menus::copy_id(state, shown),
         Action::Archive(id) => board_menus::archive(state, &id),
         Action::Pin(id) => board_menus::set_pinned(state, &id, true),

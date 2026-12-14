@@ -265,6 +265,7 @@ fn project(id: &str, name: &str, key: &str) -> ProjectRef {
 fn open_item() -> OpenItem {
     OpenItem {
         task_id: "t12".to_string(),
+        project_id: "p1".to_string(),
         shown_id: "OB-12".to_string(),
         lane_id: "l1".to_string(),
         status: Status::Todo,
@@ -343,6 +344,7 @@ fn should_list_every_admin_command_in_order_with_its_action() {
         ("Archive OB-12", Action::Archive(id())),
         ("Pin OB-12", Action::Pin(id())),
         ("Delete OB-12…", Action::Delete(id())),
+        ("Move OB-12 to Project Website", Action::MoveToProject { task_id: id(), project_id: "p2".to_string() }),
         ("Use Solid", Action::Surface(Surface::Solid)),
         ("Theme: Light", Action::Scheme(Scheme::Light)),
         ("Theme: Dark", Action::Scheme(Scheme::Dark)),
@@ -542,4 +544,13 @@ fn should_find_the_command_the_gate_types_first() {
         let found = matching(available(&context(true)), query);
         assert_eq!(titles(&found).first(), Some(&title), "{query}");
     }
+}
+
+#[test]
+fn should_offer_an_admin_to_move_the_open_item_to_another_project() {
+    let action = named("Move OB-12 to Project Website").action;
+    assert_eq!(action, Action::MoveToProject { task_id: "t12".to_string(), project_id: "p2".to_string() });
+    let titles_for_members = available(&context(false));
+    assert!(!titles_for_members.iter().any(|command| command.title.starts_with("Move OB-12 to Project")));
+    assert!(!titles(&available(&context(true))).contains(&"Move OB-12 to Project Openboard"));
 }

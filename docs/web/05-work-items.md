@@ -193,6 +193,17 @@ If someone leaves the team, items assigned to them keep their name until you cha
 
 Members and admins can both assign items to anyone on the team.
 
+## Move to another project
+
+The project an item belongs to says which area the work is in, and the assignee says who does it. When you create an item, pick its **Project** in the New Work Item form: the form then offers that project's lanes, modules and labels. If an item ended up in the wrong project, an admin can move it:
+
+- In the card menu, choose a project under **Move to Project**.
+- In the `Ctrl K` palette, run **Move OB-12 to Project** *project*.
+
+The item goes to the top of the first lane in the new project with the same status (Backlog if there is none), and gets that project's next number, so `OB-12` becomes, say, `WEB-31`. A message says "Moved to Website as WEB-31", and the task panel closes, since the item has left the board.
+
+It keeps its title, notes, type, priority, due date, assignee and history. It keeps a label or module only when the new project has one of the same name; the rest are dropped. A pin on it is removed. History adds **Project:** *old ID* → *new ID*. The old ID no longer finds it. Archived items can't be moved: restore them first.
+
 ## Archive, restore and delete
 
 ### Archive
@@ -249,6 +260,7 @@ Each entry shows what changed, then who made the change and when: "just now", "5
 | **Module:** *old* → *new* | The module changed. |
 | **Labels:** *old list* → *new list* | Labels were added or removed. |
 | **Assignee:** *old* → *new* | The assignee changed. |
+| **Project:** *old ID* → *new ID* | An admin moved the item to another project. |
 | **Archived** / **Restored** | The item was archived or restored. |
 | **Agent:** *old* → *new* | An agent claimed, released, or changed its session on the item. |
 

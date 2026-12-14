@@ -1,4 +1,4 @@
-//! ⏰ What needs attention: overdue, due today, and stale.
+//! ⏰ What needs attention: overdue, due today, stale, and new.
 
 use std::collections::HashMap;
 
@@ -56,6 +56,41 @@ pub fn stale_days(task: &Task, activity: &HashMap<String, i64>, now: i64) -> Opt
     }
     let elapsed = now - activity.get(&task.data.id)?;
     (elapsed >= STALE_DAYS * DAY).then_some(elapsed / DAY)
+}
+
+/// A new item's highlight fades out over this many hours.
+pub const NEW_HOURS: i64 = 24;
+
+const HOUR: i64 = 60 * 60 * 1000;
+
+/// When a task arrived in its project (created, or moved in) and who brought it: `task_arrivals`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct Arrival {
+    pub at: i64,
+    #[serde(default)]
+    pub actor: String,
+}
+
+/// How strongly to highlight a task that arrived in its project recently: 1 for its first hour, then
+/// fading evenly to 0 at [`NEW_HOURS`]. None when it is older, when `me` brought it (you know about
+/// your own items), or when nothing says when it arrived.
+pub fn freshness(arrival: Option<&Arrival>, me: &str, now: i64) -> Option<f64> {
+    let arrival = arrival?;
+    if !me.is_empty() && arrival.actor == me {
+        return None;
+    }
+    let age = (now - arrival.at).max(0);
+    if age >= NEW_HOURS * HOUR {
+        return None;
+    }
+    let fading = (age - HOUR).max(0) as f64 / ((NEW_HOURS - 1) * HOUR) as f64;
+    Some(1.0 - fading)
+}
+
+/// The hover text of a new item: "New · 2 h ago, from Sam".
+pub fn new_title(arrival: &Arrival, now: i64) -> String {
+    let when = crate::time::relative(now, arrival.at);
+    if arrival.actor.is_empty() { format!("New · {when}") } else { format!("New · {when}, from {}", arrival.actor) }
 }
 
 /// `YYYY-MM-DD` from calendar parts (month 1–12), zero-padded: `ymd(2026, 3, 7)` is "2026-03-07".
@@ -142,5 +177,33 @@ mod tests {
     fn should_write_a_date_with_leading_zeros() {
         assert_eq!(ymd(2026, 3, 7), "2026-03-07");
         assert_eq!(ymd(2026, 12, 31), "2026-12-31");
+    }
+
+    fn arrived(hours_ago: f64, actor: &str) -> Arrival {
+        Arrival { at: NOW - (hours_ago * HOUR as f64) as i64, actor: actor.to_string() }
+    }
+
+    #[test]
+    fn should_highlight_others_new_items_fully_for_an_hour_then_fade_over_a_day() {
+        let fresh = |hours: f64| freshness(Some(&arrived(hours, "Sam")), "Ian", NOW);
+        assert_eq!(fresh(0.0), Some(1.0));
+        assert_eq!(fresh(1.0), Some(1.0));
+        assert!((fresh(12.5).unwrap() - 0.5).abs() < 1e-9);
+        assert!(fresh(23.9).unwrap() < 0.01);
+        assert_eq!(fresh(24.0), None);
+        assert_eq!(fresh(-0.1), Some(1.0), "a clock a little ahead still counts as new");
+    }
+
+    #[test]
+    fn should_not_highlight_your_own_or_unknown_arrivals() {
+        assert_eq!(freshness(Some(&arrived(0.5, "Ian")), "Ian", NOW), None);
+        assert_eq!(freshness(None, "Ian", NOW), None);
+        assert_eq!(freshness(Some(&arrived(0.5, "")), "Ian", NOW), Some(1.0));
+    }
+
+    #[test]
+    fn should_say_when_and_from_whom() {
+        assert_eq!(new_title(&arrived(2.0, "Sam"), NOW), "New · 2 h ago, from Sam");
+        assert_eq!(new_title(&arrived(0.0, ""), NOW), "New · just now");
     }
 }

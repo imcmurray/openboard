@@ -582,6 +582,7 @@ fn lanes() -> Vec<Lane> {
 fn item(lane_id: &str, status: Status) -> OpenItem {
     OpenItem {
         task_id: "t12".to_string(),
+        project_id: "p1".to_string(),
         shown_id: "OB-12".to_string(),
         lane_id: lane_id.to_string(),
         status,

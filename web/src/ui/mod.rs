@@ -141,6 +141,10 @@ pub struct State {
     pub all_labels: RwSignal<Vec<Label>>,
     /// When each loaded task last changed (ms since 1970), from `task_activity`, by task id.
     pub activity: RwSignal<HashMap<String, i64>>,
+    /// When loaded tasks arrived in their project in the last day, and who brought them, by task id.
+    pub arrivals: RwSignal<HashMap<String, cues::Arrival>>,
+    /// The minute (ms since 1970, whole minutes), so new-item highlights fade as time passes.
+    pub minute: RwSignal<i64>,
     pub only_mine: RwSignal<bool>,
     /// The project key from the address when the page opened, used once projects arrive.
     wanted_key: RwSignal<Option<String>>,
@@ -218,6 +222,8 @@ impl State {
             all_tasks: RwSignal::new(Vec::new()),
             all_labels: RwSignal::new(Vec::new()),
             activity: RwSignal::new(HashMap::new()),
+            arrivals: RwSignal::new(HashMap::new()),
+            minute: RwSignal::new(this_minute()),
             only_mine: RwSignal::new(false),
             wanted_key: RwSignal::new(None),
             projects: RwSignal::new(Vec::new()),
@@ -327,6 +333,16 @@ impl State {
         let mut merged = self.activity.get_untracked();
         merged.extend(loaded);
         replace(self.activity, merged);
+    }
+
+    /// Puts in what `task_arrivals` says about these tasks, and forgets what it no longer says about them.
+    fn merge_arrivals(&self, task_ids: &[String], loaded: HashMap<String, cues::Arrival>) {
+        let mut merged = self.arrivals.get_untracked();
+        for id in task_ids {
+            merged.remove(id);
+        }
+        merged.extend(loaded);
+        replace(self.arrivals, merged);
     }
 
     pub fn is_admin(&self) -> bool {
@@ -666,10 +682,12 @@ impl State {
                     api::call::<Vec<Module>>("modules", arguments.clone()).await?,
                     api::call::<Vec<Pin>>("pins", arguments.clone()).await?,
                     api::call::<HashMap<String, i64>>("task_activity", arguments).await?,
+                    api::call::<HashMap<String, cues::Arrival>>("task_arrivals", arrivals_arguments(&project_id))
+                        .await?,
                 ))
             };
             match loaded.await {
-                Ok((lanes, tasks, labels, modules, pins, activity)) => {
+                Ok((lanes, tasks, labels, modules, pins, activity, arrivals)) => {
                     if state.project_id.get_untracked().as_deref() != Some(project_id.as_str()) {
                         return;
                     }
@@ -692,6 +710,8 @@ impl State {
                         state.filters.set(filters);
                     }
                     state.merge_activity(activity);
+                    let ids: Vec<String> = tasks.iter().map(|task| task.data.id.clone()).collect();
+                    state.merge_arrivals(&ids, arrivals);
                     replace(state.pins, pins);
                     replace(state.lanes, lanes);
                     replace(state.tasks, tasks);
@@ -720,17 +740,24 @@ impl State {
                 let mut tasks = Vec::new();
                 let mut labels = Vec::new();
                 let mut activity = HashMap::new();
+                let mut arrivals = HashMap::new();
                 for project_id in project_ids {
                     let arguments = json!({ "project_id": project_id });
                     tasks.extend(api::call::<Vec<Task>>("tasks", arguments.clone()).await?);
                     labels.extend(api::call::<Vec<Label>>("labels", arguments.clone()).await?);
                     activity.extend(api::call::<HashMap<String, i64>>("task_activity", arguments).await?);
+                    arrivals.extend(
+                        api::call::<HashMap<String, cues::Arrival>>("task_arrivals", arrivals_arguments(&project_id))
+                            .await?,
+                    );
                 }
-                Ok::<_, ApiError>((tasks, labels, activity))
+                Ok::<_, ApiError>((tasks, labels, activity, arrivals))
             };
             match loaded.await {
-                Ok((tasks, labels, activity)) => {
+                Ok((tasks, labels, activity, arrivals)) => {
                     state.merge_activity(activity);
+                    let ids: Vec<String> = tasks.iter().map(|task| task.data.id.clone()).collect();
+                    state.merge_arrivals(&ids, arrivals);
                     replace(state.all_labels, labels);
                     replace(state.all_tasks, tasks);
                     state.revision.update(|revision| *revision += 1);
@@ -772,6 +799,10 @@ impl State {
     /// Reloads when another connection wrote to the store.
     fn poll(&self) {
         let state = *self;
+        let minute = this_minute();
+        if state.minute.get_untracked() != minute {
+            state.minute.set(minute);
+        }
         spawn_local(async move {
             let Ok(version) = api::call::<i64>("data_version", json!({})).await else { return };
             let previous = state.data_version.get_untracked();
@@ -781,6 +812,18 @@ impl State {
             }
         });
     }
+}
+
+/// Now, rounded down to the minute (ms since 1970).
+fn this_minute() -> i64 {
+    let now = js_sys::Date::now() as i64;
+    now - now % 60_000
+}
+
+/// `task_arrivals` arguments: arrivals in the last [`cues::NEW_HOURS`].
+fn arrivals_arguments(project_id: &str) -> Value {
+    let since = js_sys::Date::now() as i64 - cues::NEW_HOURS * 60 * 60 * 1000;
+    json!({ "project_id": project_id, "since": since })
 }
 
 /// Whether a key press went to something that takes text.

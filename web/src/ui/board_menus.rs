@@ -289,6 +289,7 @@ fn display_entries(state: State) -> Vec<Entry> {
         toggle("Assignee", current.show_assignee, |display| &mut display.show_assignee),
         Entry::Separator,
         toggle("Backlog", current.show_backlog, |display| &mut display.show_backlog),
+        toggle("Highlight new items", current.highlight_new, |display| &mut display.highlight_new),
         Entry::Separator,
         Entry::Heading("Density".to_string()),
     ];
@@ -322,6 +323,18 @@ pub(super) fn set_priority(state: State, task: &Task, priority: Priority) {
 
 pub(super) fn assign(state: State, task_id: &str, name: String) {
     change(state, "set_task_assignee", json!({ "id": task_id, "assignee": name }));
+}
+
+/// Moves the item to another project, where it gets that project's next number. It leaves this
+/// board, so its panel closes and a note says where it went.
+pub(super) fn move_to_project(state: State, task_id: &str, project_id: &str) {
+    close_panel_of(state, task_id);
+    let key = state.project_key(project_id);
+    let name = project_name(state, project_id);
+    state.change("move_task_to_project", json!({ "id": task_id, "project_id": project_id }), move |moved| {
+        let number = moved.get("number").and_then(Value::as_i64).unwrap_or_default();
+        state.notify(format!("Moved to {name} as {key}-{number}"));
+    });
 }
 
 pub(super) fn set_pinned(state: State, task_id: &str, pin: bool) {
@@ -529,9 +542,28 @@ fn card_entries(state: State, task_id: &str) -> Vec<Entry> {
                     })
                     .collect();
                 entries.push(submenu("Assignee", choices));
-                entries.push(Entry::Separator);
+            }
+            CardItem::MoveToProject => {
+                let others: Vec<(String, String)> = state.projects.with_untracked(|projects| {
+                    projects
+                        .iter()
+                        .filter(|project| project.id != task.data.project_id)
+                        .map(|project| (project.id.clone(), project.name.clone()))
+                        .collect()
+                });
+                if !others.is_empty() {
+                    let choices = others
+                        .into_iter()
+                        .map(|(project_id, name)| {
+                            let id = id.clone();
+                            action(&name, move || move_to_project(state, &id, &project_id))
+                        })
+                        .collect();
+                    entries.push(submenu("Move to Project", choices));
+                }
             }
             CardItem::CopyId => {
+                entries.push(Entry::Separator);
                 let shown = display_id(state, &task);
                 entries.push(action("Copy ID", move || copy_id(state, shown.clone())));
                 entries.push(Entry::Separator);

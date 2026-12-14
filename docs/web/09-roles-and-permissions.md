@@ -11,7 +11,7 @@ There are no per-project permissions. Every person sees every project, and a rol
 
 Two layers work together:
 
-1. **The page hides what you can't use.** A member doesn't see the **Lane options** (**…**) button on lane headers, **Add lane**, the admin items in the Project options menu, the **Pin to Sidebar** and **Delete…** card menu items, the **New Module** button, or the admin-only Ctrl K commands. Right-clicking a lane header or a pinned item shows the browser's usual menu instead of OpenBoard's.
+1. **The page hides what you can't use.** A member doesn't see the **Lane options** (**…**) button on lane headers, **Add lane**, the admin items in the Project options menu, the **Pin to Sidebar**, **Move to Project** and **Delete…** card menu items, the **New Module** button, or the admin-only Ctrl K commands. Right-clicking a lane header or a pinned item shows the browser's usual menu instead of OpenBoard's.
 2. **The server checks every request.** Members may call only a fixed list of operations. Anything else, including any operation added in a later version, is refused with **Only an admin can use '…'.** Because of this, a member can't get around the page by calling the server directly.
 
 ![A member's view of the board in dark mode: lane headers have the + button but no Lane options button, and the footer reads Sam Lee · member](img/member-board-dark.webp)
@@ -49,6 +49,7 @@ A third rule applies to everyone: an item can be assigned only to someone on the
 | **Restore** an archived work item | Yes | Yes |
 | **Delete…** a work item for good (card menu, palette, Archived Items page) | No | Yes |
 | **Pin to Sidebar** / **Unpin from Sidebar** a work item | No | Yes |
+| **Move to Project** a work item (card menu, palette) | No | Yes |
 
 ### Project setup
 
@@ -100,7 +101,7 @@ Members export a project from the Project options menu (**Export Project**), whi
 | Menu | Member sees | Admin also sees |
 |---|---|---|
 | Project options (**…** in the space header, or right-click the header) | **Export Project**, **Archived Items** | **Rename…**, **New Module…**, **Project Settings…**, **Edit Theme…** |
-| Card menu (right-click a card or list row) | **Open**, **Status**, **Priority**, **Type**, **Labels**, **Assign to me**, **Assignee**, **Copy ID**, **Archive** | **Pin to Sidebar** / **Unpin from Sidebar**, **Delete…** |
+| Card menu (right-click a card or list row) | **Open**, **Status**, **Priority**, **Type**, **Labels**, **Assign to me**, **Assignee**, **Copy ID**, **Archive** | **Pin to Sidebar** / **Unpin from Sidebar**, **Move to Project**, **Delete…** |
 | Lane options (**…** on a lane header) | — (no button) | **Rename…**, **Counts As**, **Move Left**, **Move Right**, **Delete Lane…** |
 | Pinned item options (right-click a pin) | — (browser menu) | **Unpin from Sidebar** |
 

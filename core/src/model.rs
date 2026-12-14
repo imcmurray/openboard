@@ -264,6 +264,13 @@ pub struct TaskItem {
     pub assignee: String,
 }
 
+/// When a task arrived in its project (created there, or moved in) and who did it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct TaskArrival {
+    pub at: i64,
+    pub actor: String,
+}
+
 /// One change to a task, for its history: which field, from what, to what, and when. Values are the
 /// text people see (lane and label names, "High", a date), so the history reads the same after the
 /// things it names are renamed or deleted.

@@ -77,6 +77,8 @@ pub struct Display {
     pub show_module: bool,
     pub show_assignee: bool,
     pub show_backlog: bool,
+    /// Items others added in the last day get a fading accent border.
+    pub highlight_new: bool,
     pub density: Density,
     pub done_window: DoneWindow,
 }
@@ -91,6 +93,7 @@ impl Default for Display {
             show_module: true,
             show_assignee: true,
             show_backlog: true,
+            highlight_new: true,
             density: Density::Comfortable,
             done_window: DoneWindow::All,
         }
@@ -107,6 +110,7 @@ impl Display {
             "show_module": self.show_module,
             "show_assignee": self.show_assignee,
             "show_backlog": self.show_backlog,
+            "highlight_new": self.highlight_new,
             "density": self.density.word(),
             "done_window": self.done_window.word(),
         })
@@ -127,6 +131,7 @@ impl Display {
             show_module: flag("show_module", base.show_module),
             show_assignee: flag("show_assignee", base.show_assignee),
             show_backlog: flag("show_backlog", base.show_backlog),
+            highlight_new: flag("highlight_new", base.highlight_new),
             density: Density::ALL
                 .into_iter()
                 .find(|density| word("density") == Some(density.word()))
@@ -199,6 +204,7 @@ mod tests {
                 show_module: false,
                 show_assignee: false,
                 show_backlog: false,
+                highlight_new: false,
                 density: Density::Compact,
                 done_window,
             };

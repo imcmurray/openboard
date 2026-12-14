@@ -29,6 +29,7 @@ pub enum ShowAs {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct OpenItem {
     pub task_id: String,
+    pub project_id: String,
     /// "OB-12".
     pub shown_id: String,
     pub lane_id: String,
@@ -91,6 +92,10 @@ pub enum Action {
         name: String,
     },
     Unassign(String),
+    MoveToProject {
+        task_id: String,
+        project_id: String,
+    },
     /// The shown id.
     CopyId(String),
     Archive(String),
@@ -163,7 +168,7 @@ pub fn available(context: &Context) -> Vec<Command> {
         commands.push(command(format!("Switch to {}", project.name), keywords, Action::SwitchTo(project.id.clone())));
     }
     if let Some(item) = &context.item {
-        item_commands(item, &context.team, context.admin, &mut commands);
+        item_commands(item, &context.team, &context.projects, context.admin, &mut commands);
     }
     for surface in Surface::ALL.into_iter().filter(|surface| *surface != context.appearance.surface) {
         let title = format!("Use {}", surface.title());
@@ -212,7 +217,7 @@ fn project_commands(project: &ProjectRef, admin: bool, commands: &mut Vec<Comman
 }
 
 /// The commands on the work item open in the panel.
-fn item_commands(item: &OpenItem, team: &[String], admin: bool, commands: &mut Vec<Command>) {
+fn item_commands(item: &OpenItem, team: &[String], projects: &[ProjectRef], admin: bool, commands: &mut Vec<Command>) {
     let id = &item.shown_id;
     let task_id = || item.task_id.clone();
     if let Some(lane_id) = done_lane(item) {
@@ -250,6 +255,11 @@ fn item_commands(item: &OpenItem, team: &[String], admin: bool, commands: &mut V
             if item.pinned { ("Unpin", Action::Unpin(task_id())) } else { ("Pin", Action::Pin(task_id())) };
         commands.push(command(format!("{word} {id}"), "sidebar", action));
         commands.push(command(format!("Delete {id}…"), "remove task", Action::Delete(task_id())));
+        for project in projects.iter().filter(|project| project.id != item.project_id) {
+            let action = Action::MoveToProject { task_id: task_id(), project_id: project.id.clone() };
+            let title = format!("Move {id} to Project {}", project.name);
+            commands.push(command(title, format!("{} transfer space", project.key), action));
+        }
     }
 }
 

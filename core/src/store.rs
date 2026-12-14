@@ -6,8 +6,8 @@ use rusqlite::{Connection, TransactionBehavior};
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, TaskChange,
-    TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent, normalize_assignee, normalize_claim_key,
+    AgentSession, Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, TaskArrival,
+    TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent, normalize_assignee, normalize_claim_key,
     normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
@@ -805,7 +805,6 @@ impl ProjectStore {
         db::archived_tasks_in_project(&self.connection(), &project_id)
     }
 
-    /// The task's changes, newest first.
     /// Sets who the task is for (an empty name for nobody) and records the change in its history.
     pub fn set_task_assignee(&self, id: String, assignee: String) -> Result<TaskItem, CoreError> {
         let assignee = normalize_assignee(&assignee)?;
@@ -821,6 +820,77 @@ impl ProjectStore {
         Ok(saved)
     }
 
+    /// Moves the task to another project: it takes that project's next number (so `OB-4` becomes
+    /// `WEB-13`), lands at the top of the first lane there with its status (Backlog when there is
+    /// none), and keeps its labels and module only where the new project has ones of the same name.
+    /// Its cycle and pins stay behind; its history, assignee, and claim go with it. Archived tasks
+    /// are refused: restore first.
+    pub fn move_task_to_project(&self, id: String, project_id: String) -> Result<TaskItem, CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let task = db::task(&transaction, &id)?;
+        if task.archived_at.is_some() {
+            return Err(CoreError::invalid("Restore this task before moving it to another project."));
+        }
+        if task.project_id == project_id {
+            transaction.commit()?;
+            return Ok(task);
+        }
+        let target = db::project(&transaction, &project_id)?;
+        if target.archived {
+            return Err(CoreError::invalid("A task can't move to an archived project."));
+        }
+        let lane = match db::first_lane_with_status(&transaction, &target.id, task.status)? {
+            Some(lane) => lane,
+            None => db::first_lane_with_status(&transaction, &target.id, TaskStatus::Backlog)?
+                .ok_or_else(|| CoreError::invalid("That project has no lanes."))?,
+        };
+        let same_name = |a: &str, b: &str| a.trim().eq_ignore_ascii_case(b.trim());
+        let target_labels = db::labels(&transaction, &target.id)?;
+        let mut label_ids = Vec::new();
+        for label_id in &task.label_ids {
+            let name = db::label(&transaction, label_id)?.name;
+            if let Some(found) = target_labels.iter().find(|label| same_name(&label.name, &name))
+                && !label_ids.contains(&found.id)
+            {
+                label_ids.push(found.id.clone());
+            }
+        }
+        let module_id = match &task.module_id {
+            Some(module_id) => {
+                let name = db::module(&transaction, module_id)?.name;
+                db::modules(&transaction, Some(&target.id))?
+                    .into_iter()
+                    .find(|module| same_name(&module.name, &name))
+                    .map(|module| module.id)
+            }
+            None => None,
+        };
+        let from = task_name(&transaction, &task);
+        let moved = TaskItem {
+            project_id: target.id.clone(),
+            lane_id: lane.id.clone(),
+            number: db::take_task_number(&transaction, &target.id)?,
+            cycle_id: None,
+            module_id,
+            ..task
+        }
+        .with_status(lane.status);
+        db::upsert_task(&transaction, &moved)?;
+        db::set_task_labels(&transaction, &id, &label_ids)?;
+        let mut order = db::task_ids_in_lane(&transaction, &lane.id)?;
+        order.retain(|other| other != &id);
+        order.insert(0, id.clone());
+        db::set_task_order(&transaction, &order)?;
+        db::delete_pin_for_item(&transaction, PinKind::Task, &id)?;
+        let to = task_name(&transaction, &moved);
+        record(&transaction, &id, "project", &from, &to, &self.current_actor())?;
+        let saved = db::task(&transaction, &id)?;
+        transaction.commit()?;
+        Ok(saved)
+    }
+
+    /// The task's changes, newest first.
     pub fn task_history(&self, task_id: String) -> Result<Vec<TaskChange>, CoreError> {
         db::task_changes(&self.connection(), Some(&task_id))
     }
@@ -859,6 +929,16 @@ impl ProjectStore {
     /// 1970: its newest History entry, or its creation time if that is later or it has no History.
     pub fn task_activity(&self, project_id: String) -> Result<std::collections::HashMap<String, i64>, CoreError> {
         db::task_activity(&self.connection(), &project_id)
+    }
+
+    /// Each open task that arrived in the project (was created there, or moved in) at `since` or
+    /// later, in milliseconds since 1970, by id: when it last arrived and who brought it.
+    pub fn task_arrivals(
+        &self,
+        project_id: String,
+        since: i64,
+    ) -> Result<std::collections::HashMap<String, TaskArrival>, CoreError> {
+        db::task_arrivals(&self.connection(), &project_id, since)
     }
 
     pub fn set_actor(&self, actor: impl Into<String>) {
@@ -2532,5 +2612,109 @@ mod tests {
 
         assert_eq!(saved.assignee, "Sam");
         assert_eq!(saved.title, "Reset the printer");
+    }
+
+    #[test]
+    fn moving_to_another_project_renumbers_and_keeps_matching_labels_and_module() {
+        let store = store();
+        let from = store.create_project("Management".into()).unwrap();
+        let to = store.create_project("Servers".into()).unwrap();
+        store.create_task(lane(&store, &to, TaskStatus::Todo).id, "Already there".into(), false).unwrap();
+        let urgent = store.create_label(from.id.clone(), "Urgent".into(), "red".into()).unwrap();
+        let only_here = store.create_label(from.id.clone(), "Budget".into(), "blue".into()).unwrap();
+        let urgent_there = store.create_label(to.id.clone(), "urgent".into(), "red".into()).unwrap();
+        let patching = store.create_module(from.id.clone(), "Patching".into(), String::new()).unwrap();
+        let patching_there = store.create_module(to.id.clone(), "Patching".into(), String::new()).unwrap();
+        let mut task =
+            store.create_task(lane(&store, &from, TaskStatus::Todo).id, "Patch the server".into(), false).unwrap();
+        task.module_id = Some(patching.id.clone());
+        store.update_task(task.clone()).unwrap();
+        store.set_task_labels(task.id.clone(), vec![urgent.id, only_here.id]).unwrap();
+        store.set_task_assignee(task.id.clone(), "Sam".into()).unwrap();
+        store.pin_item(PinKind::Task, task.id.clone()).unwrap();
+        store.set_actor("Ian");
+
+        let moved = store.move_task_to_project(task.id.clone(), to.id.clone()).unwrap();
+
+        assert_eq!(moved.project_id, to.id);
+        assert_eq!(moved.number, 2);
+        assert_eq!(moved.lane_id, lane(&store, &to, TaskStatus::Todo).id);
+        assert_eq!(moved.status, TaskStatus::Todo);
+        assert_eq!(moved.label_ids, vec![urgent_there.id]);
+        assert_eq!(moved.module_id, Some(patching_there.id));
+        assert_eq!(moved.assignee, "Sam");
+        assert_eq!(titles_in(&store, &lane(&store, &to, TaskStatus::Todo)), ["Patch the server", "Already there"]);
+        assert!(store.tasks(from.id.clone()).unwrap().is_empty());
+        assert!(store.pins(from.id.clone()).unwrap().is_empty());
+        let change = &store.task_history(task.id).unwrap()[0];
+        assert_eq!(
+            (change.field.as_str(), change.old_value.as_str(), change.new_value.as_str(), change.actor.as_str()),
+            ("project", format!("{}-1", from.key).as_str(), format!("{}-2", to.key).as_str(), "Ian")
+        );
+    }
+
+    #[test]
+    fn moving_to_another_project_drops_a_module_it_lacks_and_falls_back_to_backlog() {
+        let store = store();
+        let from = store.create_project("Management".into()).unwrap();
+        let to = store.create_project("Servers".into()).unwrap();
+        for lane in store.lanes(to.id.clone()).unwrap() {
+            if lane.status == TaskStatus::Doing {
+                store.delete_lane(lane.id, lane_of(&store, &to, TaskStatus::Todo)).unwrap();
+            }
+        }
+        let module = store.create_module(from.id.clone(), "Vendors".into(), String::new()).unwrap();
+        let mut task =
+            store.create_task(lane(&store, &from, TaskStatus::Doing).id, "Call the vendor".into(), false).unwrap();
+        task.module_id = Some(module.id);
+        store.update_task(task.clone()).unwrap();
+
+        let moved = store.move_task_to_project(task.id, to.id.clone()).unwrap();
+
+        assert_eq!(moved.module_id, None);
+        assert_eq!(moved.status, TaskStatus::Backlog);
+        assert_eq!(moved.lane_id, lane(&store, &to, TaskStatus::Backlog).id);
+    }
+
+    fn lane_of(store: &ProjectStore, project: &Project, status: TaskStatus) -> String {
+        lane(store, project, status).id
+    }
+
+    #[test]
+    fn moving_to_another_project_refuses_archived_tasks_and_projects() {
+        let store = store();
+        let from = store.create_project("Management".into()).unwrap();
+        let to = store.create_project("Servers".into()).unwrap();
+        let task = store.create_task(lane(&store, &from, TaskStatus::Todo).id, "Old".into(), false).unwrap();
+        store.archive_task(task.id.clone()).unwrap();
+        assert!(store.move_task_to_project(task.id.clone(), to.id.clone()).is_err());
+        store.restore_task(task.id.clone()).unwrap();
+        store.set_project_archived(to.id.clone(), true).unwrap();
+        assert!(store.move_task_to_project(task.id.clone(), to.id).is_err());
+        let same = store.move_task_to_project(task.id.clone(), from.id).unwrap();
+        assert_eq!(same.number, 1);
+        assert!(store.task_history(task.id).unwrap().iter().all(|change| change.field != "project"));
+    }
+
+    #[test]
+    fn arrivals_list_new_and_moved_in_tasks_with_who_brought_them() {
+        let store = store();
+        let from = store.create_project("Management".into()).unwrap();
+        let to = store.create_project("Servers".into()).unwrap();
+        store.set_actor("Sam");
+        let made_here = store.create_task(lane(&store, &to, TaskStatus::Todo).id, "Made here".into(), false).unwrap();
+        let moved_in = store.create_task(lane(&store, &from, TaskStatus::Todo).id, "Moved in".into(), false).unwrap();
+        let archived = store.create_task(lane(&store, &to, TaskStatus::Todo).id, "Archived".into(), false).unwrap();
+        store.archive_task(archived.id).unwrap();
+        store.set_actor("Ian");
+        store.move_task_to_project(moved_in.id.clone(), to.id.clone()).unwrap();
+
+        let arrivals = store.task_arrivals(to.id.clone(), 0).unwrap();
+
+        assert_eq!(arrivals.len(), 2);
+        assert_eq!(arrivals[&made_here.id].actor, "Sam");
+        assert_eq!(arrivals[&moved_in.id].actor, "Ian");
+        assert!(store.task_arrivals(from.id, 0).unwrap().is_empty());
+        assert!(store.task_arrivals(to.id, db::now_millis() + 60_000).unwrap().is_empty());
     }
 }

@@ -5,8 +5,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, PinKind, Project, TaskChange,
-    TaskItem, TaskLabel, TaskStatus, suggested_key,
+    AgentSession, Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, PinKind, Project, TaskArrival,
+    TaskChange, TaskItem, TaskLabel, TaskStatus, suggested_key,
 };
 
 type Migration = fn(&Connection) -> Result<(), CoreError>;
@@ -417,6 +417,29 @@ pub(crate) fn task_activity(conn: &Connection, project_id: &str) -> Result<HashM
         .query_map([project_id], |row| Ok((row.get(0)?, row.get(1)?)))?
         .collect::<Result<_, _>>()?;
     Ok(activity)
+}
+
+/// Each open task in the project that arrived there (created, or moved in) at `since` or later, by
+/// id: its latest arrival and who made it.
+pub(crate) fn task_arrivals(
+    conn: &Connection,
+    project_id: &str,
+    since: i64,
+) -> Result<HashMap<String, TaskArrival>, CoreError> {
+    let mut arrivals = HashMap::new();
+    let mut statement = conn.prepare_cached(
+        "SELECT c.task_id, c.at, c.actor FROM task_change c JOIN task t ON t.id = c.task_id
+         WHERE t.project_id = ?1 AND t.archived_at IS NULL AND c.field IN ('created', 'project') AND c.at >= ?2
+         ORDER BY c.at, c.seq",
+    )?;
+    let rows = statement.query_map(params![project_id, since], |row| {
+        Ok((row.get::<_, String>(0)?, TaskArrival { at: row.get(1)?, actor: row.get(2)? }))
+    })?;
+    for row in rows {
+        let (id, arrival) = row?;
+        arrivals.insert(id, arrival);
+    }
+    Ok(arrivals)
 }
 
 /// Sidebar pins. One column per kind of item, so deleting the item deletes its pin.

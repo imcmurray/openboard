@@ -74,7 +74,7 @@ fn should_keep_the_known_words_beside_unknown_ones() {
 fn should_store_display_with_one_key_per_field() {
     let stored: Value = serde_json::from_str(&Display::default().to_stored()).expect("JSON");
 
-    assert_eq!(stored.as_object().map(|fields| fields.len()), Some(9));
+    assert_eq!(stored.as_object().map(|fields| fields.len()), Some(10));
     assert_eq!(DISPLAY_KEY, "openboard.display");
 }
 
