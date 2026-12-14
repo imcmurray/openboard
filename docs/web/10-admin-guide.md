@@ -134,6 +134,17 @@ Request paths hold tokens, so nothing logs them:
 
 Read the logs with `docker compose logs openboard` (or `docker compose logs` for both containers).
 
+## Outside connections
+
+Neither the server nor the web page contacts anything outside your network:
+
+- The page loads its script, styles and icons from the server itself. It uses no web fonts, no CDN, and no analytics. Every request goes to the server's own address.
+- The server makes no outgoing connections: no update check, no telemetry, no crash reporting.
+- Caddy with `tls internal` makes its own certificates, so it doesn't contact a certificate authority.
+- Links in notes open only when someone clicks them, and then without a referrer.
+
+Building the image from source fetches the Rust crates and `trunk` from the internet. That happens on the build machine, never at runtime.
+
 ## Where the data is
 
 | What | Where |

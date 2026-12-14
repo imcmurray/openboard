@@ -888,6 +888,7 @@ name = "openboard-web"
 version = "0.1.0"
 dependencies = [
  "console_error_panic_hook",
+ "futures",
  "js-sys",
  "leptos",
  "pulldown-cmark",

@@ -543,7 +543,7 @@ pub fn ModulesSection(folded: RwSignal<bool>) -> impl IntoView {
     let state = expect_context::<State>();
     let counts = Memo::new(move |_| state.tasks.with(|tasks| open_by_module(tasks)));
     view! {
-        <Show when=move || state.modules.with(|modules| !modules.is_empty())>
+        <Show when=move || state.board_loaded() && state.modules.with(|modules| !modules.is_empty())>
             <SidebarSection title="Modules" section="modules" folded=folded>
                 {move || state.modules.get().into_iter().map(|module| {
                     let id = module.id.clone();
@@ -560,7 +560,7 @@ pub fn LabelsSection(folded: RwSignal<bool>) -> impl IntoView {
     let state = expect_context::<State>();
     let counts = Memo::new(move |_| state.tasks.with(|tasks| open_by_label(tasks)));
     view! {
-        <Show when=move || state.labels.with(|labels| !labels.is_empty())>
+        <Show when=move || state.board_loaded() && state.labels.with(|labels| !labels.is_empty())>
             <SidebarSection title="Labels" section="labels" folded=folded>
                 {move || state.labels.get().into_iter().map(|label| {
                     let id = label.id.clone();

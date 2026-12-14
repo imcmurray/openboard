@@ -153,6 +153,12 @@ pub struct State {
     pub lanes: RwSignal<Vec<Lane>>,
     /// The project `lanes`, `labels` and `modules` were last loaded for.
     lanes_of: RwSignal<Option<String>>,
+    /// Each project's board as last fetched, by project id, so a switch draws at once.
+    board_cache: StoredValue<HashMap<String, BoardData>>,
+    /// Goes up whenever the kept boards are forgotten, so a fetch begun before can't put one back.
+    board_generation: StoredValue<u64>,
+    /// Whether `prefetch_boards` is running.
+    prefetching: StoredValue<bool>,
     pub tasks: RwSignal<Vec<Task>>,
     pub labels: RwSignal<Vec<Label>>,
     pub modules: RwSignal<Vec<Module>>,
@@ -230,6 +236,9 @@ impl State {
             project_id: RwSignal::new(None),
             lanes: RwSignal::new(Vec::new()),
             lanes_of: RwSignal::new(None),
+            board_cache: StoredValue::new(HashMap::new()),
+            board_generation: StoredValue::new(0),
+            prefetching: StoredValue::new(false),
             tasks: RwSignal::new(Vec::new()),
             labels: RwSignal::new(Vec::new()),
             modules: RwSignal::new(Vec::new()),
@@ -343,6 +352,11 @@ impl State {
         }
         merged.extend(loaded);
         replace(self.arrivals, merged);
+    }
+
+    /// Whether the lanes, tasks, labels and modules on hand are the current project's (tracked).
+    pub fn board_loaded(&self) -> bool {
+        self.project_id.with(|current| current.is_some() && self.lanes_of.with(|loaded| loaded == current))
     }
 
     pub fn is_admin(&self) -> bool {
@@ -527,7 +541,11 @@ impl State {
             // A name field or drag left over from the other project would hold this reload back.
             self.renaming_lane.set(None);
             replace(self.reordering, None);
-            self.project_id.set(Some(project_id));
+            self.project_id.set(Some(project_id.clone()));
+            // A board kept from earlier shows at once; the reload below brings it up to date.
+            if let Some(board) = self.board_cache.with_value(|cache| cache.get(&project_id).cloned()) {
+                self.show_board(project_id, board);
+            }
         }
         self.reload_board();
     }
@@ -673,21 +691,14 @@ impl State {
             return;
         }
         spawn_local(async move {
-            let arguments = json!({ "project_id": project_id });
-            let loaded = async {
-                Ok::<_, ApiError>((
-                    api::call::<Vec<Lane>>("lanes", arguments.clone()).await?,
-                    api::call::<Vec<Task>>("tasks", arguments.clone()).await?,
-                    api::call::<Vec<Label>>("labels", arguments.clone()).await?,
-                    api::call::<Vec<Module>>("modules", arguments.clone()).await?,
-                    api::call::<Vec<Pin>>("pins", arguments.clone()).await?,
-                    api::call::<HashMap<String, i64>>("task_activity", arguments).await?,
-                    api::call::<HashMap<String, cues::Arrival>>("task_arrivals", arrivals_arguments(&project_id))
-                        .await?,
-                ))
-            };
-            match loaded.await {
-                Ok((lanes, tasks, labels, modules, pins, activity, arrivals)) => {
+            let generation = state.board_generation.get_value();
+            match fetch_board(&project_id).await {
+                Ok(board) => {
+                    if state.board_generation.get_value() == generation {
+                        state.board_cache.update_value(|cache| {
+                            cache.insert(project_id.clone(), board.clone());
+                        });
+                    }
                     if state.project_id.get_untracked().as_deref() != Some(project_id.as_str()) {
                         return;
                     }
@@ -697,32 +708,78 @@ impl State {
                         state.reload_board();
                         return;
                     }
-                    let scope_gone = state.scope.with_untracked(|scope| match scope {
-                        Some(Scope::Module(id)) => !modules.iter().any(|module| &module.id == id),
-                        Some(Scope::Label(id)) => !labels.iter().any(|label| &label.id == id),
-                        None => false,
-                    });
-                    if scope_gone {
-                        state.scope.set(None);
-                    }
-                    let mut filters = state.filters.get_untracked();
-                    if filters.retain_labels(&labels) {
-                        state.filters.set(filters);
-                    }
-                    state.merge_activity(activity);
-                    let ids: Vec<String> = tasks.iter().map(|task| task.data.id.clone()).collect();
-                    state.merge_arrivals(&ids, arrivals);
-                    replace(state.pins, pins);
-                    replace(state.lanes, lanes);
-                    replace(state.tasks, tasks);
-                    replace(state.labels, labels);
-                    replace(state.modules, modules);
-                    replace(state.lanes_of, Some(project_id));
-                    state.revision.update(|revision| *revision += 1);
+                    state.show_board(project_id, board);
+                    state.prefetch_boards();
                 }
                 Err(error) => state.report(error),
             }
         });
+    }
+
+    /// Puts a project's board (fresh, or kept from earlier) on the page.
+    fn show_board(&self, project_id: String, board: BoardData) {
+        let state = *self;
+        let BoardData { lanes, tasks, labels, modules, pins, activity, arrivals } = board;
+        let scope_gone = state.scope.with_untracked(|scope| match scope {
+            Some(Scope::Module(id)) => !modules.iter().any(|module| &module.id == id),
+            Some(Scope::Label(id)) => !labels.iter().any(|label| &label.id == id),
+            None => false,
+        });
+        if scope_gone {
+            state.scope.set(None);
+        }
+        let mut filters = state.filters.get_untracked();
+        if filters.retain_labels(&labels) {
+            state.filters.set(filters);
+        }
+        state.merge_activity(activity);
+        let ids: Vec<String> = tasks.iter().map(|task| task.data.id.clone()).collect();
+        state.merge_arrivals(&ids, arrivals);
+        replace(state.pins, pins);
+        replace(state.lanes, lanes);
+        replace(state.tasks, tasks);
+        replace(state.labels, labels);
+        replace(state.modules, modules);
+        replace(state.lanes_of, Some(project_id));
+        state.revision.update(|revision| *revision += 1);
+    }
+
+    /// Fetches, one at a time and in the background, the boards of the projects not kept yet, so
+    /// switching to one draws it at once.
+    fn prefetch_boards(&self) {
+        let state = *self;
+        if state.prefetching.get_value() {
+            return;
+        }
+        let missing: Vec<String> = state.projects.with_untracked(|projects| {
+            state.board_cache.with_value(|cache| {
+                projects.iter().map(|project| project.id.clone()).filter(|id| !cache.contains_key(id)).collect()
+            })
+        });
+        if missing.is_empty() {
+            return;
+        }
+        state.prefetching.set_value(true);
+        let generation = state.board_generation.get_value();
+        spawn_local(async move {
+            for project_id in missing {
+                let Ok(board) = fetch_board(&project_id).await else { continue };
+                // A change while this was loading makes what it fetched out of date.
+                if state.board_generation.get_value() != generation {
+                    break;
+                }
+                state.board_cache.update_value(|cache| {
+                    cache.insert(project_id, board);
+                });
+            }
+            state.prefetching.set_value(false);
+        });
+    }
+
+    /// Forgets the boards kept for switching: the store changed, so they may be out of date.
+    fn forget_boards(&self) {
+        self.board_generation.update_value(|generation| *generation += 1);
+        self.board_cache.update_value(HashMap::clear);
     }
 
     /// Loads every project's tasks and labels, for My work and Team.
@@ -769,6 +826,8 @@ impl State {
 
     /// Reloads what the open page shows.
     fn refresh(&self) {
+        // A change can touch other projects too (Move to Project), so the kept boards go.
+        self.forget_boards();
         self.reload_board();
         if self.page.get_untracked() != Page::Project {
             self.reload_all_tasks();
@@ -808,10 +867,62 @@ impl State {
             let previous = state.data_version.get_untracked();
             state.data_version.set(Some(version));
             if previous.is_some_and(|previous| previous != version) {
+                state.forget_boards();
                 state.reload_projects();
             }
         });
     }
+}
+
+/// Covers the page while a project's board loads, so the previous project's lanes never show under
+/// the new name. Fades in only after a moment (`style.css`), so a quick load shows nothing.
+#[component]
+fn ProjectLoading() -> impl IntoView {
+    let state = expect_context::<State>();
+    move || {
+        let loading = state.me.with(Option::is_some)
+            && state.page.get() == Page::Project
+            && state.project_id.with(Option::is_some)
+            && !state.board_loaded();
+        loading.then(|| {
+            let name = state.project().map(|project| project.name).unwrap_or_default();
+            view! {
+                <div class="page-loading" role="status" aria-live="polite">
+                    <div class="loading-card">
+                        <span class="spinner" aria-hidden="true"></span>
+                        <span>{format!("Loading {name}…")}</span>
+                    </div>
+                </div>
+            }
+        })
+    }
+}
+
+/// What a project's board needs.
+#[derive(Clone)]
+struct BoardData {
+    lanes: Vec<Lane>,
+    tasks: Vec<Task>,
+    labels: Vec<Label>,
+    modules: Vec<Module>,
+    pins: Vec<Pin>,
+    activity: HashMap<String, i64>,
+    arrivals: HashMap<String, cues::Arrival>,
+}
+
+/// Fetches a project's board, its calls all at once.
+async fn fetch_board(project_id: &str) -> Result<BoardData, ApiError> {
+    let arguments = json!({ "project_id": project_id });
+    let (lanes, tasks, labels, modules, pins, activity, arrivals) = futures::try_join!(
+        api::call::<Vec<Lane>>("lanes", arguments.clone()),
+        api::call::<Vec<Task>>("tasks", arguments.clone()),
+        api::call::<Vec<Label>>("labels", arguments.clone()),
+        api::call::<Vec<Module>>("modules", arguments.clone()),
+        api::call::<Vec<Pin>>("pins", arguments.clone()),
+        api::call::<HashMap<String, i64>>("task_activity", arguments.clone()),
+        api::call::<HashMap<String, cues::Arrival>>("task_arrivals", arrivals_arguments(project_id)),
+    )?;
+    Ok(BoardData { lanes, tasks, labels, modules, pins, activity, arrivals })
 }
 
 /// Now, rounded down to the minute (ms since 1970).
@@ -1090,6 +1201,7 @@ pub fn App() -> impl IntoView {
                         Tab::Archived => view! { <planning::ArchivedPage /> }.into_any(),
                     },
                 }}
+                <ProjectLoading />
             </main>
             <Show when=move || state.selected.get().is_some()>
                 <panel::TaskPanel />

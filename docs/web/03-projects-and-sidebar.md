@@ -162,6 +162,8 @@ When you switch:
 
 - The project opens on the same tab you were on (Overview, Board, Modules or Labels). From Archived Items it opens the Board.
 - On a project page, the new project slides in from the side it sits on in the space bar. The slide is skipped if your system asks for reduced motion.
+- The board shows at once. After the first board loads, the page fetches the other projects' boards in the background and keeps them, so switching draws from that copy and then brings it up to date. When anyone changes anything, the kept copies are dropped and fetched again, so a switch never shows stale cards for long.
+- If a board isn't ready yet, the page is blank under its header until it is. When that takes more than a moment, a **Loading** *project***…** card shows in the middle. The previous project's lanes never show under the new name.
 - The text **Filter** is cleared. That project's **Filters** and module or label filter come back as you last left them in this tab. **Mine** and the Board/List choice stay as they are.
 - Any open menu, dialog or name field closes, and an open work item closes.
 
