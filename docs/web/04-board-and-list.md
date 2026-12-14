@@ -1,0 +1,280 @@
+# Board and List
+
+The **Board** tab of a project shows its work items as cards in lanes. The same items can also be shown as a **List**, grouped by lane. This page covers both views, the lanes, the cards, and the header tools that narrow what you see.
+
+To open the Board tab, pick a project in the sidebar and choose **Board** under its name, press `2` on a project page, or go to the address `#KEY` (for example `https://openboard.example/u/<your-token>/#OB`). See [Projects and the sidebar](03-projects-and-sidebar.md) and [Project pages](06-project-pages.md) for the other tabs.
+
+![The OpenBoard App board in the light look: Backlog, To Do, In Progress and Review lanes of cards, with the Filter box, Mine, Filters, Display, Board/List, New Work Item and Search in the header](img/board-light.webp)
+
+## The header tools
+
+These controls show in the page header only while the Board tab is open:
+
+| Control | What it does |
+|---|---|
+| **Filter** box | Shows only items whose ID or title contains every word you type. See [Text filter](#text-filter). |
+| **Mine** | Shows only items assigned to you. Highlighted while on. |
+| **Filters** | Opens the Filters menu (type, priority, labels, module). A number badge shows how many filters are on. |
+| **Display** | Opens the Display menu (what cards show, Backlog lane, density, how far back Done lanes go). |
+| **Board** / **List** | Switches between the two views. |
+
+**New Work Item** and **Search** (`Ctrl K`) are in the header on every page. See [Work items](05-work-items.md) and [Search, commands and shortcuts](07-search-commands-shortcuts.md).
+
+On a phone-sized screen (600 px wide or less) the **New Work Item** button shows only its **+** icon.
+
+## Lanes
+
+Every project has one **Backlog** lane and any number of board lanes. The Backlog always comes first. Each board lane *counts as* one of three statuses: **To Do**, **In Progress**, or **Done**. A work item's status is always the status of the lane it sits in, so moving an item to another lane changes its status.
+
+A lane can have any name. For example, the sample project has a **Review** lane that counts as In Progress.
+
+### The lane header
+
+Each lane header shows, from left to right:
+
+- The status icon: a dashed circle for Backlog, an empty circle for To Do, a half-filled circle for In Progress, and a filled circle with a check for Done.
+- The lane name.
+- The number of cards in the lane, after the filters are applied.
+- **+** (button name **Add a task to** *lane name*): opens the quick-add field at the top of the lane. Everyone sees it.
+- **…** (**Lane options**): opens the lane menu. Only admins see it.
+
+Admins can also right-click the lane header to open the same menu. For members, right-clicking the header shows the browser's own menu.
+
+![A member's view of the board in the dark look: lane headers have the + button but no … lane options button](img/member-board-dark.webp)
+
+### The lane menu (admins)
+
+![The Lane options menu for the To Do lane: Rename…, Counts As with To Do, In Progress and Done, Move Left, Move Right, and Delete Lane…](img/lane-menu.webp)
+
+| Item | What it does |
+|---|---|
+| **Rename…** | Turns the lane name into a text field with the name selected. Press `Enter` to save. `Escape`, or clicking away, cancels. A blank name, or the same name, saves nothing. |
+| **Counts As** | Choose **To Do**, **In Progress**, or **Done**. The current choice is checked. The note under it reads: "Tasks in this lane count as this status in progress, Home, and completion dates." Not shown for the Backlog. |
+| **Move Left** / **Move Right** | Moves the lane one place among the board lanes. Dimmed at either end. The Backlog never moves, so both are always dimmed on it. |
+| **Delete Lane…** | Opens a confirmation. Not shown for the Backlog. |
+
+What changing **Counts As** does:
+
+- Every item in the lane takes the new status at once.
+- Items that become Done get today's completion time. Items that stop being Done lose their completion time.
+- Items that become Done also end any agent claim on them. See [Agent claims](05-work-items.md#agent-claims).
+- The change is not written to each item's History.
+
+The menu keyboard: `↑` and `↓` move through the items, `Home` and `End` jump to the first and last, `→` opens a submenu and `←` goes back, `Enter` or `Space` chooses, and `Escape` or `Tab` closes the menu. A menu also closes when you click outside it or resize the window.
+
+### Deleting a lane (admins)
+
+**Delete Lane…** opens a dialog titled, for example, **Delete the “Review” lane?** with one field:
+
+- **Move its tasks to**: every other lane of the project, Backlog first. It starts on the board lane to the left of the one you delete. If there is none, it starts on the lane to the right. If there are no other board lanes, it starts on the Backlog.
+
+Choose **Delete Lane** to confirm, or **Cancel**. The lane's items go to the end of the lane you chose and take its status. Each moved item's History gets a **Status** entry, for example "Status: Review → In Progress". The Backlog can't be deleted.
+
+### Adding a lane (admins)
+
+Admins see a round **+** button (**Add lane**) after the last lane.
+
+1. Choose **Add lane**. A **Lane name** field opens.
+2. Type the name and press `Enter`.
+
+`Escape`, or clicking away, cancels. The new lane counts as **To Do**. It goes in front of the first Done lane, so Done lanes stay at the end. Use the lane menu to rename it, change what it counts as, or move it.
+
+## Quick add
+
+Use quick add to create an item from just a title.
+
+1. Choose the lane header's **+** to add at the top of the lane, or **+ Add item** at the bottom of the lane to add at the bottom.
+2. Type the title (the field says "Title, then Enter") and press `Enter`.
+
+The item is created in that lane, and the field stays open and empty so you can type the next one. Press `Enter` on an empty field, press `Escape`, or click away to close it. A lane has only one quick-add field open at a time.
+
+A quick-added item has type **Task**, no priority, no labels, no module, nobody assigned, and the lane's status. To set more fields as you create an item, use the [New Work Item form](05-work-items.md#the-new-work-item-form).
+
+Members and admins can both quick add.
+
+
+## Cards
+
+A card shows one work item. Click it, or focus it and press `Enter`, to open the item in the task panel. See [The task panel](05-work-items.md#the-task-panel).
+
+### What a card shows
+
+**Top row, left:**
+
+- The **type icon** (Task, Bug, Feature, or Improvement). Hover it to see the type's name.
+- The **ID**, such as `OB-12`: the project key, a dash, and the item's number. IDs never change.
+
+**Top row, right:**
+
+- The **priority icon**: three bars, with one, two, or three filled for Low, Medium, and High. No priority shows three empty bars. Urgent shows a red square with "!".
+- The **assignee**: a circle with the person's initials (the first letters of the first and last words of their name). Hover it to see the full name. Nothing shows when nobody is assigned.
+
+**Middle:** the title.
+
+**Chips row**, in this order:
+
+| Chip | When it shows |
+|---|---|
+| Module | The item is in a module. Shows a four-squares icon and the module name. |
+| Labels | One colored chip per label. Three or more labels collapse into one chip, such as **3 labels**. Hover it to see the names. |
+| Due date | The item has a due date. **Due 2026-12-20** normally. **Due today** on the day it's due. **Overdue 2026-12-10**, in red, when the date has passed. |
+| Stale | The item is In Progress and nothing has changed on it for 5 days or more. Shows **stale 6 d**. Hover it for "No change for 6 days". |
+| Agent | An AI agent holds the item. Shows the agent name and its session, such as **claude · working** or **claude · blocked**. See [Agent claims](05-work-items.md#agent-claims). |
+
+When the cues apply:
+
+- **Overdue** and **Due today** apply to items that are not Done, Backlog included. On a Done item the due date shows plain. "Today" is your browser's local date.
+- **Stale** counts from the item's latest History entry, or from when it was created. Reordering an item within its lane doesn't count as a change. The stale chip appears a moment after the board loads, once the change times arrive.
+
+You can hide the ID, priority, due date, labels, module, and assignee with the [Display menu](#display-menu). The stale and agent chips always show.
+
+### Dragging cards
+
+Drag a card to move it to another lane or to another place in its lane.
+
+- As you drag, a dashed gap opens where the card will land. Over the top half of a card, the gap opens above it. Over the bottom half, below it. Over the rest of a lane, at the end of the lane.
+- When you let go, the card moves at once and glides into its place. The server then saves the move. If the move is refused, an error appears and the board puts the card back.
+- Moving to another lane changes the item's status and adds a **Status** entry to its History, such as "Status: To Do → In Progress". Moving into a Done lane sets the completion time and ends any agent claim. Reordering within a lane adds no History entry.
+- The board doesn't reload while you drag, so a teammate's change waits until you drop.
+- With the system's reduced-motion setting on, cards move without gliding.
+
+Members and admins can both drag cards. Cards move only between lanes of the same project.
+
+If dragging isn't practical (for example on a touch screen or from the keyboard), change the lane with the card menu's **Status** submenu, the task panel's **Lane** field, or the `]` and `[` keys. See [Work items](05-work-items.md#moving-an-item-between-lanes).
+
+### The card menu
+
+Right-click a card, or focus it and press `Shift+F10` or the `ContextMenu` key, to open its menu. The same menu opens on rows in the List view.
+
+![The card menu: Open, Pin to Sidebar, Status, Priority, Type, Labels, Assign to me, Assignee, Copy ID, Archive and Delete…](img/card-menu.webp)
+
+| Item | Who sees it | What it does |
+|---|---|---|
+| **Open** | Everyone | Opens the item in the task panel. |
+| **Pin to Sidebar** / **Unpin from Sidebar** | Admins | Pins the item to the project's sidebar for the whole team, or removes the pin. |
+| **Status** ▸ | Everyone | Lists every lane, Backlog first, with its status icon. The current lane is checked. Choosing another lane moves the item to the top of that lane. |
+| **Priority** ▸ | Everyone | **None**, **Low**, **Medium**, **High**, **Urgent**. |
+| **Type** ▸ | Everyone | **Task**, **Bug**, **Feature**, **Improvement**. |
+| **Labels** ▸ | Everyone, when the project has labels | A checkbox per label. Each choice adds or removes that label. |
+| **Assign to me** | Everyone, unless the item is already yours | Assigns the item to you. |
+| **Assignee** ▸ | Everyone | **Nobody**, then everyone on the team. If the item's assignee is no longer on the team, that name is listed too. |
+| **Copy ID** | Everyone | Copies the ID, such as `OB-12`. A message says "Copied OB-12". If the browser has no clipboard access, it says "Couldn't copy OB-12". Browsers allow copying only on pages served over HTTPS. |
+| **Archive** | Everyone | Archives the item at once, with no confirmation. It leaves the board, and the panel closes if it showed that item. See [Archive, restore and delete](05-work-items.md#archive-restore-and-delete). |
+| **Delete…** | Admins | Asks "Delete OB-12 for good? This can't be undone." Choose **Delete** to delete, or **Cancel**. |
+
+The menu's title, for screen readers, is "Actions for OB-12". It uses the same keyboard as the lane menu. The menu doesn't open while a card is being dragged.
+
+## List view
+
+Choose **List** in the header, or run **Show as List** from the `Ctrl K` palette, to see the items as rows.
+
+![The List view: rows grouped under Backlog, To Do, In Progress and Review headings, each row showing type, ID, title, priority, assignee and chips](img/list.webp)
+
+- Rows are grouped by lane, in board order. Each group heading shows the status icon, the lane name, and the number of rows.
+- Lanes with no matching items are left out. If nothing matches at all, the page says "No work items match."
+- Each row shows the same parts as a card. The Display menu applies to rows too.
+- Click a row, or focus it and press `Enter` or `Space`, to open the item. Right-click, `Shift+F10`, or the `ContextMenu` key opens the [card menu](#the-card-menu).
+- Rows can't be dragged. Use the card menu's **Status** submenu or the task panel to change the lane.
+- On screens 600 px wide or less, each row stacks its parts on three lines.
+
+The **Filter** box, **Mine**, **Filters**, and the Done window of **Display** all apply to the List. The List doesn't show the "older hidden" note that the board shows under a Done lane.
+
+The choice of Board or List isn't saved. It stays as you switch projects, and returns to **Board** when you reload the page. Commands **Show as Board** and **Show as List** are also in the `Ctrl K` palette.
+
+## Narrowing what you see
+
+The text filter, **Mine**, the **Filters** menu, and a module or label chosen in the sidebar all apply together: an item shows only if it passes every one of them. They change only what you see, never the items.
+
+### Text filter
+
+Type in the **Filter** box to show only items whose ID or title contains every word you type, in any order, ignoring case. For example, `ob-12` finds OB-12, and `drag lanes` finds "Drag lanes to reorder them". The filter doesn't search notes. To search notes and every project, use `Ctrl K` (see [Search, commands and shortcuts](07-search-commands-shortcuts.md)).
+
+The text filter is cleared when you switch to another project. It isn't saved.
+
+### Mine
+
+Choose **Mine** to show only items assigned to you (by your name on the team). Choose it again to turn it off. **Mine** stays on as you switch projects and turns off when you reload the page.
+
+### Filters menu
+
+![The Filters menu: Type checkboxes, Priority checkboxes, and Labels and Module submenus](img/filters-menu.webp)
+
+| Section | Choices |
+|---|---|
+| **Type** | **Task**, **Bug**, **Feature**, **Improvement** |
+| **Priority** | **None**, **Low**, **Medium**, **High**, **Urgent** |
+| **Labels** ▸ | A checkbox per label of the project. Shown only when the project has labels. |
+| **Module** ▸ | **Any**, then one choice per module. Shown only when the project has modules. |
+
+How the choices combine:
+
+- Within one section, an item needs to match any of the choices. Checking **Bug** and **Feature** shows bugs and features.
+- Across sections, an item must match each section in use. Checking **Bug** and **High** shows only high-priority bugs.
+- An item with labels passes the Labels section if it has any of the checked labels.
+- **Module** picks one module, or **Any**. It is the same setting as choosing a module in the sidebar. Choosing a module here replaces a module or label chosen in the sidebar, and choosing **Any** clears it.
+
+What the header shows while filters are on:
+
+- The **Filters** button gets a badge with the number of Type, Priority, and Labels sections in use, plus one if a module or label is chosen.
+- A chip for each section in use, such as **Type: Bug, Feature**, **Priority: High**, or **Labels: Design, Docs**. Its **×** button clears that section (**Clear type filter**, **Clear priority filter**, **Clear labels filter**).
+- A chip for the chosen module or label, such as **Module: Board** or **Label: Rust**, with an **×** (**Clear module filter** or **Clear label filter**).
+- **Clear all**, once two or more filters are on (counted as the badge counts them). It clears the Filters sections and the module or label.
+
+![The board with a Priority: High chip and a badge of 1 on the Filters button](img/filters-active.webp)
+
+Where filters are kept:
+
+- Filters and the chosen module or label are kept per project, in this browser tab only (the browser's session storage). Each project remembers its own. They survive a reload of the tab and are lost when you close the tab. Other people never see your filters.
+- If a label you filter by is deleted, it drops out of the filter. If the chosen module or label is deleted, that choice is cleared.
+
+### Display menu
+
+![The Display menu: Show on cards checkboxes, the Backlog toggle, Density and Done lanes show](img/display-menu.webp)
+
+| Section | Choices | Default |
+|---|---|---|
+| **Show on cards** | **ID**, **Priority**, **Due date**, **Labels**, **Module**, **Assignee**. Each is a checkbox. | All on |
+| (no heading) | **Backlog**: shows or hides the Backlog lane. | On |
+| **Density** | **Comfortable** or **Compact**. Compact uses smaller gaps, padding, and chips. | Comfortable |
+| **Done lanes show** | **All**, **Last 7 days**, or **Last 30 days**. | All |
+
+Notes:
+
+- Turning off **ID** hides the ID text. The type icon stays.
+- With **Last 7 days** or **Last 30 days**, a Done lane shows only items completed within that many days before now. Items without a completion time always show. Under the lane, a note such as "3 older hidden · last 7 days shown" counts the hidden ones. The lane header count includes only the items shown.
+- Turning off **Backlog** hides the Backlog in both Board and List.
+
+Display choices apply to the Board and List of every project. They don't change My work or Team. They are saved in this browser (local storage) and stay after you close it. They are yours alone, and a different browser or computer has its own.
+
+## Changes from others
+
+The page checks the server every 1.5 seconds. When someone else changes anything, the board reloads and shows it. The board waits to reload while you drag a card or rename a lane, and while cards are gliding into place.
+
+When a change you make is refused (for example, an action only admins may take), a message appears at the bottom of the page for about 6 seconds. Choose **×** (**Dismiss**) to close it sooner. The board then reloads, which undoes anything it showed early, such as a moved card. See [FAQ and troubleshooting](11-faq-troubleshooting.md).
+
+## On phones and narrow windows
+
+At 900 px wide or less:
+
+- The sidebar moves to a strip above the page. See [Projects and the sidebar](03-projects-and-sidebar.md).
+- Lanes keep their width, and the board scrolls sideways.
+- The lane **+** and **…** buttons get larger touch targets.
+- The task panel opens over the page from the right, up to 440 px wide.
+- The **Filter** box is narrower.
+
+At 600 px wide or less, List rows stack, and **New Work Item** shows only its icon.
+
+![The board on a phone, 400 px wide, with the sidebar strip on top and one lane in view](img/phone-board.webp)
+
+## Who can do what
+
+| Action | Member | Admin |
+|---|---|---|
+| Quick add, drag cards, use the card menu's Open, Status, Priority, Type, Labels, Assign, Copy ID, Archive | Yes | Yes |
+| Text filter, Mine, Filters, Display, Board/List | Yes | Yes |
+| Lane menu (rename, Counts As, move, delete) | No | Yes |
+| Add lane | No | Yes |
+| Pin to Sidebar / Unpin from Sidebar | No | Yes |
+| Delete an item | No | Yes |
+
+The full list is in [Roles and permissions](09-roles-and-permissions.md).

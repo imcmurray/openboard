@@ -1,0 +1,295 @@
+# Work items
+
+A work item is one piece of work: a task, bug, feature, or improvement. This page covers creating items, the task panel where you read and edit them, notes, labels, assignees, archiving and deleting, History, and agent claims.
+
+For the board, lanes, and cards, see [Board and List](04-board-and-list.md).
+
+## What a work item has
+
+| Field | Values | Default for a new item |
+|---|---|---|
+| ID | Project key, dash, number, such as `OB-12`. Given when the item is created. Never changes. | Next number in the project |
+| Title | Any text. Can't be blank. Spaces at the start and end are removed. | (required) |
+| Notes | Markdown text. See [Notes](#notes). | Empty |
+| Lane | Any lane of the item's project. The item's status is the lane's status: Backlog, To Do, In Progress, or Done. | First To Do lane |
+| Type | Task, Bug, Feature, Improvement | Task |
+| Priority | None, Low, Medium, High, Urgent | None |
+| Due date | A date, or none | None |
+| Module | One module of the item's project, or none | None |
+| Labels | Any number of the project's labels | None |
+| Assignee | One person on the team, or nobody | Nobody |
+
+An item belongs to one project for its whole life. Labels and modules must come from the item's own project.
+
+## Creating items
+
+There are two ways to create an item:
+
+- **Quick add** on the board: just a title, straight into a lane. See [Quick add](04-board-and-list.md#quick-add).
+- The **New Work Item** form: every field at once, in any project.
+
+### The New Work Item form
+
+Open it in any of these ways:
+
+- Choose **New Work Item** in the page header (on phones, the **+** button).
+- Press `N` (when you aren't typing in a field).
+- Press `Ctrl K` and run **New Work Item…**.
+
+The form isn't offered when there are no projects. Opening it again while it's open keeps what you typed.
+
+![The New Work Item form filled in: Title, Notes, Project, Status, Type, Priority, Due date, Module, Assignee, Labels checkboxes, Create more, Cancel and Create](img/new-item.webp)
+
+| Field | What it holds | Starts as |
+|---|---|---|
+| **Title** | The item's title. | Empty. The cursor starts here. |
+| **Notes** | Markdown notes ("Notes, in Markdown"). | Empty |
+| **Project** | Every project. | The project you're viewing, if you're on a project page. Otherwise the first project in the list. |
+| **Status** | The chosen project's lanes, in board order (Backlog first). | The project's first To Do lane, or its first lane if it has no To Do lane. |
+| **Type** | Task, Bug, Feature, Improvement. | Task |
+| **Priority** | None, Low, Medium, High, Urgent. | None |
+| **Due date** | A date picker. | Empty |
+| **Module** | **None** and the chosen project's modules. | The module the board is narrowed to, if you're on a project page with a module chosen. Otherwise **None**. |
+| **Assignee** | **Nobody** and everyone on the team. | Nobody |
+| **Labels** | A checkbox per label of the chosen project, or "No labels in this project." | None checked |
+
+When you change **Project**, the form loads that project's lanes, labels, and modules. Status moves to the new project's default lane, and labels and a module the new project doesn't have are unchecked. **Create** stays dimmed until they load.
+
+To create the item:
+
+1. Type a title.
+2. Set any other fields.
+3. Choose **Create**, press `Enter` in the Title field, or press `Ctrl+Enter` (`Cmd+Enter` on a Mac) anywhere in the form.
+
+**Create** is dimmed while the title is blank, while the chosen project's lanes are loading, while the project has no lanes, and while an item is being created.
+
+What happens next:
+
+- The item goes at the bottom of the chosen lane.
+- Without **Create more**, the form closes and the new item opens in the task panel. If you're on a project page and created the item in another project, that project opens.
+- With **Create more** checked, the form stays open. Title, Notes, and Due date are cleared; every other field keeps its value. A line next to the buttons says, for example, "Created OB-16". The cursor goes back to Title.
+
+To close the form without creating anything, choose **Cancel**, press `Escape`, or click outside the form. What you typed is lost.
+
+If creating fails, the server's message shows in the form. If the item was created but a later step failed (for example, setting labels), the message reads "Created OB-16, but …" followed by the reason. The item exists; set the remaining fields in the task panel.
+
+## The task panel
+
+Click a card or a List row to open the item in the task panel on the right. You can also open an item from Home, My work, Team, the sidebar's pins, or the `Ctrl K` palette. On screens 900 px wide or less, the panel opens over the page from the right.
+
+![OB-12 open in the task panel on the Details tab: Assignee, Lane, Priority, Type, Due with an Overdue cue, Module, label toggles, and Markdown notes with a heading, checklist, quote, code block and link](img/board-panel.webp)
+
+The panel header shows the item's ID, the **Details** and **History** tabs, and **×** (**Close**). To close the panel, choose **×** or press `Escape`.
+
+If the item is archived or deleted while it's open (by you or a teammate), the panel says "This item is no longer on the board."
+
+### Details
+
+Each field saves as soon as you change it. There is no Save button, except for notes.
+
+| Field | How to change it |
+|---|---|
+| Title | The large field at the top. Type, then press `Enter` or click elsewhere to save. A blank title isn't saved. Press `R` with the item open to jump here with the title selected. |
+| **Assignee** | Pick **Nobody** or a teammate. If the current assignee is no longer on the team, their name is still listed. **Assign to me** shows when the item isn't yours. |
+| **Lane** | Pick any lane of the project. The item moves to the bottom of that lane and takes its status. |
+| **Priority** | **None**, **Low**, **Medium**, **High**, **Urgent**. |
+| **Type** | **Task**, **Bug**, **Feature**, **Improvement**. |
+| **Due** | Pick a date, or clear the field to remove the due date. Next to it, **Overdue** shows in red when the date has passed and **Due today** on the day, unless the item is Done. |
+| **Module** | **None** or one of the project's modules. |
+| Labels | Every label of the project as a chip. Click a chip to add or remove that label; labels on the item are highlighted. If the project has none, it says "No labels in this project." |
+| **Notes** | See [Notes](#notes). |
+
+The footer shows **Created** and the date the item was created (in your browser's time zone), and the **Archive** button.
+
+### Moving an item between lanes
+
+You can move the open item in several ways:
+
+| Way | Where it lands |
+|---|---|
+| The panel's **Lane** field | Bottom of the chosen lane |
+| `]` (next lane) or `[` (previous lane), in board order | Top of that lane. Nothing happens at either end. |
+| `Ctrl+Enter` (`Cmd+Enter` on a Mac): mark Done | Top of the project's first Done lane. Does nothing if the item is already Done. Works even while you're typing in a panel field. |
+| The card menu's **Status** submenu | Top of the chosen lane |
+| Dragging the card | Where you drop it |
+| `Ctrl K` commands such as **Move OB-12 to Review** or **Mark OB-12 as Done** | Top of that lane |
+
+Every move to another lane adds a **Status** entry to History. Moving into a Done lane records the completion time and ends any [agent claim](#agent-claims). Moving out of Done clears the completion time.
+
+The single-key shortcuts (`R`, `]`, `[`) work only when you aren't typing in a field and no menu or dialog is open. See [Search, commands and shortcuts](07-search-commands-shortcuts.md) for every shortcut and the item commands in the `Ctrl K` palette.
+
+## Notes
+
+Notes are written in Markdown and shown formatted.
+
+To edit them:
+
+1. In the **Notes** section of the panel, choose **Edit**. The notes turn into a text box.
+2. Change the text.
+3. Choose **Save**, or **Cancel** to throw away your changes.
+
+**Save** writes the notes only if they changed. Until you save, nobody else sees your edit.
+
+Your draft stays while the editor is open. Changing another field of the item, a teammate's change arriving, or switching to **History** and back doesn't touch it. `Escape` in the notes only leaves the editor field; the panel and the draft stay.
+
+Your unsaved notes are lost only if you choose **Cancel**, close the panel (**×**, or `Escape` with the cursor outside any field), or open another item.
+
+An item without notes shows "No notes."
+
+### Markdown you can use
+
+| You type | You get |
+|---|---|
+| `## Heading` (one to six `#`) | A heading |
+| `**bold**`, `*italic*`, `~~strike~~` | **bold**, *italic*, ~~strike~~ |
+| `- item` or `1. item` | A bulleted or numbered list |
+| `- [ ] to do` and `- [x] done` | A checklist. The boxes show checked or unchecked but can't be ticked in the view; edit the text to change them. |
+| `> quote` | A block quote |
+| `` `code` `` | Inline code |
+| A block fenced with three backticks | A code block (no syntax colors) |
+| Rows of cells separated by `\|`, with a `---` line under the header row | A table |
+| `---` on its own line | A horizontal rule |
+| `[text](https://example.com/page)` or `<https://example.com/page>` | A link |
+
+A bare web address without `[text](…)` or `<…>` stays plain text.
+
+### Safety rules for notes
+
+Anyone on the team can write notes, so the page shows them safely:
+
+- **Raw HTML shows as text.** A `<script>` tag or any other HTML in a note appears as the characters you typed. It never runs.
+- **Links go only to safe places:** `http:`, `https:`, and `mailto:` addresses, and relative or in-page links (such as `#steps`). A link to anything else, such as `javascript:` or `data:`, goes nowhere (`#`).
+- **Images become links.** `![diagram](https://example.com/d.png)` shows as a link named "diagram". The picture isn't loaded, so opening an item never contacts another site.
+
+## Labels
+
+Labels are colored tags defined per project. An item can have any number of its project's labels.
+
+To add or remove labels:
+
+- In the task panel, click a label chip to turn it on or off.
+- In the card menu, open **Labels** and check or uncheck one.
+- In the New Work Item form, check the boxes under **Labels**.
+
+Each change adds a **Labels** entry to History, listing the labels before and after, in alphabetical order.
+
+Admins create, rename, recolor, and delete labels in **Project Settings…**. Deleting a label removes it from every item. See [Look and themes](08-look-and-themes.md) and the Labels page in [Project pages](06-project-pages.md).
+
+## Assignee
+
+An item is assigned to one person on the team, or to nobody.
+
+To assign an item:
+
+- In the task panel, pick a name under **Assignee**, or choose **Assign to me**.
+- In the card menu, choose **Assign to me**, or a name under **Assignee**.
+- On the Team page, drag a row onto a teammate's card. See [Home, My work and Team](02-home-my-work-team.md).
+- In the New Work Item form, pick a name under **Assignee**.
+- In the `Ctrl K` palette, run **Assign OB-12 to** *name* or **Unassign OB-12**.
+
+The server accepts only names on the team. Anything else is refused with a message such as "'Pat' is not on the team. Pick one of: Ian, Sam Lee, Alex Kim." Each change adds an **Assignee** entry to History.
+
+If someone leaves the team, items assigned to them keep their name until you change it. The name still appears in the Assignee choices for those items.
+
+Members and admins can both assign items to anyone on the team.
+
+## Archive, restore and delete
+
+### Archive
+
+Archiving hides an item from the board, List, search, Home, My work, and Team without deleting it.
+
+- In the task panel, choose **Archive** in the footer.
+- In the card menu, choose **Archive**.
+- In the `Ctrl K` palette, run **Archive OB-12**.
+
+There is no confirmation. The panel closes. Archiving also:
+
+- removes the item's pin from the sidebar, if it had one;
+- ends any [agent claim](#agent-claims) on it;
+- adds an **Archived** entry to its History.
+
+Members and admins can both archive.
+
+### Restore
+
+Archived items are listed on the project's **Archived Items** page (project options menu **…** › **Archived Items**, or press `G` then `A`). Choose **Restore** on a row to put the item back in the lane it left, with a **Restored** entry in its History. Members and admins can both restore. See [Project pages](06-project-pages.md).
+
+### Delete (admins)
+
+Deleting removes an item and its History for good. It can't be undone. Prefer archiving.
+
+Admins can delete:
+
+- from the card menu: **Delete…**, then **Delete** in the dialog "Delete OB-12 for good? This can't be undone.";
+- from the `Ctrl K` palette: **Delete OB-12…**;
+- from the Archived Items page: **Delete…**, then **Delete Task** in the dialog that asks **Delete “*title*”?** and warns "You can't undo this."
+
+Members don't see these choices, and the server refuses a delete from a member.
+
+## History
+
+The **History** tab of the task panel lists every recorded change to the item, newest first.
+
+![The History tab of a work item, listing changes with who made them and when](img/panel-history.webp)
+
+Each entry shows what changed, then who made the change and when: "just now", "5 min ago", "3 h ago", "2 d ago", and after a week the date. The list reloads whenever the board does, so new changes appear on their own. It says "Loading…" while it loads and "No changes yet." if there are none.
+
+### What History records
+
+| Entry | When |
+|---|---|
+| **Created** | The item was created. |
+| **Title:** *old* → *new* | The title changed. |
+| **Notes edited** | The notes changed. The text itself isn't shown. |
+| **Status:** *old lane* → *new lane* | The item moved to another lane, by any means, including when an admin deleted its lane. Shows lane names. |
+| **Type:** *old* → *new* | The type changed. |
+| **Priority:** *old* → *new* | The priority changed. "No priority" stands for none. |
+| **Due date:** *old* → *new* | The due date was set, changed, or removed. |
+| **Module:** *old* → *new* | The module changed. |
+| **Labels:** *old list* → *new list* | Labels were added or removed. |
+| **Assignee:** *old* → *new* | The assignee changed. |
+| **Archived** / **Restored** | The item was archived or restored. |
+| **Agent:** *old* → *new* | An agent claimed, released, or changed its session on the item. |
+
+When a value goes from nothing to something, only the new value shows ("Assignee: Sam Lee"). When it goes from something to nothing, the entry ends in "→ none".
+
+Some changes are not recorded: reordering an item within its lane, and an admin changing what a lane counts as.
+
+Several quick edits to the title, or to the notes, by the same person within a minute show as one entry. If you type a title back to what it was, the entry goes away.
+
+### Who made the change
+
+| Shown as | Meaning |
+|---|---|
+| A name, such as **Sam Lee** | A person on the team, using the web app. The name is the one in the team list, tied to their personal link. |
+| An agent or tool name, such as **cli** or the name of an MCP client | A change made through the `openboard` command or its MCP server. |
+| **the app** | A change made in an OpenBoard desktop app, which records no name. |
+
+## Agent claims
+
+An AI coding agent (such as Claude Code or Codex) can work on items through OpenBoard's command or MCP server, which use the same data as the web app. Before starting, an agent *claims* an item: the item moves to In Progress and is marked as held by that agent.
+
+In the web app:
+
+- A card or row held by an agent shows a chip with the agent's name and session, such as **claude · working**, **claude · blocked** (the agent is stuck and still holds it), or **claude · idle**.
+- The **History** tab shows each change as an **Agent** entry, such as "Agent: claude · Working → claude".
+- The web app has no controls to claim or release an item. Agent claims are managed by the agents themselves.
+- Editing a held item in the web app (title, fields, labels, assignee, or moving it) never changes or removes the claim.
+- Moving the item into a Done lane, or archiving it, ends the claim. The chip goes away, and History keeps the agent's name.
+
+For how agents use claims, see the "Working with OpenBoard tasks" part of [AGENTS.md](../../AGENTS.md).
+
+## Who can do what
+
+| Action | Member | Admin |
+|---|---|---|
+| Create items (form or quick add) | Yes | Yes |
+| Edit any field, labels, notes; move between lanes | Yes | Yes |
+| Assign to anyone on the team | Yes | Yes |
+| Archive and restore | Yes | Yes |
+| See History | Yes | Yes |
+| Pin an item to the sidebar | No | Yes |
+| Delete an item for good | No | Yes |
+
+The full list is in [Roles and permissions](09-roles-and-permissions.md).

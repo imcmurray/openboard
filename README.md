@@ -25,6 +25,41 @@ JSON whenever you like.
 Measured on a MacBook Air (M1, 16 GB) with sample data: the installed app (agent command included),
 then CPU and memory a minute after launch with the window open.
 
+## Team web app
+
+This fork adds a web app for a small team, served from one Docker container on your own network
+(`server/` and `web/`, on the same Rust core). Everyone opens a personal link, with no passwords,
+and is either an admin or a member. Every change shows for the whole team and is kept in the
+work item's history with the name of the person who made it.
+
+<p align="center"><img src="docs/web/img/board-light.webp" alt="The web app's board: the sidebar with Pinned, Modules and Labels, and lanes from Backlog to Review." width="900"></p>
+
+- **Home** across every project: overdue, due this week, in progress, and each project's progress.
+  **My work** lists what's assigned to you; **Team** shows everyone's load, and dragging a row
+  onto a teammate reassigns it.
+- **Board and List** with the desktop app's lane and card menus, drag and drop, overdue and
+  stale cues, **Filters** (type, priority, labels, module) and **Display** (card properties,
+  density, Backlog, Done window).
+- **Projects as spaces**: the sidebar shows one project with its Overview, Board, Modules and
+  Labels tabs, pins, modules and labels; a space bar switches projects, each with its own theme.
+- **Work items** with a full New Work Item form, a task panel with every field, Markdown notes,
+  and History.
+- **Ctrl K** finds any work item and runs commands; single-key shortcuts (N, G H, 1–4, [ ], ?)
+  cover the rest.
+- **Glass or Solid**, light or dark, on desktop and phone.
+
+<p align="center">
+  <img src="docs/web/img/home-dark.webp" alt="Home in dark: Overdue, Due this week and In progress across every project." width="440">
+  <img src="docs/web/img/palette-commands.webp" alt="The Ctrl K palette listing commands with their shortcuts." width="440">
+</p>
+<p align="center">
+  <img src="docs/web/img/team.webp" alt="The Team page: one card per person with their open work." width="440">
+  <img src="docs/web/img/theme-editor.webp" alt="The theme editor beside a board." width="440">
+</p>
+
+The user guide, with a page for every feature, is in [docs/web/](docs/web/README.md). Running
+it on a network that can't reach the internet is in [deploy/office/](deploy/office/README.md).
+
 ## Features
 
 - **Kanban or List.** Backlog as the first column, your own lanes after it. Drag a card and the

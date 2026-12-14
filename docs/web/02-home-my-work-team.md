@@ -1,0 +1,151 @@
+# Home, My work and Team
+
+Three pages look across every project at once. Open them from the top of the sidebar, or with **G** then **H**, **G** then **M**, and **G** then **T** (press **G**, then the second key within 1.5 seconds).
+
+| Page | Shows | Address |
+|---|---|---|
+| **Home** | What's overdue, due this week and in progress for the whole team, and how far each project is | no `#` part |
+| **My work** | Open items assigned to you | `#me` |
+| **Team** | Each person's work in progress and up next, unassigned work, and what was finished this week | `#team` |
+
+All three show only items that aren't archived, from projects that aren't archived. They reload when anyone changes the board.
+
+Clicking an item on any of these pages opens it in the task panel on the right. The page stays where it is. The sidebar switches to that item's project, so the panel can offer that project's lanes, labels and modules. See [Work items](05-work-items.md).
+
+## Home
+
+![Home page: the greeting and date, the Overdue and Due this week cards side by side, and the In progress card below](img/home-light.webp)
+
+The title greets you by the time of day: **Good morning** (5:00–11:59), **Good afternoon** (12:00–17:59) or **Good evening** (other hours). The date under it is today in your computer's time zone, for example *Sunday, December 13, 2026*.
+
+Home has four cards. Every row shows the item's ID (such as `OB-12`) and title. Click a row to open the item.
+
+| Card | Lists | Order | Most rows | When empty |
+|---|---|---|---|---|
+| **Overdue** | Open items (not Done) whose due date is before today, in any lane, Backlog included | Earliest due date first | 8 | **Nothing overdue.** |
+| **Due this week** | Open items due from today through 7 days from today (8 days in all) | Earliest due date first | 8 | **Nothing due this week.** |
+| **In progress** | Items in a lane that counts as In Progress | Project order, then each project's item order | 10 | **Nothing in progress.** |
+| **Projects** | One tile per project | Space bar order | all | — |
+
+- The **Overdue** and **Due this week** rows also show the due date. In **Overdue** it's red.
+- "Today" is the date on your computer. A colleague in another time zone may see a different split between the two cards.
+- The cards show at most the number of rows above, with no "more" link. To see everything, use a project's board with the **Filters** menu, or search. See [Board and List](04-board-and-list.md).
+- Which lanes count as In Progress or Done is set per lane with **Counts As** (see [Board and List](04-board-and-list.md)).
+
+### Project tiles
+
+Each tile in **Projects** shows the project's icon, name and key, a progress bar in the project's color, the number of open items (**12 open**) and the share that's done (**40% done**).
+
+- Progress counts every item in the project that isn't archived, Backlog included. Done items count as done. The percentage is rounded to the nearest whole number.
+- Click a tile to open that project's Board.
+
+### When there are no projects
+
+Home says **No projects yet**.
+
+- Admins see **Create a project to start planning.** and a **New Project** button. The button shows the sidebar (if it's hidden) and opens the new project's name field above the space bar. See [Projects and the sidebar](03-projects-and-sidebar.md#creating-a-project-admins).
+- Members see **Ask an admin to create a project for the team.**
+
+## My work
+
+![My work: four In progress items assigned to Ian, from projects OB, WEB and HOME](img/my-work.webp)
+
+My work lists every open item assigned to you, from every project. An item is yours when its assignee is exactly your name as the server knows it.
+
+Items are grouped by status, with a count beside each heading:
+
+1. **In progress**
+2. **To do**
+3. **Backlog**
+
+Done items aren't listed. A group with no items isn't shown.
+
+Within a group, items are sorted:
+
+1. Higher priority first (Urgent, then High, Medium, Low, None).
+2. Then by due date, earliest first. Items without a due date come last.
+3. Then by when the item was created, oldest first.
+
+Each row shows the item's type icon, ID, priority, your avatar, title, and its chips: labels, due date (**Due today**, or a red **Overdue** chip), a **stale** chip for work in progress that hasn't changed in 5 days or more, and an agent chip if an agent holds it. The module chip appears only for items in the project the sidebar shows. These rows always show every part: the **Display** menu applies only to the board and list.
+
+Click a row, or focus it and press **Enter** or **Space**, to open it in the task panel.
+
+When nothing is assigned to you, the page says **Nothing is assigned to you** and suggests opening an item and choosing **Assign to me**, or asking a teammate to assign one to you.
+
+To take an item, open it and click **Assign to me** in the task panel, or right-click its card on the board and choose **Assign to me**. See [Work items](05-work-items.md).
+
+## Team
+
+![Team page: cards for Ian (you), Sam Lee and Alex Kim with In progress and Up next sections and overdue counts, and the Unassigned card below](img/team.webp)
+
+The Team page shows one card per person, then an **Unassigned** card, then **Done this week**.
+
+### Person cards
+
+Cards follow the order of the team file. After them come cards for any other names still found as an assignee on items: people who have since left the team. Their name is followed by **(not on the team)**. Your own card says **(you)** after your name and has an accent-colored border.
+
+Each card shows:
+
+- **The avatar**: the initials of the first and last word of the name (**SL** for Sam Lee, **I** for Ian).
+- **A summary line**:
+  - **Nothing on their plate** when nothing is in progress or to do.
+  - **3 to do, nothing in progress** when only To Do items are assigned.
+  - **2 in progress · 1 to do** otherwise.
+- **Badges**, when there's something to flag:
+  - **N overdue**: their items past the due date in any lane except Done, Backlog included.
+  - **N stale**: their In Progress items with no change for 5 days or more.
+- **In progress**: their items in In Progress lanes. Empty: **Nothing in progress.**
+- **Up next**: their items in To Do lanes. Empty: **Nothing to do next.**
+
+Backlog items aren't listed on person cards, though they count toward **overdue**.
+
+Within each section, items are in the same order as My work: priority, then due date, then age. Each section shows up to 5 rows, then **and N more**. The count beside the heading is the full number. To see the rest, open the person's work on a board with the **Filters** menu, or (for yourself) use My work.
+
+Click a row, or focus it and press **Enter** or **Space**, to open the item.
+
+### Unassigned
+
+The **Unassigned** card (*In progress or to do, and nobody has taken it.*) lists, under **Open**, every item in an In Progress or To Do lane that has no assignee. Backlog items aren't included. The same 5-row limit applies. When everything has an owner it says **Everything open has an owner.**
+
+### Done this week
+
+**Done this week** lists, for each person, the items they finished in the last 7 days, newest first, with how long ago each was finished (**3 h ago**, **2 d ago**). The note at the bottom of the page explains: *"Done" counts items finished in the last 7 days, by assignee.*
+
+- An item counts for the person it's assigned to, not the person who moved it to Done.
+- Unassigned items aren't listed.
+- People with nothing finished aren't listed. With nothing finished at all, it says **Nothing finished in the last 7 days.**
+- Click an entry to open the item.
+
+### Reassign work by dragging
+
+You can hand work to someone by dragging it on the Team page. Members and admins can both do this.
+
+1. Point at a row in a person's **In progress** or **Up next** section, or in **Unassigned**. The pointer shows it can be dragged (tooltip: *Drag onto a person to assign it to them*).
+2. Drag it onto another person's card. The card gets an accent outline when a drop there would change something.
+3. Release. The row moves at once, and the change goes to the server.
+
+- Drop on **Unassigned** to take the assignee off the item.
+- Dropping on the card it's already on does nothing.
+- You can't drop on a **(not on the team)** card: the server accepts only names on the team, or nobody.
+- If the server refuses the change, a message appears and the row goes back.
+- The item keeps its lane. Only the assignee changes, and History records who changed it.
+- Rows past **and N more**, and entries in **Done this week**, can't be dragged.
+
+Dragging uses the browser's drag and drop. If it doesn't work on your device, open the item and set **Assignee** in the task panel instead.
+
+### What counts as overdue and stale
+
+| Cue | Rule |
+|---|---|
+| Overdue | The item isn't Done and its due date is before today's date on your computer. |
+| Due today | The item isn't Done and it's due today. |
+| Stale | The item is In Progress and its History has no change for 5 whole days or more (counted from when it was created if it has no History yet). Any change recorded in History resets it. |
+
+Which lanes count as To Do, In Progress and Done is set by an admin per lane (**Counts As**, see [Board and List](04-board-and-list.md)).
+
+## Related pages
+
+- [Getting started](01-getting-started.md)
+- [Board and List](04-board-and-list.md)
+- [Work items](05-work-items.md)
+- [Project pages](06-project-pages.md) for a single project's Overview

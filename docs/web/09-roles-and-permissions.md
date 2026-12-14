@@ -1,0 +1,126 @@
+# Roles and permissions
+
+Everyone on the team has one of two roles: **admin** or **member**. Your role is shown in the sidebar footer next to your name, for example **Sam Lee · member**.
+
+- **Members** work on items. They see every project and can create, edit, move, assign, label, archive and restore any work item.
+- **Admins** can do everything members can, and also set projects up: projects, settings, labels, themes, lanes, modules and pins. Only admins can delete a work item for good, and only admins can import data.
+
+There are no per-project permissions. Every person sees every project, and a role applies to all of them.
+
+## How it's enforced
+
+Two layers work together:
+
+1. **The page hides what you can't use.** A member doesn't see the **Lane options** (**…**) button on lane headers, **Add lane**, the admin items in the Project options menu, the **Pin to Sidebar** and **Delete…** card menu items, the **New Module** button, or the admin-only Ctrl K commands. Right-clicking a lane header or a pinned item shows the browser's usual menu instead of OpenBoard's.
+2. **The server checks every request.** Members may call only a fixed list of operations. Anything else, including any operation added in a later version, is refused with **Only an admin can use '…'.** Because of this, a member can't get around the page by calling the server directly.
+
+![A member's view of the board in dark mode: lane headers have the + button but no Lane options button, and the footer reads Sam Lee · member](img/member-board-dark.webp)
+
+A third rule applies to everyone: an item can be assigned only to someone on the team, or to nobody. The server refuses other names with a message such as *'Pat' is not on the team. Pick one of: Ian, Sam Lee, Alex Kim.*
+
+## What each role can do
+
+### Looking around
+
+| Action | Member | Admin |
+|---|:-:|:-:|
+| See every project, board, list and work item | Yes | Yes |
+| Home, My work, Team pages | Yes | Yes |
+| Overview, Modules, Labels and Archived Items pages | Yes | Yes |
+| A work item's History | Yes | Yes |
+| Search and the Ctrl K palette | Yes | Yes |
+| Text Filter, **Mine**, **Filters** and **Display** menus | Yes | Yes |
+| Module and label rows in the sidebar, **View on Board** | Yes | Yes |
+| Open pinned items | Yes | Yes |
+| Switch projects (space bar, **All projects**, keys, swipe) | Yes | Yes |
+| **Appearance** (Glass/Solid, System/Light/Dark), hide the sidebar, fold sidebar sections | Yes | Yes |
+
+### Work items
+
+| Action | Member | Admin |
+|---|:-:|:-:|
+| Create a work item (**New Work Item**, lane **+**, **+ Add item**) | Yes | Yes |
+| Edit title, notes, priority, type, due date, module | Yes | Yes |
+| Move between lanes and reorder (drag, card menu **Status**, **[** **]**, **Ctrl+Enter**) | Yes | Yes |
+| Set labels on an item | Yes | Yes |
+| Assign to yourself, to anyone on the team, or to nobody (panel, card menu, palette, Team page drag) | Yes | Yes |
+| **Copy ID** | Yes | Yes |
+| **Archive** a work item | Yes | Yes |
+| **Restore** an archived work item | Yes | Yes |
+| **Delete…** a work item for good (card menu, palette, Archived Items page) | No | Yes |
+| **Pin to Sidebar** / **Unpin from Sidebar** a work item | No | Yes |
+
+### Project setup
+
+| Action | Member | Admin |
+|---|:-:|:-:|
+| Create a project (**New project**, **New Project…**) | No | Yes |
+| Rename a project (**Rename…**) | No | Yes |
+| **Project Settings…**: name, key, description, labels | No | Yes |
+| Create, rename, recolor or delete labels | No | Yes |
+| **Edit Theme…** | No | Yes |
+| Reorder projects in the space bar | No | Yes |
+| Add a lane (**Add lane**) | No | Yes |
+| Lane options: **Rename…**, **Counts As**, **Move Left**, **Move Right**, **Delete Lane…** | No | Yes |
+| Create, edit or delete modules (**New Module**, **Edit…**, **Delete**) | No | Yes |
+| Reorder or unpin pinned items in the sidebar | No | Yes |
+| **Export Project** (download a project as JSON) | Yes | Yes |
+| Delete or archive a project | Not in the web app | Not in the web app |
+
+### Data and agents
+
+| Action | Member | Admin |
+|---|:-:|:-:|
+| Export the whole board through the server (`export_json`; no button in the web app) | Yes | Yes |
+| Import a file through the server (`import_json`; no button in the web app) | No | Yes |
+| Claim or release a work item for an agent | No | Yes, through the server only |
+| Team file, links and backups | — | Done on the server host, not in the web app. See the [Admin guide](10-admin-guide.md). |
+
+The web app shows which agent holds an item (a chip on its card), but has no button to claim or release one. See [Work items](05-work-items.md).
+
+## The Ctrl K palette by role
+
+The palette lists only commands your role can run. See [Search, commands and shortcuts](07-search-commands-shortcuts.md).
+
+| Commands | Who sees them |
+|---|---|
+| **New Work Item…**, **Go to Home**, **Go to My work**, **Go to Team**, **All Projects…**, **Switch to …** | Everyone |
+| On a project page: **Go to Overview/Board/Modules/Labels**, **Archived Items in …**, **Show as Board**, **Show as List** | Everyone |
+| With an item open: **Mark … as Done**, **Move … to …**, **Set … Priority to …**, **Assign … to …**, **Unassign …**, **Rename …**, **Copy …**, **Archive …** | Everyone |
+| **Use Glass/Solid**, **Theme: System/Light/Dark**, **Hide Sidebar**/**Show Sidebar**, **Keyboard Shortcuts** | Everyone |
+| **New Project…** | Admins |
+| On a project page: **Project Settings for …**, **Edit Theme of …**, **Rename …**, **New Module in …** | Admins |
+| On a project page: **Export …** | Everyone |
+| With an item open: **Pin …**/**Unpin …**, **Delete …** | Admins |
+
+Members export a project from the Project options menu (**Export Project**), which they do see.
+
+## Menus by role
+
+| Menu | Member sees | Admin also sees |
+|---|---|---|
+| Project options (**…** in the space header, or right-click the header) | **Export Project**, **Archived Items** | **Rename…**, **New Module…**, **Project Settings…**, **Edit Theme…** |
+| Card menu (right-click a card or list row) | **Open**, **Status**, **Priority**, **Type**, **Labels**, **Assign to me**, **Assignee**, **Copy ID**, **Archive** | **Pin to Sidebar** / **Unpin from Sidebar**, **Delete…** |
+| Lane options (**…** on a lane header) | — (no button) | **Rename…**, **Counts As**, **Move Left**, **Move Right**, **Delete Lane…** |
+| Pinned item options (right-click a pin) | — (browser menu) | **Unpin from Sidebar** |
+
+**Labels** appears in the card menu only when the project has labels, and **Assign to me** only when the item isn't already yours.
+
+## What History records
+
+Every person has their own connection to the store, named after them. History shows who made each change, by the name in the team file, whatever their role. Assignments are stored by name too. That's why admins should choose names that won't change. See [Work items](05-work-items.md).
+
+## Changing someone's role
+
+Roles live in the server's team file, not in the web app. An admin changes a role on the server host and restarts OpenBoard. Until the restart, the old role applies. The person keeps the same link. See the [Admin guide](10-admin-guide.md).
+
+## If a change is refused
+
+If you try something your role doesn't allow (for example, from an old browser tab after your role changed), the message bar at the bottom says **Only an admin can use '…'.** and the page reloads from the server, so nothing changes. Ask an admin to make the change, or to change your role.
+
+## Related pages
+
+- [Getting started](01-getting-started.md)
+- [Projects and the sidebar](03-projects-and-sidebar.md)
+- [Board and List](04-board-and-list.md)
+- [Admin guide](10-admin-guide.md)

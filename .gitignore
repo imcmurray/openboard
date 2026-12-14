@@ -11,7 +11,9 @@
 .idea/
 
 # The maintainer's own files, kept out of the repository (they stay on disk)
-/docs/
+/docs/*
+# …except the team web app's user guide.
+!/docs/web/
 /RELEASING.md
 /CLAUDE.local.md
 /.claude/
