@@ -14,7 +14,6 @@ use crate::planning::{
     recently_completed, stats, status_counts,
 };
 use crate::spaces::Scope;
-use crate::time;
 
 #[component]
 pub fn Overview() -> impl IntoView {
@@ -327,7 +326,7 @@ fn ArchivedRow(task: Task, rows: RwSignal<Option<Vec<Task>>>) -> impl IntoView {
     let state = expect_context::<State>();
     let shown = task.display_id(&state.project_key(&task.data.project_id));
     let now = js_sys::Date::now() as i64;
-    let when = task.data.archived_at.map(|at| time::relative(now, at));
+    let when = task.data.archived_at.map(|at| super::relative_time(now, at));
     let (id, title) = (task.data.id, task.data.title);
     let (restore_id, delete_id, delete_title) = (id.clone(), id, title.clone());
     view! {

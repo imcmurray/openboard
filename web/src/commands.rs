@@ -206,8 +206,9 @@ fn project_commands(project: &ProjectRef, admin: bool, commands: &mut Vec<Comman
         add(format!("Edit Theme of {name}…"), "color colour gradient grain", Action::EditTheme(id()));
         add(format!("Rename {name}"), "project", Action::RenameProject);
         add(format!("New Module in {name}…"), "create", Action::NewModule);
-        add(format!("Export {name}"), "download json backup", Action::Export(id()));
     }
+    // Members export too, as from the Project options menu.
+    add(format!("Export {name}"), "download json backup", Action::Export(project.id.clone()));
 }
 
 /// The commands on the work item open in the panel.

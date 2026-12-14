@@ -6,14 +6,25 @@ const DAY: i64 = 24 * HOUR;
 
 /// How long before `now` the moment `at` was (both milliseconds since 1970, UTC).
 pub fn relative(now: i64, at: i64) -> String {
+    relative_local(now, at, 0)
+}
+
+/// As `relative`, but a date after a week is the local one: `offset_minutes` is the browser's
+/// `getTimezoneOffset()` at `at` (minutes behind UTC, so positive west of Greenwich).
+pub fn relative_local(now: i64, at: i64, offset_minutes: i64) -> String {
     let elapsed = now - at;
     match elapsed {
         _ if elapsed < MINUTE => "just now".to_string(),
         _ if elapsed < HOUR => format!("{} min ago", elapsed / MINUTE),
         _ if elapsed < DAY => format!("{} h ago", elapsed / HOUR),
         _ if elapsed < 7 * DAY => format!("{} d ago", elapsed / DAY),
-        _ => date(at),
+        _ => local_date(at, offset_minutes),
     }
+}
+
+/// `YYYY-MM-DD` of `at` where the clock is `offset_minutes` behind UTC (see `relative_local`).
+pub fn local_date(at: i64, offset_minutes: i64) -> String {
+    date(at - offset_minutes * MINUTE)
 }
 
 /// `YYYY-MM-DD` of `at` (milliseconds since 1970, UTC).
@@ -53,6 +64,16 @@ mod tests {
         assert_eq!(relative(NOW, NOW - 5 * MINUTE), "5 min ago");
         assert_eq!(relative(NOW, NOW - 3 * HOUR - 1), "3 h ago");
         assert_eq!(relative(NOW, NOW - 6 * DAY), "6 d ago");
+    }
+
+    #[test]
+    fn should_give_the_local_date() {
+        // 2026-12-14 03:00 UTC is still the 13th in Utah (UTC-7, offset +420).
+        let at = 1_797_217_200_000;
+        assert_eq!(date(at), "2026-12-14");
+        assert_eq!(local_date(at, 420), "2026-12-13");
+        assert_eq!(local_date(at, -60), "2026-12-14");
+        assert_eq!(relative_local(at + 8 * DAY, at, 420), "2026-12-13");
     }
 
     #[test]

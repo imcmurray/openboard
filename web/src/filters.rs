@@ -33,7 +33,7 @@ pub struct Chip {
     pub clear: &'static str,
 }
 
-/// A priority as the Filters menu and its chip name it.
+/// A priority as menus, fields and chips name it ("None", where a card's icon says "No priority").
 pub fn priority_name(priority: Priority) -> &'static str {
     if priority == Priority::None { "None" } else { priority.title() }
 }

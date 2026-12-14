@@ -358,11 +358,12 @@ fn should_leave_admin_commands_out_for_a_member() {
     let member = available(&context(false));
 
     // Members rename work items, but not projects.
-    let only =
-        "New Project…|Project Settings for |Edit Theme of |Rename Openboard|New Module in |Export |Pin |Unpin |Delete ";
+    let only = "New Project…|Project Settings for |Edit Theme of |Rename Openboard|New Module in |Pin |Unpin |Delete ";
     for start in only.split('|') {
         assert!(!titles(&member).iter().any(|title| title.starts_with(start)), "{start}");
     }
+    // Exporting is open to members, as in the Project options menu and on the server.
+    assert!(titles(&member).iter().any(|title| title.starts_with("Export ")));
     let settings = matching(member, "settings");
     assert!(!titles(&settings).iter().any(|title| title.starts_with("Project Settings for")));
 }

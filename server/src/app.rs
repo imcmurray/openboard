@@ -110,16 +110,46 @@ pub fn router(server: Server) -> Router {
         .with_state(server)
 }
 
+/// What a browser shows for a link that isn't (or is no longer) on the team: a page a person can
+/// read, where the API answers JSON. It names no token and links nowhere.
+const INVALID_LINK_PAGE: &str = r#"<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>OpenBoard: link not valid</title>
+<style>
+  body { margin: 0; min-height: 100vh; display: grid; place-items: center; font: 15px/1.5 system-ui, sans-serif; }
+  main { max-width: 26rem; padding: 2rem; }
+  h1 { font-size: 1.25rem; margin: 0 0 .5rem; }
+  p { margin: .5rem 0; opacity: .8; }
+</style>
+</head>
+<body>
+<main>
+<h1>This link is not valid</h1>
+<p>OpenBoard doesn't know this personal link. Check that you copied all of it.</p>
+<p>If it's complete, it may have been replaced with a new one. Ask an OpenBoard admin for your current link.</p>
+</main>
+</body>
+</html>
+"#;
+
+fn invalid_link_page() -> Response {
+    (StatusCode::NOT_FOUND, Html(INVALID_LINK_PAGE)).into_response()
+}
+
 async fn redirect_to_page(State(server): State<Server>, UrlPath(token): UrlPath<String>) -> Response {
     match server.member(&token) {
         Ok(_) => Redirect::permanent(&format!("/u/{token}/")).into_response(),
-        Err(response) => response,
+        Err(_) => invalid_link_page(),
     }
 }
 
 async fn page(State(server): State<Server>, UrlPath(token): UrlPath<String>) -> Response {
-    if let Err(response) = server.member(&token) {
-        return response;
+    if server.member(&token).is_err() {
+        return invalid_link_page();
     }
     let index = server.web_directory.join("index.html");
     match tokio::fs::read_to_string(&index).await {

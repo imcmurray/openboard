@@ -97,12 +97,19 @@ async fn should_answer_not_found_for_an_unknown_token() {
     let unknown = "unknown-token-0123456789abcdefghijklmn";
 
     let (me_status, _, _) = get(&fixture.app, &format!("/u/{unknown}/api/me")).await;
-    let (page_status, _, _) = get(&fixture.app, &format!("/u/{unknown}/")).await;
+    let (page_status, page_headers, page) = get(&fixture.app, &format!("/u/{unknown}/")).await;
+    let (bare_status, _, bare) = get(&fixture.app, &format!("/u/{unknown}")).await;
     let (call_status, answer) = call(&fixture.app, unknown, "projects", json!({ "include_archived": false })).await;
 
     assert_eq!(me_status, StatusCode::NOT_FOUND);
     assert_eq!(page_status, StatusCode::NOT_FOUND);
+    assert_eq!(bare_status, StatusCode::NOT_FOUND);
     assert_eq!(call_status, StatusCode::NOT_FOUND);
+    // A browser gets a page a person can read; the API keeps its JSON.
+    assert!(page_headers[header::CONTENT_TYPE].to_str().unwrap().starts_with("text/html"));
+    let page = String::from_utf8(page).unwrap();
+    assert!(page.contains("This link is not valid") && !page.contains(unknown));
+    assert_eq!(String::from_utf8(bare).unwrap(), page);
     assert_eq!(answer, json!({ "error": { "kind": "not_found", "message": "This link is not valid." } }));
 }
 

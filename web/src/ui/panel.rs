@@ -25,6 +25,15 @@ pub fn TaskPanel() -> impl IntoView {
         state.find_task(&id)
     });
     let tab = RwSignal::new(Tab::Details);
+    // The notes editor lives here, not in Details: Details is drawn again when the item changes
+    // (any field, by anyone), and a draft kept there would be lost without a word.
+    let notes = NotesEditor { editing: RwSignal::new(false), draft: RwSignal::new(String::new()) };
+    // Only a different item resets it and redraws Details.
+    let shown_id = Memo::new(move |_| task.with(|task| task.as_ref().map(|task| task.data.id.clone())));
+    Effect::new(move |_| {
+        shown_id.track();
+        notes.editing.set(false);
+    });
     // Renaming needs the Title, which is on Details.
     Effect::new(move |_| {
         state.rename_asked.track();
@@ -50,9 +59,9 @@ pub fn TaskPanel() -> impl IntoView {
                     }.into_any()
                 }
             }}
-            {move || match (task.get().is_some(), tab.get()) {
+            {move || match (shown_id.with(Option::is_some), tab.get()) {
                 (false, _) => ().into_any(),
-                (true, Tab::Details) => view! { <Details task=task /> }.into_any(),
+                (true, Tab::Details) => view! { <Details task=task notes=notes /> }.into_any(),
                 (true, Tab::History) => view! { <History task=task /> }.into_any(),
             }}
         </aside>
@@ -67,12 +76,18 @@ fn assign(state: State, task: &Task, assignee: String) {
     state.change("set_task_assignee", json!({ "id": task.data.id, "assignee": assignee }), |_| {});
 }
 
+/// The notes being edited in the panel, if any, and the unsaved text.
+#[derive(Clone, Copy)]
+struct NotesEditor {
+    editing: RwSignal<bool>,
+    draft: RwSignal<String>,
+}
+
 #[component]
-fn Details(task: Memo<Option<Task>>) -> impl IntoView {
+fn Details(task: Memo<Option<Task>>, notes: NotesEditor) -> impl IntoView {
     let state = expect_context::<State>();
     let current = move || task.get().expect("Details shows only while a task is selected.");
-    let editing_notes = RwSignal::new(false);
-    let draft = RwSignal::new(String::new());
+    let NotesEditor { editing: editing_notes, draft } = notes;
 
     view! {
         <div class="details">
@@ -86,8 +101,14 @@ fn Details(task: Memo<Option<Task>>) -> impl IntoView {
                     if title.trim().is_empty() || title == task.data.title { return; }
                     save(state, &task, Edit::Title(title));
                 }
-                on:keydown=move |event| if event.key() == "Enter" {
-                    event_target::<web_sys::HtmlInputElement>(&event).blur().ok();
+                on:keydown=move |event| {
+                    let field = event_target::<web_sys::HtmlInputElement>(&event);
+                    match event.key().as_str() {
+                        "Enter" => { field.blur().ok(); }
+                        // Escape puts the saved title back, so leaving the field changes nothing.
+                        "Escape" => field.set_value(&current().data.title),
+                        _ => {}
+                    }
                 }
             />
             <dl class="fields">
@@ -145,7 +166,7 @@ fn Details(task: Memo<Option<Task>>) -> impl IntoView {
                         {move || {
                             let chosen = current().data.priority;
                             Priority::ALL.into_iter().map(|priority| view! {
-                                <option value=priority.word() prop:selected=priority == chosen>{priority.title()}</option>
+                                <option value=priority.word() prop:selected=priority == chosen>{crate::filters::priority_name(priority)}</option>
                             }).collect_view()
                         }}
                     </select>
@@ -279,7 +300,7 @@ fn Details(task: Memo<Option<Task>>) -> impl IntoView {
                 }}
             </section>
             <footer class="panel-actions">
-                <span class="muted">{move || format!("Created {}", time::date(current().data.created_at))}</span>
+                <span class="muted">{move || format!("Created {}", { let at = current().data.created_at; time::local_date(at, super::timezone_offset(at)) })}</span>
                 <button class="button subtle" on:click=move |_| {
                     let task = current();
                     state.selected.set(None);
@@ -314,7 +335,7 @@ fn History(task: Memo<Option<Task>>) -> impl IntoView {
                     Some(changes) => changes.into_iter().map(|change| view! {
                         <li>
                             <span class="what">{change.describe()}</span>
-                            <span class="muted">{format!("{} · {}", change.who(), time::relative(now, change.at))}</span>
+                            <span class="muted">{format!("{} · {}", change.who(), super::relative_time(now, change.at))}</span>
                         </li>
                     }).collect_view().into_any(),
                 }

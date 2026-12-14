@@ -7,7 +7,7 @@
 #   ./make-team.sh links                                            print links.txt again
 #
 # Tokens are 64 hex characters from the kernel's random source, the same shape as `openboard-server
-# new-token`. links.txt holds "Name  https://<OPENBOARD_HOSTNAME>/u/<token>/" lines. Like team.json,
+# new-token`. links.txt holds "Name  role  https://<OPENBOARD_HOSTNAME>/u/<token>/" lines. Like team.json,
 # it is a password list: mode 600, never committed, and deleted once the links are sent.
 # After add or rotate, run `docker compose restart openboard`: the server reads team.json only at startup.
 set -euo pipefail
@@ -37,9 +37,10 @@ save() {
   local next
   next=$(mktemp "./.team.XXXXXX")
   cat > "$next"
-  if ! jq -e '.people | length > 0 and (map(.name) | length == (unique | length))' "$next" >/dev/null; then
+  # The server refuses names that differ only in case ("Ada" and "ada"), so this does too.
+  if ! jq -e '.people | length > 0 and (map(.name | ascii_downcase) | length == (unique | length))' "$next" >/dev/null; then
     rm -f "$next"
-    echo "The team needs at least one person, and names must be unique." >&2
+    echo "The team needs at least one person, and names must be unique (ignoring case)." >&2
     exit 1
   fi
   mv -f "$next" "$team"

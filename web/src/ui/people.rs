@@ -8,7 +8,6 @@ use super::board::{Avatar, StatusIcon, TaskSummary};
 use super::{State, today};
 use crate::model::{Status, Task};
 use crate::team::{self, Person, RECENT_DAYS};
-use crate::time;
 
 /// A task as a row that opens it in the panel, with its project's key. On the Team page
 /// (`draggable`) it can be dropped on a person's card to assign it to them. A `div` and not a
@@ -204,7 +203,7 @@ fn DoneEntry(task: Task, now: i64) -> impl IntoView {
     let state = expect_context::<State>();
     let display_id = task.display_id(&state.project_key(&task.data.project_id));
     let title = task.data.title.clone();
-    let finished = task.data.completed_at.map(|at| time::relative(now, at));
+    let finished = task.data.completed_at.map(|at| super::relative_time(now, at));
     let selected_id = task.data.id.clone();
     view! {
         <button

@@ -473,7 +473,7 @@ fn card_entries(state: State, task_id: &str) -> Vec<Entry> {
                     .into_iter()
                     .map(|priority| {
                         let task = task.clone();
-                        let title = if priority == Priority::None { "None" } else { priority.title() };
+                        let title = crate::filters::priority_name(priority);
                         radio(title, priority == task.data.priority, None, move || set_priority(state, &task, priority))
                     })
                     .collect();

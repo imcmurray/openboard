@@ -555,11 +555,34 @@ impl State {
                 let showing = self.page.get_untracked() == Page::Project
                     && self.project_id.get_untracked() == found
                     && self.tab.get_untracked() == tab;
-                if let Some(id) = found.filter(|_| !showing) {
-                    self.open_project_at(id, tab);
+                match found {
+                    Some(id) if !showing => self.open_project_at(id, tab),
+                    Some(_) => {}
+                    None => self.unknown_key(&key),
                 }
             }
         }
+    }
+
+    /// An address names a project key nobody has (an old bookmark, or a key an admin changed):
+    /// say so, and put the address of what the page shows in its place, adding no history entry.
+    fn unknown_key(&self, key: &str) {
+        self.message.set(Some(format!("No project has the key {key}.")));
+        let Some(window) = web_sys::window() else { return };
+        let location = window.location();
+        let (Ok(path), Ok(search), Ok(history)) = (location.pathname(), location.search(), window.history()) else {
+            return;
+        };
+        let hash = match self.page.get_untracked().hash() {
+            Some(page) => page.to_string(),
+            None => match self.project_id.get_untracked() {
+                Some(id) => address::format(&self.project_key(&id), self.tab.get_untracked()),
+                None => String::new(),
+            },
+        };
+        let fragment = if hash.is_empty() { String::new() } else { format!("#{hash}") };
+        // replaceState, not location.replace: putting back an empty fragment that way would reload.
+        let _ = history.replace_state_with_url(&JsValue::NULL, "", Some(&format!("{path}{search}{fragment}")));
     }
 
     pub fn reload_projects(&self) {
@@ -574,11 +597,12 @@ impl State {
                 Ok(projects) => {
                     let current = state.project_id.get_untracked();
                     let still_there = current.filter(|id| projects.iter().any(|project| &project.id == id));
-                    let from_address = state
-                        .wanted_key
-                        .get_untracked()
-                        .and_then(|key| projects.iter().find(|project| project.key == key))
+                    let wanted = state.wanted_key.get_untracked();
+                    let from_address = wanted
+                        .as_ref()
+                        .and_then(|key| projects.iter().find(|project| &project.key == key))
                         .map(|project| project.id.clone());
+                    let unknown = wanted.filter(|_| from_address.is_none());
                     state.wanted_key.set(None);
                     let first = projects.first().map(|project| project.id.clone());
                     replace(state.projects, projects);
@@ -592,6 +616,9 @@ impl State {
                     match still_there.or(from_address).or(first) {
                         Some(id) => state.use_project(id),
                         None => state.project_id.set(None),
+                    }
+                    if let Some(key) = unknown {
+                        state.unknown_key(&key);
                     }
                     if state.page.get_untracked() != Page::Project {
                         state.reload_all_tasks();
@@ -809,6 +836,16 @@ fn focus_all_projects() {
 }
 
 /// Today's date in the browser's local time zone, `YYYY-MM-DD`.
+/// The browser's `getTimezoneOffset()` at `at` (milliseconds since 1970), for `time::local_date`.
+pub fn timezone_offset(at: i64) -> i64 {
+    js_sys::Date::new(&JsValue::from_f64(at as f64)).get_timezone_offset() as i64
+}
+
+/// `time::relative` with dates in the browser's time zone.
+pub fn relative_time(now: i64, at: i64) -> String {
+    crate::time::relative_local(now, at, timezone_offset(at))
+}
+
 pub fn today() -> String {
     let now = js_sys::Date::new_0();
     cues::ymd(now.get_full_year(), now.get_month() + 1, now.get_date())
@@ -923,7 +960,10 @@ pub fn App() -> impl IntoView {
         if command && event.key().eq_ignore_ascii_case("k") {
             sequence.set_value(Sequence::default());
             event.prevent_default();
-            state.open_search();
+            // A dialog stays the one thing open; the palette waits until it closes.
+            if state.dialog.get_untracked().is_none() {
+                state.open_search();
+            }
         } else if event.alt_key() && event.shift_key() && !command {
             let direction = match event.key().as_str() {
                 "ArrowLeft" => Direction::Previous,
@@ -949,6 +989,12 @@ pub fn App() -> impl IntoView {
                 state.dialog.set(None);
             } else if state.searching.get_untracked() {
                 state.searching.set(false);
+            } else if typing_in(&event) {
+                // Escape in a field leaves the field, never the panel: an unsaved title or notes
+                // draft would go with it.
+                if let Some(field) = event.target().and_then(|target| target.dyn_into::<web_sys::HtmlElement>().ok()) {
+                    let _ = field.blur();
+                }
             } else {
                 state.selected.set(None);
             }
@@ -1180,7 +1226,7 @@ fn PageHeader() -> impl IntoView {
                         <span class="new-item-text">"New Work Item"</span>
                     </button>
                 </Show>
-                <button class="button" title="Search all projects (Ctrl K)" on:click=move |_| state.searching.set(true)>
+                <button class="button" title="Search all projects (Ctrl K)" on:click=move |_| state.open_search()>
                     "Search"<kbd>"Ctrl K"</kbd>
                 </button>
             </div>
