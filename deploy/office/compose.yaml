@@ -1,7 +1,7 @@
-# 🏛️ OpenBoard for the UTB IT team, on the courthouse's own Docker host (court network only).
+# 🏢 OpenBoard for a team, on your own Docker host (internal network only).
 #
 # Not published to the internet: no Cloudflare tunnel, no public hostname. Caddy serves HTTPS on the
-# host's court address; OpenBoard itself has no host port. Setup steps are in README.md beside this file.
+# host's internal address; OpenBoard itself has no host port. Setup steps are in README.md beside this file.
 #
 #   1. cp .env.example .env            and set OPENBOARD_HOSTNAME, HOST_BIND, OPENBOARD_TLS
 #   2. ./make-team.sh new "Name:admin" "Name" …   writes team.json and links.txt (README.md)

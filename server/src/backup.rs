@@ -136,7 +136,7 @@ pub fn write_backup(store: &ProjectStore, directory: &Path, now: u64) -> Result<
 }
 
 fn fill(mut file: File, contents: &[u8]) -> io::Result<()> {
-    // A temporary file left by a crash keeps its old mode, and backups are court data.
+    // A temporary file left by a crash keeps its old mode, and backups hold every work item.
     #[cfg(unix)]
     file.set_permissions(std::os::unix::fs::PermissionsExt::from_mode(0o600))?;
     file.write_all(contents)?;

@@ -3,7 +3,7 @@
 #
 # OPENBOARD_TLS (in .env) chooses the certificate:
 #   internal                          Caddy's own CA (browsers warn until its root is trusted; README.md)
-#   /certs/cert.pem /certs/key.pem    a certificate from the court's CA, placed in ./certs
+#   /certs/cert.pem /certs/key.pem    a certificate from your organization's CA, in ./certs
 #
 # No `log` directive on purpose: an access log would record every token.
 {

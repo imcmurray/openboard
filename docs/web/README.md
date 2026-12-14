@@ -22,7 +22,7 @@ history with the name of the person who made it.
 | [Admin guide](10-admin-guide.md) | People and links, backups, export and import, upgrades |
 | [FAQ and troubleshooting](11-faq-troubleshooting.md) | Common questions and fixes |
 
-Installing the server on the court network is covered in
+Installing the server on your own network is covered in
 [deploy/office/README.md](../../deploy/office/README.md).
 
 ## A quick tour

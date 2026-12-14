@@ -2,7 +2,7 @@
 
 The team server: it puts the OpenBoard core behind personal links (`/u/<token>/`) and serves the WebAssembly board from `web/`. The design notes are in the last section of `AGENTS.md`.
 
-- **Running it for the UTB IT team:** [`deploy/office/README.md`](../deploy/office/README.md). That covers the court network, TLS, people, leaked links, backups and upgrades.
+- **Running it for a team on your own network:** [`deploy/office/README.md`](../deploy/office/README.md). That covers the network, TLS, people, leaked links, backups and upgrades.
 - **Trying it on a dev machine:** `docker compose up -d --build` at the repo root (the image build takes about 7 minutes).
 
 ## Settings

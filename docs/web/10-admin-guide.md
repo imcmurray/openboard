@@ -1,6 +1,6 @@
 # Admin guide
 
-This page is for the IT leads who run the team's board: who can open it, how links are handed out and replaced, backups and restores, exports, and upgrades. Installing the stack (the Docker host, DNS name, certificate, and first start) is covered in [the office deployment README](../../deploy/office/README.md). This page doesn't repeat it.
+This page is for the admins who run the team's board: who can open it, how links are handed out and replaced, backups and restores, exports, and upgrades. Installing the stack (the Docker host, DNS name, certificate, and first start) is covered in [the office deployment README](../../deploy/office/README.md). This page doesn't repeat it.
 
 Commands below run in the stack folder on the Docker host: the bundle folder, `deploy/office/`, or `/opt/stacks/openboard/` with Dockge.
 
@@ -167,7 +167,7 @@ sudo install -d -o 10001 -m 700 backups
 
 To check: look for "Backup written:" or "Backup failed:" in `docker compose logs openboard`, and run `sudo ls backups/`.
 
-The backups are court data. Copy them to other court storage regularly, because a backup on the same host doesn't survive losing the host.
+The backups hold every work item. Copy them to other protected storage regularly, because a backup on the same host doesn't survive losing the host.
 
 ### A backup by hand
 
@@ -208,7 +208,7 @@ Anyone, member or admin, can download one project:
 
 The browser downloads `KEY.json` (for example `OB.json`). It has the project's lanes, labels, modules, work items (archived ones too), pins, and their History, in the same format as a backup. An admin can load it into the board with `import_json` and `mode: "merge"`, as shown above.
 
-Exports are court data, like backups. They hold no tokens.
+Exports hold the project's work, like backups, so store them as carefully. They hold no tokens.
 
 ## Upgrading
 

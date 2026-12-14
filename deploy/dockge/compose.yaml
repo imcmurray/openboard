@@ -1,7 +1,7 @@
 # 🐳 OpenBoard as a Dockge stack behind a Cloudflare tunnel.
 #
-# Not for court data: court systems are never published through the tunnel (homelab POLICY.md §3).
-# The UTB IT team's board runs on the court network with deploy/office/ instead.
+# This publishes the board on the internet. For sensitive work, run it on your own network with
+# deploy/office/ instead.
 #
 # 1. In Dockge, create a stack named `openboard` and paste this file.
 # 2. Put team.json beside it (Dockge's stacks folder, e.g. /opt/stacks/openboard/team.json):

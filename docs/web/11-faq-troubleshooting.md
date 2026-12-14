@@ -1,6 +1,6 @@
 # FAQ and troubleshooting
 
-Short answers to common questions, with links to the pages that cover each topic in full. If the answer here doesn't help, contact an admin (an IT lead). Admins will find the server-side fixes in the [Admin guide](10-admin-guide.md).
+Short answers to common questions, with links to the pages that cover each topic in full. If the answer here doesn't help, contact one of your board's admins. Admins will find the server-side fixes in the [Admin guide](10-admin-guide.md).
 
 ## Links and signing in
 
@@ -27,7 +27,7 @@ The page couldn't load who you are. A message at the bottom of the page usually 
 
 ### My browser warns that the connection isn't private.
 
-The server's certificate comes from a certificate authority your computer doesn't trust yet. This happens when the stack uses its own built-in certificate instead of one from the court's CA, for example on a test or preview server. Don't click past the warning on a shared or unknown network. Tell an admin, who can install a court certificate or have the server's root certificate pushed to your PC.
+The server's certificate comes from a certificate authority your computer doesn't trust yet. This happens when the stack uses its own built-in certificate instead of one from your organization's CA, for example on a test or preview server. Don't click past the warning on a shared or unknown network. Tell an admin, who can install a proper certificate or have the server's root certificate pushed to your PC.
 
 ### Can I use the board on my phone, or in two browsers?
 
@@ -166,7 +166,7 @@ Yes. The server makes a backup every 24 hours and keeps the newest 14. If someth
 
 ### Can I download a project?
 
-Yes. Open the project menu and choose **Export Project**. The browser downloads `KEY.json` with the project's items, lanes, labels, modules, and History. It's court data, so store it like any other court record. Only admins can load a file back into the board.
+Yes. Open the project menu and choose **Export Project**. The browser downloads `KEY.json` with the project's items, lanes, labels, modules, and History. It holds the project's work, so store it as carefully as the board itself. Only admins can load a file back into the board.
 
 ### Does anything I do stay only in my browser?
 

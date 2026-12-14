@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # 👥 Writes team.json and links.txt for the office stack, run in the stack folder (needs jq).
 #
-#   ./make-team.sh new "Ian McMurray:admin" "Pat Doe" "Sam Roe" …   a new team (role defaults to member)
+#   ./make-team.sh new "Pat Admin:admin" "Pat Doe" "Sam Roe" …   a new team (role defaults to member)
 #   ./make-team.sh add "Lee Poe[:admin]"                            one more person
 #   ./make-team.sh rotate "Pat Doe"                                 a new link for someone whose link leaked
 #   ./make-team.sh links                                            print links.txt again

@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# 📦 Makes an offline bundle for a court Docker host that can't pull from ghcr.io or Docker Hub:
+# 📦 Makes an offline bundle for a Docker host that can't pull from ghcr.io or Docker Hub:
 # both images (saved with `docker save`), the stack files, and checksums.
 #
 #   deploy/office/bundle.sh [image]        default image: ghcr.io/imcmurray/openboard-server:latest
 #
-# Writes deploy/office/dist/openboard-office-<date>-<digest>.tar.gz. On the court host:
+# Writes deploy/office/dist/openboard-office-<date>-<digest>.tar.gz. On the offline host:
 #   tar xzf openboard-office-*.tar.gz && cd openboard-office-* && sha256sum -c SHA256SUMS
 #   gunzip -c images.tar.gz | docker load
 # then follow README.md from "Configure".

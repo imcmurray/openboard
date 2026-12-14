@@ -1,14 +1,14 @@
-# 🏛️ OpenBoard on the court network
+# 🏢 OpenBoard on a private network
 
-This is the UTB IT team's board, on the courthouse's own Docker host. It is never published to the internet: there is no Cloudflare tunnel and no public hostname. Caddy serves HTTPS on the host's court address, and OpenBoard sits behind it with no port of its own.
+This runs the team board on your own Docker host, on your organization's network. It is never published to the internet: there is no Cloudflare tunnel and no public hostname. Caddy serves HTTPS on the host's internal address, and OpenBoard sits behind it with no port of its own. If the host can't reach the internet, use an offline bundle (below).
 
 Each person opens a personal link, `https://<hostname>/u/<token>/`. There are no passwords: **whoever holds a link acts as that person**. Treat links like passwords, and send each one only to its owner.
 
 ## What you need
 
-- A Linux host on the court network with Docker Engine and the Compose plugin, x86-64 (the image is `linux/amd64` only).
-- A DNS name for it, e.g. `openboard.<court domain>`, pointing to the address you'll publish on.
-- A certificate for that name from the court's CA (recommended). Without one, Caddy can use its own CA (below).
+- A Linux host on your internal network with Docker Engine and the Compose plugin, x86-64 (the image is `linux/amd64` only).
+- A DNS name for it, e.g. `openboard.<your internal domain>`, pointing to the address you'll publish on.
+- A certificate for that name from your organization's CA (recommended). Without one, Caddy can use its own CA (below).
 
 ## 1. Get the images
 
@@ -35,7 +35,7 @@ cp .env.example .env              # set OPENBOARD_HOSTNAME, HOST_BIND, OPENBOARD
 **`team.json`, with `make-team.sh`** (needs `jq`). Set `OPENBOARD_HOSTNAME` in `.env` first, because the links are built from it.
 
 ```bash
-./make-team.sh new "Ian McMurray:admin" "First Last" "First Last" "First Last" "First Last"
+./make-team.sh new "Pat Admin:admin" "First Last" "First Last" "First Last" "First Last"
 sudo chown 10001 team.json && sudo chmod 400 team.json
 ```
 
@@ -51,7 +51,7 @@ sudo install -d -o 10001 -m 700 backups
 ```
 
 **Certificate.**
-- **Court CA (recommended).** Put `cert.pem` (with the chain) and `key.pem` in `./certs`, and set `OPENBOARD_TLS=/certs/cert.pem /certs/key.pem`. The key has to be readable inside the Caddy container.
+- **Your organization's CA (recommended).** Put `cert.pem` (with the chain) and `key.pem` in `./certs`, and set `OPENBOARD_TLS=/certs/cert.pem /certs/key.pem`. The key has to be readable inside the Caddy container.
 - **Caddy's own CA.** Leave `OPENBOARD_TLS=internal`. Browsers will warn until each PC trusts Caddy's root. To get the root, run `docker compose cp caddy:/data/caddy/pki/authorities/local/root.crt .` after the first start, then distribute it (for example by GPO).
 
 ## 3. Start and check
@@ -80,7 +80,7 @@ Open the admin link in a browser. Then give each person their link, one at a tim
 
 **Checking.** Look for `Backup written:` or `Backup failed:` in `docker compose logs openboard`, and run `sudo ls backups/`.
 
-**Court data.** The files are court data. Copy them to other court storage regularly, because a backup on the same host doesn't survive losing the host.
+**Sensitive data.** The files hold every work item. Copy them to other protected storage regularly, because a backup on the same host doesn't survive losing the host.
 
 To **restore**, send a file back as an admin. `replace` deletes everything first; `merge` adds and overwrites by id. Pass the admin's token in a variable, not on the command line, so it doesn't land in shell history:
 
