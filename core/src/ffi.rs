@@ -237,6 +237,9 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "task_arrivals" => to_json(store.task_arrivals(a.get("project_id")?, a.get("since")?)),
         "task_activity" => to_json(store.task_activity(a.get("project_id")?)),
         "move_task_to_project" => to_json(store.move_task_to_project(a.get("id")?, a.get("project_id")?)),
+        "set_checklist_item" => {
+            to_json(store.set_checklist_item(a.get("id")?, a.get("line")?, a.get("expected")?, a.get("checked")?))
+        }
         "set_task_assignee" => to_json(store.set_task_assignee(a.get("id")?, a.get("assignee")?)),
 
         "search" => to_json(store.search(a.get("query")?, a.get("limit")?)),
@@ -428,6 +431,26 @@ mod tests {
 
         assert_eq!((moved["project_id"].clone(), moved["number"].clone()), (to["id"].clone(), json!(1)));
         assert_eq!(call(&store, "move_task_to_project", &json!({ "id": task["id"] }))["error"]["kind"], "bad_call");
+    }
+
+    #[test]
+    fn ticks_a_checklist_item_in_the_notes() {
+        let store = store();
+        let project = ok(call(&store, "create_project", &json!({ "name": "Website" })));
+        let lanes = ok(call(&store, "lanes", &json!({ "project_id": project["id"] })));
+        let task =
+            ok(call(&store, "create_task", &json!({ "lane_id": lanes[1]["id"], "title": "Ship", "at_top": false })));
+        let mut edited = task.clone();
+        edited["notes"] = json!("- [ ] Backup");
+        ok(call(&store, "update_task", &json!({ "task": edited })));
+
+        let arguments = json!({ "id": task["id"], "line": 0, "expected": "- [ ] Backup", "checked": true });
+        let ticked = ok(call(&store, "set_checklist_item", &arguments));
+
+        assert_eq!(ticked["notes"], "- [x] Backup");
+        let history = ok(call(&store, "task_history", &json!({ "task_id": task["id"] })));
+        let newest = &history[0];
+        assert_eq!((newest["field"].clone(), newest["new_value"].clone()), (json!("checked"), json!("Backup")));
     }
 
     #[test]

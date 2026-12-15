@@ -117,6 +117,7 @@ These appear while a work item is open in the task panel. *ID* stands for the it
 | **Archive** *ID* | | Always. Closes the panel. |
 | **Pin** *ID* / **Unpin** *ID* | | You are an admin. Pins or unpins it in the sidebar. |
 | **Delete** *ID***…** | | You are an admin. Asks for confirmation first. |
+| **New Item in** *project* **Linked to** *ID*… | | One per project. Matches "hand off" and "follow up" too. See [Hand-offs and linked items](05-work-items.md#hand-offs-and-linked-items). |
 | **Move** *ID* **to Project** *project* | | You are an admin. One per other project. See [Move to another project](05-work-items.md#move-to-another-project). |
 
 Lane order is board order: Backlog first, then the board lanes from left to right. The Backlog lane counts even when **Display** hides it. Moving with a command or shortcut puts the item at the top of the new lane. Lane commands appear once the item's project has loaded.

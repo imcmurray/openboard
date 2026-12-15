@@ -123,8 +123,8 @@ pub enum Dialog {
     ProjectSettings(String),
     /// A project's theme editor, by project id.
     ThemeEditor(String),
-    /// The New Work Item form.
-    NewWorkItem,
+    /// The New Work Item form; Some when it makes an item linked to another one.
+    NewWorkItem(Option<crate::draft::Link>),
     /// The list of keyboard shortcuts.
     Shortcuts,
 }
@@ -392,7 +392,7 @@ impl State {
         replace(self.project_list, false);
         replace(self.searching, false);
         // A form already open keeps what was typed.
-        replace(self.dialog, Some(Dialog::NewWorkItem));
+        replace(self.dialog, Some(Dialog::NewWorkItem(None)));
     }
 
     /// Opens the Ctrl K palette.
@@ -556,6 +556,42 @@ impl State {
             self.use_project(task.data.project_id.clone());
         }
         self.selected.set(Some(task.data.id.clone()));
+    }
+
+    /// Opens the work item a note names (`WEB-12`, upper-cased) in the panel: from the loaded items
+    /// when it is there, else found by search. An id that names no open item says so.
+    pub fn open_reference(&self, shown_id: String) {
+        let state = *self;
+        let wanted = shown_id.clone();
+        let named = move |task: &Task| task.display_id(&state.project_key(&task.data.project_id)) == wanted;
+        let loaded = self
+            .tasks
+            .with_untracked(|tasks| tasks.iter().find(|task| named(task)).cloned())
+            .or_else(|| self.all_tasks.with_untracked(|tasks| tasks.iter().find(|task| named(task)).cloned()));
+        // On a project page, the page and address follow the item to its project, as from Ctrl K.
+        let show = move |task: &Task| {
+            let other = state.project_id.get_untracked().as_ref() != Some(&task.data.project_id);
+            if state.page.get_untracked() == Page::Project && other {
+                state.open_project(task.data.project_id.clone());
+                state.selected.set(Some(task.data.id.clone()));
+            } else {
+                state.select_task(task);
+            }
+        };
+        if let Some(task) = loaded {
+            show(&task);
+            return;
+        }
+        let query = shown_id.clone();
+        spawn_local(async move {
+            match api::call::<Vec<Task>>("search_tasks", json!({ "query": query, "limit": 20 })).await {
+                Ok(found) => match found.iter().find(|task| named(task)) {
+                    Some(task) => show(task),
+                    None => state.notify(format!("{shown_id} isn't open. It may be archived or moved.")),
+                },
+                Err(error) => state.report(error),
+            }
+        });
     }
 
     /// Reads the page, project, and tab from the address, once, when the page opens.

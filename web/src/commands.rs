@@ -96,6 +96,11 @@ pub enum Action {
         task_id: String,
         project_id: String,
     },
+    /// New Work Item in `project_id`, linked to `task_id`.
+    CreateLinked {
+        task_id: String,
+        project_id: String,
+    },
     /// The shown id.
     CopyId(String),
     Archive(String),
@@ -250,6 +255,11 @@ fn item_commands(item: &OpenItem, team: &[String], projects: &[ProjectRef], admi
     commands.push(keyed("R", format!("Rename {id}"), "title edit", Action::Rename(task_id())));
     commands.push(command(format!("Copy {id}"), "id clipboard", Action::CopyId(id.clone())));
     commands.push(command(format!("Archive {id}"), "hide remove task", Action::Archive(task_id())));
+    for project in projects {
+        let action = Action::CreateLinked { task_id: task_id(), project_id: project.id.clone() };
+        let title = format!("New Item in {} Linked to {id}…", project.name);
+        commands.push(command(title, format!("{} create follow up hand off handoff", project.key), action));
+    }
     if admin {
         let (word, action) =
             if item.pinned { ("Unpin", Action::Unpin(task_id())) } else { ("Pin", Action::Pin(task_id())) };

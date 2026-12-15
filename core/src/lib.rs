@@ -1,6 +1,7 @@
 uniffi::setup_scaffolding!();
 
 pub mod agent;
+mod checklist;
 pub mod cli;
 mod db;
 mod error;

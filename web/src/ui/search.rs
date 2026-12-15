@@ -108,6 +108,7 @@ pub(super) fn run_command(state: State, action: Action) {
         Action::Assign { task_id, name } => board_menus::assign(state, &task_id, name),
         Action::Unassign(id) => board_menus::assign(state, &id, String::new()),
         Action::MoveToProject { task_id, project_id } => board_menus::move_to_project(state, &task_id, &project_id),
+        Action::CreateLinked { task_id, project_id } => board_menus::create_linked(state, &task_id, &project_id),
         Action::CopyId(shown) => board_menus::copy_id(state, shown),
         Action::Archive(id) => board_menus::archive(state, &id),
         Action::Pin(id) => board_menus::set_pinned(state, &id, true),

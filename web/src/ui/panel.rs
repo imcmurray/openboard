@@ -3,6 +3,7 @@
 use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::json;
+use wasm_bindgen::JsCast;
 
 use super::{State, today};
 use crate::api;
@@ -295,7 +296,9 @@ fn Details(task: Memo<Option<Task>>, notes: NotesEditor) -> impl IntoView {
                     if notes.trim().is_empty() {
                         view! { <p class="muted">"No notes."</p> }.into_any()
                     } else {
-                        view! { <div class="markdown" inner_html=markdown::to_html(&notes)></div> }.into_any()
+                        let keys: Vec<String> = state.projects.with(|projects| projects.iter().map(|project| project.key.clone()).collect());
+                        let html = markdown::to_html(&notes, &keys);
+                        view! { <div class="markdown" on:click=move |event| notes_click(state, &current(), &event) inner_html=html></div> }.into_any()
                     }
                 }}
             </section>
@@ -309,6 +312,30 @@ fn Details(task: Memo<Option<Task>>, notes: NotesEditor) -> impl IntoView {
             </footer>
         </div>
     }
+}
+
+/// A click in the shown notes: an item id opens that item, and a checklist box ticks or unticks
+/// its line, which History records. The box keeps its look until the saved notes draw it again.
+fn notes_click(state: State, task: &Task, event: &web_sys::MouseEvent) {
+    let Some(target) = event.target().and_then(|target| target.dyn_into::<web_sys::Element>().ok()) else { return };
+    if let Ok(Some(link)) = target.closest("a.task-ref") {
+        // With a modifier it stays a link to the project, for a new tab or window.
+        if event.ctrl_key() || event.meta_key() || event.shift_key() || event.alt_key() {
+            return;
+        }
+        event.prevent_default();
+        if let Some(id) = link.get_attribute("data-task") {
+            state.open_reference(id);
+        }
+        return;
+    }
+    let Some(input) = target.dyn_ref::<web_sys::HtmlInputElement>() else { return };
+    let Some(line) = input.get_attribute("data-line").and_then(|line| line.parse::<usize>().ok()) else { return };
+    let checked = input.checked();
+    event.prevent_default();
+    let Some(expected) = task.data.notes.split('\n').nth(line) else { return };
+    let arguments = json!({ "id": task.data.id, "line": line, "expected": expected, "checked": checked });
+    state.change("set_checklist_item", arguments, |_| {});
 }
 
 #[component]

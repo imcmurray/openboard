@@ -23,6 +23,35 @@ pub struct Draft {
     pub assignee: String,
 }
 
+/// The item a new one is linked to: "Create Linked Item" fills the form from it, and the new item's
+/// id is added to its notes.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Link {
+    pub task_id: String,
+    /// The linked item's own project.
+    pub source_project_id: String,
+    /// "OB-7".
+    pub shown_id: String,
+    pub title: String,
+    /// The project the new item goes in (the form starts there).
+    pub project_id: String,
+}
+
+impl Link {
+    /// The new item's notes: a line naming this item, which the notes show as a link to it.
+    pub fn notes(&self) -> String {
+        format!("For {}", self.shown_id)
+    }
+}
+
+/// `notes` with a checklist line for the linked item `shown_id` added at the end, so it can be
+/// ticked once that item is done. Its id in the notes opens it.
+pub fn with_link_line(notes: &str, shown_id: &str, title: &str) -> String {
+    let line = format!("- [ ] {shown_id} {}", title.trim());
+    let kept = notes.trim_end();
+    if kept.is_empty() { line } else { format!("{kept}\n\n{line}") }
+}
+
 /// The first lane (in the given order) whose status is To Do; else the first lane; else None.
 pub fn default_lane(lanes: &[Lane]) -> Option<String> {
     lanes.iter().find(|lane| lane.status == Status::Todo).or_else(|| lanes.first()).map(|lane| lane.id.clone())
@@ -54,6 +83,12 @@ impl Draft {
             module_id,
             assignee: String::new(),
         }
+    }
+
+    /// A draft for an item linked to `link`, in its project: the linked item's title, and notes
+    /// naming it.
+    pub fn linked(link: &Link) -> Draft {
+        Draft { title: link.title.clone(), notes: link.notes(), ..Draft::new(&link.project_id, &[], None) }
     }
 
     /// The same draft moved to another project: its default lane, and only the labels and module that
@@ -113,5 +148,33 @@ impl Draft {
         let label_ids = (!wanted.is_empty() && wanted != had).then(|| self.label_ids.clone());
         let assignee = (!self.assignee.is_empty() && self.assignee != data.assignee).then(|| self.assignee.clone());
         FollowUps { edits, label_ids, assignee }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn link() -> Link {
+        Link {
+            task_id: "t7".into(),
+            source_project_id: "p1".into(),
+            shown_id: "OB-7".into(),
+            title: "Printer setup".into(),
+            project_id: "p2".into(),
+        }
+    }
+
+    #[test]
+    fn should_fill_a_linked_draft_from_the_item_it_links_to() {
+        let draft = Draft::linked(&link());
+        assert_eq!((draft.project_id.as_str(), draft.title.as_str()), ("p2", "Printer setup"));
+        assert_eq!(draft.notes, "For OB-7");
+    }
+
+    #[test]
+    fn should_add_the_new_item_as_a_checklist_line_at_the_end() {
+        assert_eq!(with_link_line("", "WEB-14", " Port "), "- [ ] WEB-14 Port");
+        assert_eq!(with_link_line("Call vendor\n\n", "WEB-14", "Port"), "Call vendor\n\n- [ ] WEB-14 Port");
     }
 }

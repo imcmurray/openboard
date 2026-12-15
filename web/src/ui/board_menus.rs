@@ -16,6 +16,7 @@ use crate::api;
 use crate::appearance::{Scheme, Surface};
 use crate::board::{columns, delete_target, lane_move_index, other_lanes};
 use crate::display::{Density, Display, DoneWindow};
+use crate::draft::Link;
 use crate::filters::priority_name;
 use crate::menu::{Anchor, CardItem, LaneItem, card_items, lane_items};
 use crate::model::{Edit, Kind, Label, Lane, Module, Priority, Project, Status, Task, Teammate};
@@ -337,6 +338,22 @@ pub(super) fn move_to_project(state: State, task_id: &str, project_id: &str) {
     });
 }
 
+/// Opens New Work Item in `project_id`, filled from the item `task_id` and linked to it: the new
+/// item's notes name it, and its notes get a checklist line for the new one.
+pub(super) fn create_linked(state: State, task_id: &str, project_id: &str) {
+    let Some(task) = find_task(state, task_id) else { return };
+    let link = Link {
+        task_id: task.data.id.clone(),
+        source_project_id: task.data.project_id.clone(),
+        shown_id: display_id(state, &task),
+        title: task.data.title.clone(),
+        project_id: project_id.to_string(),
+    };
+    state.menu.set(None);
+    state.searching.set(false);
+    state.dialog.set(Some(Dialog::NewWorkItem(Some(link))));
+}
+
 pub(super) fn set_pinned(state: State, task_id: &str, pin: bool) {
     let method = if pin { "pin_item" } else { "unpin_item" };
     change(state, method, json!({ "kind": "task", "item_id": task_id }));
@@ -543,6 +560,19 @@ fn card_entries(state: State, task_id: &str) -> Vec<Entry> {
                     .collect();
                 entries.push(submenu("Assignee", choices));
             }
+            CardItem::CreateLinked => {
+                let projects: Vec<(String, String)> = state.projects.with_untracked(|projects| {
+                    projects.iter().map(|project| (project.id.clone(), project.name.clone())).collect()
+                });
+                let choices = projects
+                    .into_iter()
+                    .map(|(project_id, name)| {
+                        let id = id.clone();
+                        action(&format!("{name}…"), move || create_linked(state, &id, &project_id))
+                    })
+                    .collect();
+                entries.push(submenu("Create Linked Item in", choices));
+            }
             CardItem::MoveToProject => {
                 let others: Vec<(String, String)> = state.projects.with_untracked(|projects| {
                     projects
@@ -613,7 +643,7 @@ pub fn DialogHost() -> impl IntoView {
             // An archived task is never among the board's, so its dialog stays. The new item's form
             // chooses again by itself when something it chose goes.
             Some(
-                Dialog::ModuleEditor(None) | Dialog::DeleteArchived { .. } | Dialog::NewWorkItem | Dialog::Shortcuts,
+                Dialog::ModuleEditor(None) | Dialog::DeleteArchived { .. } | Dialog::NewWorkItem(_) | Dialog::Shortcuts,
             )
             | None => false,
         });
@@ -632,7 +662,7 @@ pub fn DialogHost() -> impl IntoView {
                 state.is_admin().then(|| view! { <ProjectSettings id=id /> }).into_any()
             }
             Dialog::ThemeEditor(id) => state.is_admin().then(|| view! { <ThemeEditor id=id /> }).into_any(),
-            Dialog::NewWorkItem => view! { <NewWorkItem /> }.into_any(),
+            Dialog::NewWorkItem(link) => view! { <NewWorkItem link=link /> }.into_any(),
             Dialog::Shortcuts => view! { <ShortcutsDialog /> }.into_any(),
         })}
     }

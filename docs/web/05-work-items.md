@@ -143,7 +143,7 @@ An item without notes shows "No notes."
 | `## Heading` (one to six `#`) | A heading |
 | `**bold**`, `*italic*`, `~~strike~~` | **bold**, *italic*, ~~strike~~ |
 | `- item` or `1. item` | A bulleted or numbered list |
-| `- [ ] to do` and `- [x] done` | A checklist. The boxes show checked or unchecked but can't be ticked in the view; edit the text to change them. |
+| `- [ ] to do` and `- [x] done` | A checklist you can tick: see [Checklists](#checklists). |
 | `> quote` | A block quote |
 | `` `code` `` | Inline code |
 | A block fenced with three backticks | A code block (no syntax colors) |
@@ -152,6 +152,16 @@ An item without notes shows "No notes."
 | `[text](https://example.com/page)` or `<https://example.com/page>` | A link |
 
 A bare web address without `[text](…)` or `<…>` stays plain text.
+
+An item ID of any project, such as `WEB-12`, becomes a link. Choosing it opens that item in the panel and, on a project page, goes to its project. Hold `Ctrl` (or `Cmd`) to open the project in a new tab instead. An ID inside code or inside another link stays text. If the item was archived or moved to another project, a message says it isn't open.
+
+### Checklists
+
+Anyone who can open the item can tick a checklist box straight from the notes, with no need to choose **Edit**. Choose the box again to untick it. A ticked item is struck through.
+
+Each tick adds a **Checked:** *item* entry to History, and each untick an **Unchecked:** *item* entry, with who did it, so a hand-off shows who finished each step and when.
+
+If someone changed the notes after you opened them, the tick is refused with "These notes changed since they were shown. Look again and retry." and the panel shows the current notes.
 
 ### Safety rules for notes
 
@@ -204,6 +214,19 @@ The item goes to the top of the first lane in the new project with the same stat
 
 It keeps its title, notes, type, priority, due date, assignee and history. It keeps a label or module only when the new project has one of the same name; the rest are dropped. A pin on it is removed. History adds **Project:** *old ID* → *new ID*. The old ID no longer finds it. Archived items can't be moved: restore them first.
 
+Moving is for an item that belongs in the other project for good. For a hand-off that comes back, see the next section.
+
+## Hand-offs and linked items
+
+To get someone's help on your item and have it come back to you, keep it in your project and change its **Assignee**. It shows in their **My work**, they do their part, and they assign it back. History records each change.
+
+When their part is work of its own that their project should track, create a linked item instead:
+
+- In the card menu, choose a project under **Create Linked Item in**.
+- In the `Ctrl K` palette, with the item open, run **New Item in** *project* **Linked to OB-12…**.
+
+The New Work Item form opens as **New Item Linked to OB-12**, in that project, with the item's title already selected so typing replaces it, and "For OB-12" in the notes. When you create it, a checklist line such as `- [ ] WEB-31 Open the switch port` is added to the end of OB-12's notes. Each ID links to the other item, and ticking the line in OB-12 once WEB-31 is done records it in History. Members and admins can both create linked items.
+
 ## Archive, restore and delete
 
 ### Archive
@@ -253,6 +276,7 @@ Each entry shows what changed, then who made the change and when: "just now", "5
 | **Created** | The item was created. |
 | **Title:** *old* → *new* | The title changed. |
 | **Notes edited** | The notes changed. The text itself isn't shown. |
+| **Checked:** *item* / **Unchecked:** *item* | Someone ticked or unticked a checklist box in the notes. |
 | **Status:** *old lane* → *new lane* | The item moved to another lane, by any means, including when an admin deleted its lane. Shows lane names. |
 | **Type:** *old* → *new* | The type changed. |
 | **Priority:** *old* → *new* | The priority changed. "No priority" stands for none. |

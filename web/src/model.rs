@@ -342,6 +342,8 @@ impl Change {
         match (self.old_value.is_empty(), self.new_value.is_empty()) {
             _ if self.field == "created" => field,
             _ if self.field == "notes" => "Notes edited".to_string(),
+            _ if self.field == "checked" => format!("Checked: {}", self.new_value),
+            _ if self.field == "unchecked" => format!("Unchecked: {}", self.new_value),
             (true, true) => field,
             (true, false) => format!("{field}: {}", self.new_value),
             (false, true) => format!("{field}: {} → none", self.old_value),
@@ -784,6 +786,8 @@ pub(crate) mod tests {
         assert_eq!(change("due date", "", "2026-12-24", "Sam").describe(), "Due date: 2026-12-24");
         assert_eq!(change("module", "Launch", "", "Sam").describe(), "Module: Launch → none");
         assert_eq!(change("notes", "old text", "new text", "Sam").describe(), "Notes edited");
+        assert_eq!(change("checked", "", "Backup", "Sam").describe(), "Checked: Backup");
+        assert_eq!(change("unchecked", "", "Backup", "Sam").describe(), "Unchecked: Backup");
     }
 
     #[test]

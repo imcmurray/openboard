@@ -3,6 +3,7 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use rusqlite::{Connection, TransactionBehavior};
 
+use crate::checklist;
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
@@ -814,6 +815,36 @@ impl ProjectStore {
         if task.assignee != assignee {
             db::set_task_assignee(&transaction, &id, &assignee)?;
             record(&transaction, &id, "assignee", &task.assignee, &assignee, &self.current_actor())?;
+        }
+        let saved = db::task(&transaction, &id)?;
+        transaction.commit()?;
+        Ok(saved)
+    }
+
+    /// Ticks (`checked`) or unticks the checklist box on line `line` (from 0) of the task's notes, and
+    /// records it in History as "checked" or "unchecked" with the item's text. `expected` is the line
+    /// as the person saw it: when the notes changed under them the tick is refused, so it can't land
+    /// on another item. A box that already reads `checked` changes nothing.
+    pub fn set_checklist_item(
+        &self,
+        id: String,
+        line: u32,
+        expected: String,
+        checked: bool,
+    ) -> Result<TaskItem, CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let mut task = db::task(&transaction, &id)?;
+        if task.archived_at.is_some() {
+            return Err(CoreError::invalid("Restore this task before changing its checklist."));
+        }
+        if let Some(ticked) =
+            checklist::tick(&task.notes, line as usize, &expected, checked).map_err(CoreError::invalid)?
+        {
+            task.notes = ticked.notes;
+            db::upsert_task(&transaction, &task)?;
+            let field = if checked { "checked" } else { "unchecked" };
+            record(&transaction, &id, field, "", &ticked.item, &self.current_actor())?;
         }
         let saved = db::task(&transaction, &id)?;
         transaction.commit()?;
@@ -2716,5 +2747,39 @@ mod tests {
         assert_eq!(arrivals[&moved_in.id].actor, "Ian");
         assert!(store.task_arrivals(from.id, 0).unwrap().is_empty());
         assert!(store.task_arrivals(to.id, db::now_millis() + 60_000).unwrap().is_empty());
+    }
+
+    #[test]
+    fn checklist_ticks_change_one_line_and_each_shows_in_history() {
+        let store = store();
+        let project = store.create_project("Management".into()).unwrap();
+        let mut task = store.create_task(lane(&store, &project, TaskStatus::Todo).id, "Rollout".into(), false).unwrap();
+        task.notes = "Steps\n- [ ] Backup\n- [ ] Restore".into();
+        store.update_task(task.clone()).unwrap();
+        store.set_actor("Sam");
+
+        let ticked = store.set_checklist_item(task.id.clone(), 1, "- [ ] Backup".into(), true).unwrap();
+        store.set_checklist_item(task.id.clone(), 1, "- [x] Backup".into(), false).unwrap();
+        let again = store.set_checklist_item(task.id.clone(), 2, "- [ ] Restore".into(), false).unwrap();
+
+        assert_eq!(ticked.notes, "Steps\n- [x] Backup\n- [ ] Restore");
+        assert_eq!(again.notes, "Steps\n- [ ] Backup\n- [ ] Restore");
+        let ticks: Vec<(String, String, String)> = store
+            .task_history(task.id.clone())
+            .unwrap()
+            .into_iter()
+            .filter(|change| change.field.ends_with("checked"))
+            .map(|change| (change.field, change.new_value, change.actor))
+            .collect();
+        assert_eq!(
+            ticks,
+            vec![
+                ("unchecked".into(), "Backup".into(), "Sam".into()),
+                ("checked".into(), "Backup".into(), "Sam".into()),
+            ]
+        );
+        assert!(store.set_checklist_item(task.id.clone(), 1, "- [ ] Restore".into(), true).is_err());
+        store.archive_task(task.id.clone()).unwrap();
+        assert!(store.set_checklist_item(task.id, 1, "- [ ] Backup".into(), true).is_err());
     }
 }

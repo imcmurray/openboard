@@ -8,9 +8,9 @@ use serde_json::{Value, json};
 use super::{Page, State, replace};
 use crate::api::{self, ApiError};
 use crate::board::columns;
-use crate::draft::Draft;
+use crate::draft::{Draft, Link, with_link_line};
 use crate::filters::priority_name;
-use crate::model::{Kind, Label, Lane, Module, Priority, Task};
+use crate::model::{Edit, Kind, Label, Lane, Module, Priority, Task};
 use crate::spaces::Scope;
 
 /// What the chosen project offers.
@@ -52,6 +52,16 @@ async fn follow_up(draft: &Draft, created: &Task) -> Result<(), ApiError> {
     Ok(())
 }
 
+/// Adds a checklist line for `created` to the notes of the item it is linked to, read fresh so an
+/// edit made since the form opened is kept.
+async fn link_back(link: &Link, created: &Task, shown: &str) -> Result<(), ApiError> {
+    let tasks = api::call::<Vec<Task>>("tasks", json!({ "project_id": link.source_project_id })).await?;
+    let Some(source) = tasks.into_iter().find(|task| task.data.id == link.task_id) else { return Ok(()) };
+    let notes = with_link_line(&source.data.notes, shown, &created.data.title);
+    api::call::<Value>("update_task_from", source.edited_arguments(&[Edit::Notes(notes)])).await?;
+    Ok(())
+}
+
 /// Changes the draft, redrawing only when something differs.
 fn edit(draft: RwSignal<Draft>, change: impl FnOnce(&mut Draft)) {
     let mut next = draft.get_untracked();
@@ -60,7 +70,7 @@ fn edit(draft: RwSignal<Draft>, change: impl FnOnce(&mut Draft)) {
 }
 
 #[component]
-pub fn NewWorkItem() -> impl IntoView {
+pub fn NewWorkItem(link: Option<Link>) -> impl IntoView {
     let state = expect_context::<State>();
     let on_project = state.page.get_untracked() == Page::Project;
     let first = state.projects.with_untracked(|projects| projects.first().map(|project| project.id.clone()));
@@ -70,7 +80,11 @@ pub fn NewWorkItem() -> impl IntoView {
         Some(Scope::Module(id)) if on_project => Some(id.clone()),
         _ => None,
     });
-    let draft = RwSignal::new(Draft::new(&start, &[], module));
+    let draft = RwSignal::new(match &link {
+        Some(link) => Draft::linked(link),
+        None => Draft::new(&start, &[], module),
+    });
+    let link = StoredValue::new(link);
     let create_more = RwSignal::new(false);
     let busy = RwSignal::new(false);
     let error = RwSignal::new(None::<String>);
@@ -87,6 +101,11 @@ pub fn NewWorkItem() -> impl IntoView {
     Effect::new(move |_| {
         if let Some(input) = title.get() {
             let _ = input.focus();
+            // A linked item starts with the other item's title, selected, so typing replaces it.
+            // The value is written after this runs, so it waits a frame.
+            if link.with_value(Option::is_some) {
+                request_animation_frame(move || input.select());
+            }
         }
     });
 
@@ -152,7 +171,12 @@ pub fn NewWorkItem() -> impl IntoView {
             let arguments = json!({ "lane_id": wanted.lane_id, "title": wanted.title_to_send(), "at_top": false });
             let outcome = match api::call::<Task>("create_task", arguments).await {
                 Ok(created) => {
-                    let followed = follow_up(&wanted, &created).await;
+                    let mut followed = follow_up(&wanted, &created).await;
+                    if followed.is_ok()
+                        && let Some(link) = link.get_value()
+                    {
+                        followed = link_back(&link, &created, &created.display_id(&key)).await;
+                    }
                     Ok((created, followed))
                 }
                 Err(failed) => Err(failed),
@@ -170,7 +194,8 @@ pub fn NewWorkItem() -> impl IntoView {
                     error.set(Some(format!("Created {shown}, but {}", failed.message)));
                 }
                 Ok((created, Ok(()))) if create_more.get_untracked() => {
-                    edit(draft, |draft| *draft = draft.cleared_for_more());
+                    let notes = link.with_value(|link| link.as_ref().map(Link::notes)).unwrap_or_default();
+                    edit(draft, |draft| *draft = Draft { notes, ..draft.cleared_for_more() });
                     status.set(format!("Created {}", created.display_id(&key)));
                 }
                 Ok((created, Ok(()))) => {
@@ -254,7 +279,10 @@ pub fn NewWorkItem() -> impl IntoView {
                 on:click=|event| event.stop_propagation()
                 on:keydown=keydown
             >
-                <h2>"New Work Item"</h2>
+                <h2>{move || link.with_value(|link| match link {
+                    Some(link) => format!("New Item Linked to {}", link.shown_id),
+                    None => "New Work Item".to_string(),
+                })}</h2>
                 <div class="new-item-field">
                     <label for="new-item-title">"Title"</label>
                     <input

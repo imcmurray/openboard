@@ -3,25 +3,114 @@
 //! Notes are Markdown written by anyone on the team, and the page shows the HTML. So raw HTML in a
 //! note shows as text, links go only to web, mail, or in-page addresses, and images become links
 //! (an image would load from wherever its address points as soon as someone opens the task).
+//!
+//! Two things are live: a checklist box carries its source line (`data-line`, counted from 0 on
+//! `\n`) so the panel can tick it, and a work item id of a known project (`WEB-12`) becomes a link
+//! (`a.task-ref`, `data-task="WEB-12"`, `href="#WEB"`) that the panel opens. Ids inside code and
+//! inside other links stay text.
+
+use std::ops::Range;
 
 use pulldown_cmark::{CowStr, Event, Options, Parser, Tag, TagEnd, html};
 
-pub fn to_html(markdown: &str) -> String {
+/// `markdown` as HTML. `project_keys` are the keys whose ids become links (any case).
+pub fn to_html(markdown: &str, project_keys: &[String]) -> String {
     let options = Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS | Options::ENABLE_TABLES;
-    let events = Parser::new_ext(markdown, options).map(|event| match event {
-        Event::Html(text) | Event::InlineHtml(text) => Event::Text(text),
-        Event::Start(Tag::Link { link_type, dest_url, title, id }) => {
-            Event::Start(Tag::Link { link_type, dest_url: safe_url(dest_url), title, id })
+    // Inside a link or a code block, an id stays text.
+    let mut plain_depth = 0_usize;
+    let mut events = Vec::new();
+    for (event, range) in Parser::new_ext(markdown, options).into_offset_iter() {
+        match event {
+            Event::Html(text) | Event::InlineHtml(text) => events.push(Event::Text(text)),
+            Event::Start(Tag::Link { link_type, dest_url, title, id }) => {
+                plain_depth += 1;
+                events.push(Event::Start(Tag::Link { link_type, dest_url: safe_url(dest_url), title, id }));
+            }
+            Event::Start(Tag::Image { link_type, dest_url, title, id }) => {
+                plain_depth += 1;
+                events.push(Event::Start(Tag::Link { link_type, dest_url: safe_url(dest_url), title, id }));
+            }
+            Event::End(TagEnd::Image | TagEnd::Link) => {
+                plain_depth = plain_depth.saturating_sub(1);
+                events.push(Event::End(TagEnd::Link));
+            }
+            Event::Start(Tag::CodeBlock(kind)) => {
+                plain_depth += 1;
+                events.push(Event::Start(Tag::CodeBlock(kind)));
+            }
+            Event::End(TagEnd::CodeBlock) => {
+                plain_depth = plain_depth.saturating_sub(1);
+                events.push(Event::End(TagEnd::CodeBlock));
+            }
+            Event::TaskListMarker(checked) => {
+                let line = markdown[..range.start].matches('\n').count();
+                let checked = if checked { " checked=\"\"" } else { "" };
+                let title = if checked.is_empty() { "Tick" } else { "Untick" };
+                events.push(Event::InlineHtml(
+                    format!("<input type=\"checkbox\" class=\"check\" data-line=\"{line}\" aria-label=\"{title}\"{checked}/>\n")
+                        .into(),
+                ));
+            }
+            Event::Text(text) if plain_depth == 0 => {
+                let found = task_refs(&text, project_keys);
+                if found.is_empty() {
+                    events.push(Event::Text(text));
+                    continue;
+                }
+                let mut at = 0;
+                for (range, id) in found {
+                    if range.start > at {
+                        events.push(Event::Text(text[at..range.start].to_string().into()));
+                    }
+                    let key = &id[..id.rfind('-').unwrap_or(id.len())];
+                    events.push(Event::InlineHtml(
+                        format!("<a class=\"task-ref\" href=\"#{key}\" data-task=\"{id}\">").into(),
+                    ));
+                    events.push(Event::Text(text[range.clone()].to_string().into()));
+                    events.push(Event::InlineHtml("</a>".into()));
+                    at = range.end;
+                }
+                if at < text.len() {
+                    events.push(Event::Text(text[at..].to_string().into()));
+                }
+            }
+            other => events.push(other),
         }
-        Event::Start(Tag::Image { link_type, dest_url, title, id }) => {
-            Event::Start(Tag::Link { link_type, dest_url: safe_url(dest_url), title, id })
-        }
-        Event::End(TagEnd::Image) => Event::End(TagEnd::Link),
-        other => other,
-    });
+    }
     let mut output = String::new();
-    html::push_html(&mut output, events);
+    html::push_html(&mut output, events.into_iter());
     output
+}
+
+/// Where `text` names a work item of one of `project_keys`: `KEY-12`, standing alone (no letter,
+/// digit, `-` or `_` right before or after), with the id upper-cased.
+pub fn task_refs(text: &str, project_keys: &[String]) -> Vec<(Range<usize>, String)> {
+    let bytes = text.as_bytes();
+    let part = |byte: u8| byte.is_ascii_alphanumeric() || byte == b'_';
+    let mut found = Vec::new();
+    let mut at = 0;
+    while at < bytes.len() {
+        if !bytes[at].is_ascii_alphanumeric() || (at > 0 && (part(bytes[at - 1]) || bytes[at - 1] == b'-')) {
+            at += 1;
+            continue;
+        }
+        let key_end = at + bytes[at..].iter().take_while(|byte| byte.is_ascii_alphanumeric()).count();
+        let dash = bytes.get(key_end) == Some(&b'-');
+        let digits =
+            if dash { bytes[key_end + 1..].iter().take_while(|byte| byte.is_ascii_digit()).count() } else { 0 };
+        let end = key_end + 1 + digits;
+        let stands_alone = bytes.get(end).is_none_or(|byte| !part(*byte) && *byte != b'-');
+        if digits > 0 && stands_alone {
+            let key = &text[at..key_end];
+            if project_keys.iter().any(|known| known.eq_ignore_ascii_case(key)) {
+                found.push((at..end, text[at..end].to_ascii_uppercase()));
+            }
+            at = end;
+        } else {
+            at = key_end.max(at + 1);
+        }
+    }
+    found
 }
 
 const SAFE_SCHEMES: [&str; 3] = ["http", "https", "mailto"];
@@ -43,6 +132,10 @@ fn safe_url(url: CowStr<'_>) -> CowStr<'_> {
 mod tests {
     use super::*;
 
+    fn to_html(markdown: &str) -> String {
+        super::to_html(markdown, &["WEB".to_string(), "OB".to_string()])
+    }
+
     #[test]
     fn should_format_headings_lists_and_emphasis() {
         assert_eq!(
@@ -52,11 +145,34 @@ mod tests {
     }
 
     #[test]
-    fn should_show_checklists_as_boxes_that_cannot_be_ticked() {
+    fn should_show_checklist_boxes_with_their_source_line() {
         assert_eq!(
-            to_html("- [x] Backup\n- [ ] Restore"),
-            "<ul>\n<li><input disabled=\"\" type=\"checkbox\" checked=\"\"/>\nBackup</li>\n<li><input disabled=\"\" type=\"checkbox\"/>\nRestore</li>\n</ul>\n"
+            to_html("Steps\n\n- [x] Backup\n- [ ] Restore"),
+            "<p>Steps</p>\n<ul>\n<li><input type=\"checkbox\" class=\"check\" data-line=\"2\" aria-label=\"Untick\" checked=\"\"/>\nBackup</li>\n<li><input type=\"checkbox\" class=\"check\" data-line=\"3\" aria-label=\"Tick\"/>\nRestore</li>\n</ul>\n"
         );
+        assert!(to_html("> 1. [ ] Quoted").contains("data-line=\"0\""));
+        assert!(!to_html("```\n- [ ] code\n```").contains("<input"));
+    }
+
+    #[test]
+    fn should_link_ids_of_known_projects() {
+        assert_eq!(
+            to_html("For web-7, not XYZ-3."),
+            "<p>For <a class=\"task-ref\" href=\"#WEB\" data-task=\"WEB-7\">web-7</a>, not XYZ-3.</p>\n"
+        );
+        assert_eq!(to_html("`WEB-7`"), "<p><code>WEB-7</code></p>\n");
+        assert_eq!(to_html("[see](https://example.com) WEB-7").matches("task-ref").count(), 1);
+        assert_eq!(to_html("[WEB-7](https://example.com)").matches("task-ref").count(), 0);
+    }
+
+    #[test]
+    fn should_find_ids_only_where_they_stand_alone() {
+        let keys = ["WEB".to_string(), "OB".to_string()];
+        let ids = |text: &str| task_refs(text, &keys).into_iter().map(|(_, id)| id).collect::<Vec<_>>();
+        assert_eq!(ids("WEB-12 and (OB-3), OB-4."), ["WEB-12", "OB-3", "OB-4"]);
+        for none in ["XWEB-12", "WEB-12a", "WEB-", "WEB-12-3", "my_WEB-1", "WEB-1_x", "OB-1-2", "a-WEB-1"] {
+            assert!(ids(none).is_empty(), "{none}");
+        }
     }
 
     #[test]

@@ -49,6 +49,7 @@ A third rule applies to everyone: an item can be assigned only to someone on the
 | **Restore** an archived work item | Yes | Yes |
 | **Delete…** a work item for good (card menu, palette, Archived Items page) | No | Yes |
 | **Pin to Sidebar** / **Unpin from Sidebar** a work item | No | Yes |
+| Tick checklist boxes in notes; **Create Linked Item** (card menu, palette) | Yes | Yes |
 | **Move to Project** a work item (card menu, palette) | No | Yes |
 
 ### Project setup
@@ -101,7 +102,7 @@ Members export a project from the Project options menu (**Export Project**), whi
 | Menu | Member sees | Admin also sees |
 |---|---|---|
 | Project options (**…** in the space header, or right-click the header) | **Export Project**, **Archived Items** | **Rename…**, **New Module…**, **Project Settings…**, **Edit Theme…** |
-| Card menu (right-click a card or list row) | **Open**, **Status**, **Priority**, **Type**, **Labels**, **Assign to me**, **Assignee**, **Copy ID**, **Archive** | **Pin to Sidebar** / **Unpin from Sidebar**, **Move to Project**, **Delete…** |
+| Card menu (right-click a card or list row) | **Open**, **Status**, **Priority**, **Type**, **Labels**, **Assign to me**, **Assignee**, **Create Linked Item in**, **Copy ID**, **Archive** | **Pin to Sidebar** / **Unpin from Sidebar**, **Move to Project**, **Delete…** |
 | Lane options (**…** on a lane header) | — (no button) | **Rename…**, **Counts As**, **Move Left**, **Move Right**, **Delete Lane…** |
 | Pinned item options (right-click a pin) | — (browser menu) | **Unpin from Sidebar** |
 

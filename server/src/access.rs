@@ -30,6 +30,7 @@ const MEMBER_METHODS: &[&str] = &[
     "set_task_status",
     "set_task_labels",
     "set_task_assignee",
+    "set_checklist_item",
     "archive_task",
     "restore_task",
 ];
@@ -57,6 +58,7 @@ mod tests {
             "task_activity",
             "task_arrivals",
             "set_task_assignee",
+            "set_checklist_item",
         ] {
             assert!(allows(Role::Member, method), "{method}");
         }

@@ -164,6 +164,7 @@ Right-click a card, or focus it and press `Shift+F10` or the `ContextMenu` key, 
 | **Labels** ▸ | Everyone, when the project has labels | A checkbox per label. Each choice adds or removes that label. |
 | **Assign to me** | Everyone, unless the item is already yours | Assigns the item to you. |
 | **Assignee** ▸ | Everyone | **Nobody**, then everyone on the team. If the item's assignee is no longer on the team, that name is listed too. |
+| **Create Linked Item in** ▸ | Everyone | Lists every project. Opens New Work Item there, linked to this item: see [Hand-offs and linked items](05-work-items.md#hand-offs-and-linked-items). |
 | **Move to Project** ▸ | Admins, when there is another project | Lists the other projects. Choosing one moves the item there: see [Move to another project](05-work-items.md#move-to-another-project). |
 | **Copy ID** | Everyone | Copies the ID, such as `OB-12`. A message says "Copied OB-12". If the browser has no clipboard access, it says "Couldn't copy OB-12". Browsers allow copying only on pages served over HTTPS. |
 | **Archive** | Everyone | Archives the item at once, with no confirmation. It leaves the board, and the panel closes if it showed that item. See [Archive, restore and delete](05-work-items.md#archive-restore-and-delete). |

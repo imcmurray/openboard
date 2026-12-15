@@ -112,6 +112,8 @@ pub enum CardItem {
     Labels,
     AssignToMe,
     Assignee,
+    /// A submenu of every project: New Work Item there, linked to this one.
+    CreateLinked,
     /// Admin only: a submenu of the other projects.
     MoveToProject,
     CopyId,
@@ -130,6 +132,7 @@ pub fn card_items(is_admin: bool, has_labels: bool, assigned_to_me: bool, pinned
         (CardItem::Labels, has_labels),
         (CardItem::AssignToMe, !assigned_to_me),
         (CardItem::Assignee, true),
+        (CardItem::CreateLinked, true),
         (CardItem::MoveToProject, is_admin),
         (CardItem::CopyId, true),
         (CardItem::Archive, true),
@@ -289,6 +292,7 @@ mod tests {
                 CardItem::Labels,
                 CardItem::AssignToMe,
                 CardItem::Assignee,
+                CardItem::CreateLinked,
                 CardItem::MoveToProject,
                 CardItem::CopyId,
                 CardItem::Archive,
@@ -307,6 +311,7 @@ mod tests {
                 CardItem::Priority,
                 CardItem::Type,
                 CardItem::Assignee,
+                CardItem::CreateLinked,
                 CardItem::CopyId,
                 CardItem::Archive,
             ]

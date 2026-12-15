@@ -342,6 +342,11 @@ fn should_list_every_admin_command_in_order_with_its_action() {
         ("Rename OB-12", Action::Rename(id())),
         ("Copy OB-12", Action::CopyId("OB-12".to_string())),
         ("Archive OB-12", Action::Archive(id())),
+        (
+            "New Item in Openboard Linked to OB-12…",
+            Action::CreateLinked { task_id: id(), project_id: "p1".to_string() },
+        ),
+        ("New Item in Website Linked to OB-12…", Action::CreateLinked { task_id: id(), project_id: "p2".to_string() }),
         ("Pin OB-12", Action::Pin(id())),
         ("Delete OB-12…", Action::Delete(id())),
         ("Move OB-12 to Project Website", Action::MoveToProject { task_id: id(), project_id: "p2".to_string() }),
@@ -366,6 +371,10 @@ fn should_leave_admin_commands_out_for_a_member() {
     }
     // Exporting is open to members, as in the Project options menu and on the server.
     assert!(titles(&member).iter().any(|title| title.starts_with("Export ")));
+    // So is a linked item, which takes only create_task and update_task_from.
+    assert!(titles(&member).contains(&"New Item in Website Linked to OB-12…"));
+    let handoff = matching(member.clone(), "hand off website");
+    assert_eq!(titles(&handoff), ["New Item in Website Linked to OB-12…"]);
     let settings = matching(member, "settings");
     assert!(!titles(&settings).iter().any(|title| title.starts_with("Project Settings for")));
 }
