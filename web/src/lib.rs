@@ -19,6 +19,7 @@ pub mod icons;
 pub mod markdown;
 pub mod menu;
 pub mod model;
+pub mod org;
 pub mod planning;
 pub mod shortcuts;
 pub mod spaces;

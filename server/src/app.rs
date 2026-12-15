@@ -74,15 +74,27 @@ impl Server {
     /// name, so the server keeps assignments to the people who can open the board.
     fn check_assignee(&self, arguments: &Value) -> Result<(), Response> {
         let Some(assignee) = arguments.get("assignee").and_then(Value::as_str) else { return Ok(()) };
-        let assignee = assignee.trim();
-        if assignee.is_empty() || self.team.iter().any(|teammate| teammate.name == assignee) {
+        self.check_on_team(assignee)
+    }
+
+    /// The lead and members of `set_project_people` must all be on the team.
+    fn check_project_people(&self, arguments: &Value) -> Result<(), Response> {
+        let lead = arguments.get("lead").and_then(Value::as_str).into_iter();
+        let members =
+            arguments.get("members").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str);
+        lead.chain(members).try_for_each(|name| self.check_on_team(name))
+    }
+
+    fn check_on_team(&self, name: &str) -> Result<(), Response> {
+        let name = name.trim();
+        if name.is_empty() || self.team.iter().any(|teammate| teammate.name == name) {
             return Ok(());
         }
         let names: Vec<&str> = self.team.iter().map(|teammate| teammate.name.as_str()).collect();
         Err(error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid_input",
-            &format!("'{assignee}' is not on the team. Pick one of: {}.", names.join(", ")),
+            &format!("'{name}' is not on the team. Pick one of: {}.", names.join(", ")),
         ))
     }
 
@@ -187,9 +199,12 @@ async fn call(
     if !access::allows(member.role, &method) {
         return error(StatusCode::FORBIDDEN, "forbidden", &format!("Only an admin can use '{method}'."));
     }
-    if method == "set_task_assignee"
-        && let Err(response) = server.check_assignee(&arguments)
-    {
+    let checked = match method.as_str() {
+        "set_task_assignee" => server.check_assignee(&arguments),
+        "set_project_people" => server.check_project_people(&arguments),
+        _ => Ok(()),
+    };
+    if let Err(response) = checked {
         return response;
     }
     let store = Arc::clone(&member.store);

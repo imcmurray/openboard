@@ -72,6 +72,7 @@ pub(super) fn run_command(state: State, action: Action) {
         Action::Home => state.open_page(Page::Home),
         Action::MyWork => state.open_page(Page::MyWork),
         Action::Team => state.open_page(Page::Team),
+        Action::Organization => state.open_page(Page::Organization),
         Action::AllProjects => state.open_all_projects(),
         Action::Rename(_) => keys::rename(state),
         Action::ToggleSidebar => state.set_sidebar_hidden(!state.sidebar_hidden.get_untracked()),

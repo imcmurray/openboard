@@ -111,8 +111,72 @@ pub fn Overview() -> impl IntoView {
                         }
                     />
                 </section>
+                <PeopleCard />
             </div>
         </div>
+    }
+}
+
+/// Who leads and works on the project, each with their open items in it. Admins change it in
+/// Project Settings or on the Organization page.
+#[component]
+fn PeopleCard() -> impl IntoView {
+    let state = expect_context::<State>();
+    let rows = Memo::new(move |_| {
+        let Some(project_id) = state.project_id.get() else { return Vec::new() };
+        let people = state.people.with(|people| {
+            state.team.with(|team| {
+                crate::org::on_project(people, &project_id, team)
+                    .into_iter()
+                    .map(|person| (person.name.clone(), person.role == crate::model::ProjectRole::Lead))
+                    .collect::<Vec<_>>()
+            })
+        });
+        state.tasks.with(|tasks| {
+            people
+                .into_iter()
+                .map(|(name, lead)| {
+                    let open = tasks
+                        .iter()
+                        .filter(|task| task.data.assignee == name && task.data.status != crate::model::Status::Done)
+                        .count();
+                    (name, lead, open)
+                })
+                .collect::<Vec<_>>()
+        })
+    });
+    view! {
+        <section class="plan-card people-card">
+            <h2>"People"</h2>
+            {move || rows.with(Vec::is_empty).then(|| view! {
+                <p class="muted plan-note">{move || if state.is_admin() {
+                    "Nobody yet. Set a lead and members in Project Settings or on the Organization page."
+                } else {
+                    "Nobody yet."
+                }}</p>
+            })}
+            <ul class="people-list">
+                {move || rows.get().into_iter().map(|(name, lead, open)| view! {
+                    <li>
+                        <span class="avatar" aria-hidden="true">{crate::team::initials(&name)}</span>
+                        <span class="people-name">{name}</span>
+                        {lead.then(|| view! { <span class="chip people-lead">"Lead"</span> })}
+                        <span class="muted people-open">{format!("{open} open")}</span>
+                    </li>
+                }).collect_view()}
+            </ul>
+            <Show when=move || state.is_admin()>
+                <button
+                    type="button"
+                    class="button"
+                    on:click=move |_| {
+                        if let Some(id) = state.project_id.get_untracked() {
+                            super::board_menus::open_settings(state, id);
+                        }
+                    }
+                >"Edit People…"</button>
+            </Show>
+        </section>
     }
 }
 

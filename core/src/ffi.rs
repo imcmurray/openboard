@@ -257,6 +257,10 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "update_module" => to_json(store.update_module(a.get::<Module>("module")?)),
         "delete_module" => to_json(store.delete_module(a.get("id")?)),
 
+        "project_people" => to_json(store.project_people()),
+        "set_project_people" => {
+            to_json(store.set_project_people(a.get("project_id")?, a.get("lead")?, a.get("members")?))
+        }
         "pins" => to_json(store.pins(a.get("project_id")?)),
         "pin_item" => to_json(store.pin_item(a.get::<PinKind>("kind")?, a.get("item_id")?)),
         "unpin_item" => to_json(store.unpin_item(a.get::<PinKind>("kind")?, a.get("item_id")?)),
@@ -451,6 +455,18 @@ mod tests {
         let history = ok(call(&store, "task_history", &json!({ "task_id": task["id"] })));
         let newest = &history[0];
         assert_eq!((newest["field"].clone(), newest["new_value"].clone()), (json!("checked"), json!("Backup")));
+    }
+
+    #[test]
+    fn sets_and_lists_the_people_on_a_project() {
+        let store = store();
+        let project = ok(call(&store, "create_project", &json!({ "name": "Website" })));
+
+        let arguments = json!({ "project_id": project["id"], "lead": "Sam", "members": ["Lee"] });
+        let people = ok(call(&store, "set_project_people", &arguments));
+
+        assert_eq!(people[0]["role"], "lead");
+        assert_eq!(ok(call(&store, "project_people", &json!({}))), people);
     }
 
     #[test]

@@ -92,6 +92,7 @@ fn should_start_a_blank_draft() {
         label_ids: Vec::new(),
         module_id: Some("m1".to_string()),
         assignee: String::new(),
+        assignee_chosen: false,
     };
     assert_eq!(draft, blank);
 }
@@ -313,6 +314,7 @@ fn should_list_every_admin_command_in_order_with_its_action() {
         ("Go to Home", Action::Home),
         ("Go to My work", Action::MyWork),
         ("Go to Team", Action::Team),
+        ("Go to Organization", Action::Organization),
         ("All Projects…", Action::AllProjects),
         ("Go to Overview", Action::OpenTab(Tab::Overview)),
         ("Go to Board", Action::OpenTab(Tab::Board)),
@@ -365,7 +367,7 @@ fn should_leave_admin_commands_out_for_a_member() {
     let member = available(&context(false));
 
     // Members rename work items, but not projects.
-    let only = "New Project…|Project Settings for |Edit Theme of |Rename Openboard|New Module in |Pin |Unpin |Delete ";
+    let only = "New Project…|Go to Organization|Project Settings for |Edit Theme of |Rename Openboard|New Module in |Pin |Unpin |Delete ";
     for start in only.split('|') {
         assert!(!titles(&member).iter().any(|title| title.starts_with(start)), "{start}");
     }

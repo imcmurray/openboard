@@ -7,9 +7,10 @@ use crate::checklist;
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, TaskArrival,
-    TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent, normalize_assignee, normalize_claim_key,
-    normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
+    AgentSession, Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, ProjectPerson,
+    ProjectRole, TaskArrival, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent,
+    normalize_assignee, normalize_claim_key, normalized_key, normalized_theme_colors, required_text, suggested_key,
+    validate_cycle_dates, validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
 use crate::transfer::{self, ImportMode, ImportSummary};
@@ -600,6 +601,58 @@ impl ProjectStore {
     }
 
     /// The project's pins, in sidebar order.
+    /// Everyone on every project, each project's lead first. For organizing only: it grants nothing.
+    pub fn project_people(&self) -> Result<Vec<ProjectPerson>, CoreError> {
+        db::project_people(&self.connection(), None)
+    }
+
+    /// Sets who is on a project: its `lead` (empty for nobody) and its `members`, in order, replacing
+    /// whoever was on it. A member who is also the lead, or named twice, counts once. Returns the
+    /// project's people. Organizing only, like the assignee: nobody sees more or less for it.
+    pub fn set_project_people(
+        &self,
+        project_id: String,
+        lead: String,
+        members: Vec<String>,
+    ) -> Result<Vec<ProjectPerson>, CoreError> {
+        let person =
+            |name: &str| normalize_assignee(name).map_err(|_| CoreError::invalid("A person's name is one short line."));
+        let lead = person(&lead)?;
+        let mut people = Vec::new();
+        if !lead.is_empty() {
+            people.push(ProjectPerson {
+                project_id: project_id.clone(),
+                name: lead,
+                role: ProjectRole::Lead,
+                sort_order: 0,
+            });
+        }
+        for member in members {
+            let name = person(&member)?;
+            if name.is_empty() {
+                return Err(CoreError::invalid("A project member needs a name."));
+            }
+            if people.iter().all(|other: &ProjectPerson| other.name != name) {
+                let sort_order = people.len() as i64;
+                people.push(ProjectPerson {
+                    project_id: project_id.clone(),
+                    name,
+                    role: ProjectRole::Member,
+                    sort_order,
+                });
+            }
+        }
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        if !db::project_exists(&transaction, &project_id)? {
+            return Err(CoreError::not_found(&project_id));
+        }
+        db::set_project_people(&transaction, &project_id, &people)?;
+        let saved = db::project_people(&transaction, Some(&project_id))?;
+        transaction.commit()?;
+        Ok(saved)
+    }
+
     pub fn pins(&self, project_id: String) -> Result<Vec<Pin>, CoreError> {
         db::pins(&self.connection(), Some(&project_id))
     }
@@ -2747,6 +2800,53 @@ mod tests {
         assert_eq!(arrivals[&moved_in.id].actor, "Ian");
         assert!(store.task_arrivals(from.id, 0).unwrap().is_empty());
         assert!(store.task_arrivals(to.id, db::now_millis() + 60_000).unwrap().is_empty());
+    }
+
+    #[test]
+    fn project_people_have_one_lead_then_members_in_order() {
+        let store = store();
+        let project = store.create_project("Support".into()).unwrap();
+        let other = store.create_project("Security".into()).unwrap();
+
+        let people = store
+            .set_project_people(
+                project.id.clone(),
+                " Sam ".into(),
+                vec!["Lee".into(), "Sam".into(), "Lee".into(), "Ana".into()],
+            )
+            .unwrap();
+        store.set_project_people(other.id.clone(), "".into(), vec!["Lee".into()]).unwrap();
+
+        let shown: Vec<(&str, ProjectRole, i64)> =
+            people.iter().map(|person| (person.name.as_str(), person.role, person.sort_order)).collect();
+        assert_eq!(
+            shown,
+            [("Sam", ProjectRole::Lead, 0), ("Lee", ProjectRole::Member, 1), ("Ana", ProjectRole::Member, 2)]
+        );
+        assert_eq!(store.project_people().unwrap().len(), 4);
+
+        let replaced = store.set_project_people(project.id.clone(), "Lee".into(), vec![]).unwrap();
+        assert_eq!(
+            replaced.iter().map(|person| (person.name.as_str(), person.role)).collect::<Vec<_>>(),
+            [("Lee", ProjectRole::Lead)]
+        );
+        assert!(store.set_project_people(project.id.clone(), "".into(), vec!["  ".into()]).is_err());
+        assert!(store.set_project_people(project.id.clone(), "Two\nlines".into(), vec![]).is_err());
+        assert!(store.set_project_people("missing".into(), "Sam".into(), vec![]).is_err());
+
+        store.delete_project(project.id).unwrap();
+        assert_eq!(store.project_people().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn saving_a_project_keeps_its_people() {
+        let store = store();
+        let project = store.create_project("Support".into()).unwrap();
+        store.set_project_people(project.id.clone(), "Sam".into(), vec!["Lee".into()]).unwrap();
+
+        store.update_project(Project { name: "Systems Support".into(), ..project }).unwrap();
+
+        assert_eq!(store.project_people().unwrap().len(), 2);
     }
 
     #[test]

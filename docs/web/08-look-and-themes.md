@@ -106,6 +106,8 @@ The dialog opens with the cursor in **Name**. If someone else changes the projec
 | **Name** | Required. Spaces at the start and end are removed. |
 | **Key** | 1 to 5 letters or digits, starting with a letter, such as `OB` or `WEB2`. It turns to capitals as you type. The line under it previews an ID: **Tasks show as OB-12**. No two projects can share a key. |
 | **Description** | Optional, any length, on several lines. |
+| **Lead** | **Nobody** or one person on the team. New work items in the project start assigned to them. Choosing someone who was a member makes them the lead instead. |
+| **Members** | A checkbox per person on the team. The lead's box is ticked and dimmed. Lead and members are for organizing only; see [Organization](02-home-my-work-team.md#organization-admins). |
 | **Labels** | One row per label in the project: its name, a color dot, a color list, and **×** to delete it. |
 | **New label** row | Type a name and pick a color (default **Blue**) to add a label when you save. Leave the name empty to add none. |
 
@@ -116,7 +118,7 @@ The label colors are Indigo, Blue, Teal, Green, Orange, Pink, Purple, Red, Yello
 1. Change what you need.
 2. Click **Save**, or press <kbd>Enter</kbd> in any one-line field (Name, Key, a label name, or New label). <kbd>Enter</kbd> in Description starts a new line.
 
-Everything in the dialog is saved together, or nothing is. If one part is refused, for example a key another project uses, nothing changes. The message shows in red in the dialog, and what you typed stays. Messages you may see:
+The name, key, description and labels are saved together, or none of them is. If one part is refused, for example a key another project uses, nothing changes, people included. Lead and members are saved right after the rest; if that fails, the rest stays saved and the dialog stays open with the message. The message shows in red in the dialog, and what you typed stays. Messages you may see:
 
 - "A project key is 1 to 5 letters or digits and starts with a letter."
 - "Another project already uses the key *KEY*."

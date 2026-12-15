@@ -5,8 +5,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, PinKind, Project, TaskArrival,
-    TaskChange, TaskItem, TaskLabel, TaskStatus, suggested_key,
+    AgentSession, Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, PinKind, Project, ProjectPerson,
+    ProjectRole, TaskArrival, TaskChange, TaskItem, TaskLabel, TaskStatus, suggested_key,
 };
 
 type Migration = fn(&Connection) -> Result<(), CoreError>;
@@ -26,6 +26,7 @@ const MIGRATIONS: &[Migration] = &[
     add_project_repository,
     add_history_actor,
     add_task_assignee,
+    add_project_people,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -326,6 +327,59 @@ fn add_history_actor(conn: &Connection) -> Result<(), CoreError> {
 
 fn add_task_assignee(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch("ALTER TABLE task ADD COLUMN assignee TEXT NOT NULL DEFAULT '';")?;
+    Ok(())
+}
+
+fn add_project_people(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        r"
+        CREATE TABLE project_person (
+            project_id  TEXT NOT NULL REFERENCES project(id) ON DELETE CASCADE,
+            name        TEXT NOT NULL,
+            role        TEXT NOT NULL CHECK (role IN ('lead', 'member')),
+            sort_order  INTEGER NOT NULL,
+            PRIMARY KEY (project_id, name)
+        );
+        CREATE UNIQUE INDEX project_lead ON project_person (project_id) WHERE role = 'lead';
+        ",
+    )?;
+    Ok(())
+}
+
+/// Everyone on every project (or on `project_id` only), each project's lead first.
+pub(crate) fn project_people(conn: &Connection, project_id: Option<&str>) -> Result<Vec<ProjectPerson>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT project_id, name, role, sort_order FROM project_person
+         WHERE ?1 IS NULL OR project_id = ?1 ORDER BY project_id, sort_order, name",
+    )?;
+    let rows = statement.query_map([project_id], |row| {
+        let role: String = row.get(2)?;
+        Ok(ProjectPerson {
+            project_id: row.get(0)?,
+            name: row.get(1)?,
+            role: if role == "lead" { ProjectRole::Lead } else { ProjectRole::Member },
+            sort_order: row.get(3)?,
+        })
+    })?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Replaces the project's people with `people`, in order.
+pub(crate) fn set_project_people(
+    conn: &Connection,
+    project_id: &str,
+    people: &[ProjectPerson],
+) -> Result<(), CoreError> {
+    conn.execute("DELETE FROM project_person WHERE project_id = ?1", [project_id])?;
+    let mut insert =
+        conn.prepare_cached("INSERT INTO project_person (project_id, name, role, sort_order) VALUES (?1, ?2, ?3, ?4)")?;
+    for person in people {
+        let role = match person.role {
+            ProjectRole::Lead => "lead",
+            ProjectRole::Member => "member",
+        };
+        insert.execute(params![project_id, person.name, role, person.sort_order])?;
+    }
     Ok(())
 }
 

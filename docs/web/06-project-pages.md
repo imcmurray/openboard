@@ -83,6 +83,10 @@ Click any row in **Due soon** or **Recently completed** to open that item in the
 
 An item counts toward a label if the label is one of its labels, so an item with three labels counts on three rows.
 
+### People card
+
+**People** lists the project's lead (marked **Lead**) and its members, each with the number of open items assigned to them in this project. With nobody set, it reads **Nobody yet.** Admins get an **Edit People…** button, which opens **Project Settings…**. See [Organization](02-home-my-work-team.md#organization-admins).
+
 ## Modules page
 
 ![Modules page: one card per module, each with its description, progress bar, done count, percentage, and buttons](img/page-modules.webp)

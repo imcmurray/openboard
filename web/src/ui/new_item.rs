@@ -80,10 +80,12 @@ pub fn NewWorkItem(link: Option<Link>) -> impl IntoView {
         Some(Scope::Module(id)) if on_project => Some(id.clone()),
         _ => None,
     });
-    let draft = RwSignal::new(match &link {
+    let draft = match &link {
         Some(link) => Draft::linked(link),
         None => Draft::new(&start, &[], module),
-    });
+    };
+    // The assignee starts as the project's lead, and follows it to another project until picked.
+    let draft = RwSignal::new(draft.led_by(untrack(|| state.lead_of(&draft.project_id))));
     let link = StoredValue::new(link);
     let create_more = RwSignal::new(false);
     let busy = RwSignal::new(false);
@@ -230,7 +232,8 @@ pub fn NewWorkItem(link: Option<Link>) -> impl IntoView {
         error.set(None);
         load_error.set(None);
         status.set(String::new());
-        edit(draft, |draft| *draft = draft.for_project(&id, &[], &[], &[]));
+        let lead = untrack(|| state.lead_of(&id));
+        edit(draft, |draft| *draft = draft.for_project(&id, &[], &[], &[]).led_by(lead));
     };
     let blocked = move || !draft.with(Draft::can_create) || choices.with(Option::is_none) || busy.get();
 
@@ -399,7 +402,7 @@ pub fn NewWorkItem(link: Option<Link>) -> impl IntoView {
                         <select
                             id="new-item-assignee"
                             aria-label="Assignee"
-                            on:change=move |event| edit(draft, |draft| draft.assignee = event_target_value(&event))
+                            on:change=move |event| edit(draft, |draft| *draft = draft.assigned(&event_target_value(&event)))
                         >
                             <option value="" prop:selected=move || draft.with(|draft| draft.assignee.is_empty())>"Nobody"</option>
                             {move || state.team.get().into_iter().map(|teammate| {

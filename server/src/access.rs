@@ -13,6 +13,7 @@ const MEMBER_METHODS: &[&str] = &[
     "modules",
     "cycles",
     "pins",
+    "project_people",
     "tasks",
     "archived_tasks",
     "task_history",
@@ -59,6 +60,7 @@ mod tests {
             "task_arrivals",
             "set_task_assignee",
             "set_checklist_item",
+            "project_people",
         ] {
             assert!(allows(Role::Member, method), "{method}");
         }
@@ -78,6 +80,7 @@ mod tests {
             "pin_item",
             "claim_task",
             "move_task_to_project",
+            "set_project_people",
         ] {
             assert!(!allows(Role::Member, method), "{method}");
         }

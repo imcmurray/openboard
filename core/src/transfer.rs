@@ -6,20 +6,20 @@ use serde::{Deserialize, Serialize};
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, Project, TaskChange, TaskItem,
-    TaskLabel, TaskStatus, normalize_agent, normalize_assignee, normalized_key, normalized_theme_colors, required_text,
-    suggested_key, validate_cycle_dates, validate_date,
+    AgentSession, Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, Project, ProjectPerson, ProjectRole,
+    TaskChange, TaskItem, TaskLabel, TaskStatus, normalize_agent, normalize_assignee, normalized_key,
+    normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
 /// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor,
-/// version 12 task assignees.
+/// version 12 task assignees, version 13 the people on each project (lead and members).
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 12;
+const VERSION: u32 = 13;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
 #[serde(rename_all = "lowercase")]
@@ -55,6 +55,8 @@ struct ExportFile {
     pins: Vec<Pin>,
     #[serde(default)]
     history: Vec<TaskChange>,
+    #[serde(default)]
+    project_people: Vec<ProjectPerson>,
 }
 
 pub(crate) fn export(connection: &Connection) -> Result<String, CoreError> {
@@ -85,6 +87,7 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
                 db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).map(|t| t.id).collect();
             db::task_changes(connection, None)?.into_iter().filter(|c| tasks.contains(&c.task_id)).collect()
         },
+        project_people: db::project_people(connection, only)?,
     };
     serde_json::to_string_pretty(&file).map_err(|error| CoreError::Storage { message: error.to_string() })
 }
@@ -97,7 +100,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     let transaction = connection.transaction()?;
     if mode == ImportMode::Replace {
         transaction.execute_batch(
-            "DELETE FROM task_change; DELETE FROM pin; DELETE FROM task; DELETE FROM label; DELETE FROM cycle; DELETE FROM module; \
+            "DELETE FROM task_change; DELETE FROM pin; DELETE FROM project_person; DELETE FROM task; DELETE FROM label; DELETE FROM cycle; DELETE FROM module; \
              DELETE FROM lane; DELETE FROM project;",
         )?;
     }
@@ -203,6 +206,27 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
                 db::delete_pin_for_item(&transaction, pin.kind, &pin.item_id)?;
             }
             db::upsert_pin(&transaction, pin)?;
+        }
+    }
+    // Files before version 13 don't know who is on a project, so the store keeps its people. From 13
+    // on, each project in the file brings its people, nobody included.
+    if file.version >= 13 {
+        for project in &file.projects {
+            let mut people: Vec<ProjectPerson> =
+                file.project_people.iter().filter(|person| person.project_id == project.id).cloned().collect();
+            people.sort_by_key(|person| (person.role != ProjectRole::Lead, person.sort_order));
+            let mut kept: Vec<ProjectPerson> = Vec::new();
+            for person in people {
+                let name = normalize_assignee(&person.name).map_err(as_import_error)?;
+                let lead_taken = person.role == ProjectRole::Lead && kept.iter().any(|p| p.role == ProjectRole::Lead);
+                if name.is_empty() || kept.iter().any(|p| p.name == name) {
+                    continue;
+                }
+                let role = if lead_taken { ProjectRole::Member } else { person.role };
+                let sort_order = kept.len() as i64;
+                kept.push(ProjectPerson { project_id: project.id.clone(), name, role, sort_order });
+            }
+            db::set_project_people(&transaction, &project.id, &kept)?;
         }
     }
     transaction.commit()?;
@@ -399,6 +423,29 @@ mod tests {
         let modules = ids.iter().flat_map(|id| store.modules(id.clone()).unwrap()).collect();
         let tasks = ids.iter().flat_map(|id| store.tasks(id.clone()).unwrap()).collect();
         (projects, lanes, labels, cycles, modules, tasks)
+    }
+
+    #[test]
+    fn project_people_travel_with_the_file_and_older_files_keep_them() {
+        let source = seeded_store();
+        let website = source.projects(false).unwrap().remove(0);
+        source.set_project_people(website.id.clone(), "Sam".into(), vec!["Lee".into()]).unwrap();
+        let exported = source.export_json().unwrap();
+
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        target.import_json(exported.clone(), ImportMode::Replace).unwrap();
+        assert_eq!(target.project_people().unwrap(), source.project_people().unwrap());
+
+        // A version 12 file says nothing about people, so a merge keeps the store's.
+        let older = exported.replace(&format!("\"version\": {VERSION}"), "\"version\": 12");
+        target.set_project_people(website.id.clone(), "Ana".into(), vec![]).unwrap();
+        target.import_json(older, ImportMode::Merge).unwrap();
+        assert_eq!(target.project_people().unwrap()[0].name, "Ana");
+
+        // A current file says who is on each of its projects, nobody included.
+        source.set_project_people(website.id.clone(), "".into(), vec![]).unwrap();
+        target.import_json(source.export_json().unwrap(), ImportMode::Merge).unwrap();
+        assert!(target.project_people().unwrap().is_empty());
     }
 
     #[test]

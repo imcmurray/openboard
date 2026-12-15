@@ -766,3 +766,38 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
   .overlay.theme-overlay { align-items: flex-end; justify-content: center; padding: 16px; }
   .overlay.theme-overlay > .dialog { max-height: 65%; }
 }
+
+/* Organization: projects by people. A cell is a button that cycles not on it → member → lead. */
+.org { display: flex; flex-direction: column; gap: 12px; min-height: 0; padding: 0 24px 24px; }
+.org-note { margin: 0; max-width: 72ch; font-size: 13px; }
+.org-scroll { overflow: auto; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
+.org-grid { border-collapse: collapse; width: 100%; font-size: 13px; }
+.org-grid th, .org-grid td { padding: 6px 8px; border-bottom: 1px solid var(--border); text-align: center; white-space: nowrap; }
+.org-grid tbody tr:last-child th, .org-grid tbody tr:last-child td { border-bottom: 0; }
+.org-grid thead th { position: sticky; top: 0; z-index: 1; background: var(--surface); font-weight: 600; }
+.org-grid th[scope="row"], .org-grid .org-project-head { text-align: left; position: sticky; left: 0; background: var(--surface); }
+.org-person { display: inline-flex; align-items: center; gap: 6px; }
+.org-project { display: flex; align-items: center; gap: 8px; min-width: 200px; }
+.org-project-name { overflow: hidden; text-overflow: ellipsis; font-weight: 600; }
+.org-cell { display: inline-flex; align-items: center; justify-content: center; gap: 4px; min-width: 84px; min-height: 30px; padding: 0 10px; border: 1px solid transparent; border-radius: 999px; background: none; color: var(--muted); font: inherit; font-size: 12px; cursor: pointer; }
+.org-cell:hover:not(:disabled) { border-color: var(--border); }
+.org-cell:disabled { cursor: default; }
+.org-cell.member { border-color: var(--border); color: var(--text); }
+.org-cell.lead { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 14%, var(--surface)); color: var(--accent); font-weight: 600; }
+.org-cell.off .org-mark { font-size: 18px; line-height: 1; }
+.org-mark { font-size: 11px; }
+
+/* Who leads and works on a project, wherever it shows. */
+.space-lead { margin: -4px 0 4px; padding: 0 8px 0 36px; color: var(--muted); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.space-lead span { color: var(--text); }
+.tile-lead { display: inline-flex; align-items: center; gap: 6px; font-size: 12px; }
+.tile-lead .avatar, .people-list .avatar { width: 20px; height: 20px; font-size: 10px; }
+.people-list { display: flex; flex-direction: column; gap: 6px; margin: 0 0 12px; padding: 0; list-style: none; }
+.people-list li { display: flex; align-items: center; gap: 8px; }
+.people-name { font-weight: 600; }
+.people-lead { border-color: var(--accent); color: var(--accent); }
+.people-open { margin-left: auto; font-size: 12px; }
+.person-leads { margin: 2px 0 0; font-size: 12px; }
+.settings-note { margin: -4px 0 8px; font-size: 12px; }
+.settings-members { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 4px 0 8px; }
+.dialog .member-check { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; font-size: 13px; }

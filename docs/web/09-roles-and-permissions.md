@@ -26,6 +26,7 @@ A third rule applies to everyone: an item can be assigned only to someone on the
 |---|:-:|:-:|
 | See every project, board, list and work item | Yes | Yes |
 | Home, My work, Team pages | Yes | Yes |
+| Organization page (who leads and works on each project) | Read-only, at `#org` | Yes, in the sidebar |
 | Overview, Modules, Labels and Archived Items pages | Yes | Yes |
 | A work item's History | Yes | Yes |
 | Search and the Ctrl K palette | Yes | Yes |
@@ -58,7 +59,8 @@ A third rule applies to everyone: an item can be assigned only to someone on the
 |---|:-:|:-:|
 | Create a project (**New project**, **New Project…**) | No | Yes |
 | Rename a project (**Rename…**) | No | Yes |
-| **Project Settings…**: name, key, description, labels | No | Yes |
+| **Project Settings…**: name, key, description, people, labels | No | Yes |
+| Set a project's lead and members (Organization page, **Project Settings…**) | No | Yes |
 | Create, rename, recolor or delete labels | No | Yes |
 | **Edit Theme…** | No | Yes |
 | Reorder projects in the space bar | No | Yes |

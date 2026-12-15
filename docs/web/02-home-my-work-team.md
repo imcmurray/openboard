@@ -8,6 +8,8 @@ Three pages look across every project at once. Open them from the top of the sid
 | **My work** | Open items assigned to you | `#me` |
 | **Team** | Each person's work in progress and up next, unassigned work, and what was finished this week | `#team` |
 
+Admins also have **Organization** under Team: who leads and works on each project. See [Organization](#organization-admins) below.
+
 All three show only items that aren't archived, from projects that aren't archived. They reload when anyone changes the board.
 
 Clicking an item on any of these pages opens it in the task panel on the right. The page stays where it is. The sidebar switches to that item's project, so the panel can offer that project's lanes, labels and modules. See [Work items](05-work-items.md).
@@ -34,7 +36,9 @@ Home has four cards. Every row shows the item's ID (such as `OB-12`) and title. 
 
 ### Project tiles
 
-Each tile in **Projects** shows the project's icon, name and key, a progress bar in the project's color, the number of open items (**12 open**) and the share that's done (**40% done**).
+Each tile in **Projects** shows the project's icon, name and key, its lead (**Lead: Sam Lee**) when it has one, a progress bar in the project's color, the number of open items (**12 open**) and the share that's done (**40% done**).
+
+The projects you lead come first, then the ones you're a member of, then the rest. Each group keeps the space bar order.
 
 - Progress counts every item in the project that isn't archived, Backlog included. Done items count as done. The percentage is rounded to the nearest whole number.
 - Click a tile to open that project's Board.
@@ -91,6 +95,7 @@ Each card shows:
   - **Nothing on their plate** when nothing is in progress or to do.
   - **3 to do, nothing in progress** when only To Do items are assigned.
   - **2 in progress · 1 to do** otherwise.
+- **Leads**, when they lead projects: their keys, such as **Leads OB, WEB**.
 - **Badges**, when there's something to flag:
   - **N overdue**: their items past the due date in any lane except Done, Backlog included.
   - **N stale**: their In Progress items with no change for 5 days or more.
@@ -142,6 +147,30 @@ Dragging uses the browser's drag and drop. If it doesn't work on your device, op
 | Stale | The item is In Progress and its History has no change for 5 whole days or more (counted from when it was created if it has no History yet). Any change recorded in History resets it. |
 
 Which lanes count as To Do, In Progress and Done is set by an admin per lane (**Counts As**, see [Board and List](04-board-and-list.md)).
+
+## Organization (admins)
+
+![Organization page: a grid with one row per project and one column per person, each cell reading Lead, Member or a dot](img/organization.webp)
+
+The Organization page (`#org`) shows who leads and works on each project: one row per project, in space bar order, and one column per person on the team.
+
+- Admins open it from **Organization** in the sidebar, under **Team**, or with **Go to Organization** in the `Ctrl K` palette.
+- Each cell reads **Lead**, **Member**, or a dot for not on it. Click a cell to move it along: not on it, then **Member**, then **Lead**, then not on it again. The change saves at once.
+- A project has one lead at most. Making someone the lead makes the old lead a member.
+- Admins can also set a project's lead and members in **Project Settings…**. See [Look, themes, and project settings](08-look-and-themes.md#project-settings).
+- Members don't see the sidebar entry. Opening `#org` shows them the grid read-only.
+
+The grid is for organizing only. Everyone still sees and can work on every project, whoever is on it. Where it shows:
+
+| Place | What you see |
+|---|---|
+| Sidebar | **Lead:** and the name, under the project's name |
+| Overview | A **People** card: the lead and members, each with their open items in the project |
+| Home | Your projects first, and each tile's lead |
+| Team | **Leads** and the keys on each person's card |
+| New Work Item | **Assignee** starts as the project's lead. See [Work items](05-work-items.md#creating-items). |
+
+Only people in the team file appear. Someone removed from it drops out of the grid and these places; if they're added back with the same name, their places come back.
 
 ## Related pages
 

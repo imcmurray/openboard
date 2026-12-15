@@ -21,6 +21,8 @@ pub struct Draft {
     pub module_id: Option<String>,
     /// "" for Nobody.
     pub assignee: String,
+    /// Whether the person picked the assignee. Until they do, it follows the project's lead.
+    pub assignee_chosen: bool,
 }
 
 /// The item a new one is linked to: "Create Linked Item" fills the form from it, and the new item's
@@ -82,6 +84,7 @@ impl Draft {
             label_ids: Vec::new(),
             module_id,
             assignee: String::new(),
+            assignee_chosen: false,
         }
     }
 
@@ -107,6 +110,21 @@ impl Draft {
         draft.label_ids.retain(|id| labels.iter().any(|label| &label.id == id));
         draft.module_id = draft.module_id.filter(|id| modules.iter().any(|module| &module.id == id));
         draft
+    }
+
+    /// The draft with its project's lead (None for nobody) as the assignee, unless the person picked
+    /// one themselves.
+    pub fn led_by(&self, lead: Option<String>) -> Draft {
+        let mut draft = self.clone();
+        if !draft.assignee_chosen {
+            draft.assignee = lead.unwrap_or_default();
+        }
+        draft
+    }
+
+    /// The draft with an assignee the person picked: it no longer follows the lead.
+    pub fn assigned(&self, name: &str) -> Draft {
+        Draft { assignee: name.to_string(), assignee_chosen: true, ..self.clone() }
     }
 
     /// Title not blank after trim and a lane chosen.
@@ -170,6 +188,17 @@ mod tests {
         let draft = Draft::linked(&link());
         assert_eq!((draft.project_id.as_str(), draft.title.as_str()), ("p2", "Printer setup"));
         assert_eq!(draft.notes, "For OB-7");
+    }
+
+    #[test]
+    fn should_follow_the_project_lead_until_someone_is_picked() {
+        let draft = Draft::new("p1", &[], None).led_by(Some("Sam".into()));
+        assert_eq!(draft.assignee, "Sam");
+        assert_eq!(draft.led_by(None).assignee, "");
+
+        let picked = draft.assigned("");
+        assert_eq!(picked.led_by(Some("Lee".into())).assignee, "");
+        assert_eq!(draft.assigned("Lee").for_project("p2", &[], &[], &[]).led_by(Some("Ana".into())).assignee, "Lee");
     }
 
     #[test]

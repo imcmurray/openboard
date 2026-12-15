@@ -58,6 +58,8 @@ pub enum Address {
     Home,
     MyWork,
     Team,
+    /// Who is on each project (`#org`).
+    Organization,
     /// `key` is upper-cased.
     Project {
         key: String,
@@ -71,6 +73,7 @@ pub fn parse(hash: &str) -> Address {
         "" => Address::Home,
         "me" => Address::MyWork,
         "team" => Address::Team,
+        "org" => Address::Organization,
         rest => {
             let (key, slug) = rest.split_once('/').unwrap_or((rest, ""));
             if key.is_empty() {

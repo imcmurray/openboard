@@ -50,7 +50,7 @@ The form isn't offered when there are no projects. Opening it again while it's o
 | **Priority** | None, Low, Medium, High, Urgent. | None |
 | **Due date** | A date picker. | Empty |
 | **Module** | **None** and the chosen project's modules. | The module the board is narrowed to, if you're on a project page with a module chosen. Otherwise **None**. |
-| **Assignee** | **Nobody** and everyone on the team. | Nobody |
+| **Assignee** | **Nobody** and everyone on the team. | The chosen project's lead, or **Nobody** if it has none. When you change **Project**, it follows the new project's lead, until you pick an assignee yourself. |
 | **Labels** | A checkbox per label of the chosen project, or "No labels in this project." | None checked |
 
 When you change **Project**, the form loads that project's lanes, labels, and modules. Status moves to the new project's default lane, and labels and a module the new project doesn't have are unchecked. **Create** stays dimmed until they load.
@@ -194,7 +194,7 @@ To assign an item:
 - In the task panel, pick a name under **Assignee**, or choose **Assign to me**.
 - In the card menu, choose **Assign to me**, or a name under **Assignee**.
 - On the Team page, drag a row onto a teammate's card. See [Home, My work and Team](02-home-my-work-team.md).
-- In the New Work Item form, pick a name under **Assignee**.
+- In the New Work Item form, pick a name under **Assignee**. It starts as the project's lead (see [Organization](02-home-my-work-team.md#organization-admins)).
 - In the `Ctrl K` palette, run **Assign OB-12 to** *name* or **Unassign OB-12**.
 
 The server accepts only names on the team. Anything else is refused with a message such as "'Pat' is not on the team. Pick one of: Ian, Sam Lee, Alex Kim." Each change adds an **Assignee** entry to History.

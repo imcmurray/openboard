@@ -726,6 +726,21 @@ fn ProjectSettings(id: String) -> impl IntoView {
             .collect()
     });
     let rows = RwSignal::new(labels);
+    // Who is on the project, as stored; people off the team stay on it unseen.
+    let (stored_lead, stored_members) = state.people.with_untracked(|people| {
+        let mine: Vec<&crate::model::ProjectPerson> = people.iter().filter(|person| person.project_id == id).collect();
+        let lead =
+            mine.iter().find(|person| person.role == crate::model::ProjectRole::Lead).map(|person| person.name.clone());
+        let members: Vec<String> = mine
+            .iter()
+            .filter(|person| person.role == crate::model::ProjectRole::Member)
+            .map(|person| person.name.clone())
+            .collect();
+        (lead.unwrap_or_default(), members)
+    });
+    let lead = RwSignal::new(stored_lead.clone());
+    let members = RwSignal::new(stored_members.clone());
+    let stored_people = StoredValue::new((stored_lead, stored_members));
     let new_name = RwSignal::new(String::new());
     let new_color = RwSignal::new("blue".to_string());
     let confirming = RwSignal::new(None::<String>);
@@ -763,26 +778,40 @@ fn ProjectSettings(id: String) -> impl IntoView {
             &new_name.get_untracked(),
             &new_color.get_untracked(),
         );
+        let people = (lead.get_untracked(), members.get_untracked());
+        let people_changed = stored_people.with_value(|stored| *stored != people);
         busy.set(true);
         error.set(None);
         spawn_local(async move {
-            match api::call::<Project>("save_project_settings", arguments).await {
-                Ok(saved) => {
-                    close_dialog(state, &Dialog::ProjectSettings(project_id.clone()));
-                    let changed = saved.key != project.key;
-                    state.reload_projects_then(move || {
-                        if changed {
-                            state.rewrite_address(&project_id, &saved.key);
-                        }
-                    });
-                    state.reload_board();
-                }
+            // The settings first: a refused key or name leaves everything as it was, people included.
+            let saved = match api::call::<Project>("save_project_settings", arguments).await {
+                Ok(saved) => saved,
                 // The dialog may be gone by now.
                 Err(failed) => {
                     error.try_set(Some(failed.message));
                     busy.try_set(false);
+                    return;
+                }
+            };
+            if people_changed {
+                let (lead, members) = people;
+                let arguments = json!({ "project_id": project_id, "lead": lead, "members": members });
+                if let Err(failed) = api::call::<Value>("set_project_people", arguments).await {
+                    // The rest is saved; the dialog stays open on the people part.
+                    error.try_set(Some(failed.message));
+                    busy.try_set(false);
+                    state.reload_projects();
+                    return;
                 }
             }
+            close_dialog(state, &Dialog::ProjectSettings(project_id.clone()));
+            let changed = saved.key != project.key;
+            state.reload_projects_then(move || {
+                if changed {
+                    state.rewrite_address(&project_id, &saved.key);
+                }
+            });
+            state.reload_board();
         });
     };
     let save_on_enter = move |event: web_sys::KeyboardEvent| {
@@ -908,6 +937,55 @@ fn ProjectSettings(id: String) -> impl IntoView {
                         on:input=move |event| description.set(event_target_value(&event))
                     ></textarea>
                 </label>
+                <h3>"People"</h3>
+                <p class="muted settings-note">"For organizing only. New work items here start assigned to the lead."</p>
+                <label>
+                    "Lead"
+                    <select
+                        class="dialog-input"
+                        on:change=move |event| {
+                            let chosen = event_target_value(&event);
+                            // The lead isn't also a member.
+                            members.update(|members| members.retain(|member| *member != chosen));
+                            lead.set(chosen);
+                        }
+                    >
+                        <option value="" prop:selected=move || lead.with(String::is_empty)>"Nobody"</option>
+                        {move || state.team.get().into_iter().map(|teammate| {
+                            let name = teammate.name.clone();
+                            let selected = move || lead.with(|lead| *lead == name);
+                            view! { <option value=teammate.name.clone() prop:selected=selected>{teammate.name.clone()}</option> }
+                        }).collect_view()}
+                    </select>
+                </label>
+                <div class="settings-members" role="group" aria-label="Members">
+                    <span class="muted">"Members"</span>
+                    {move || state.team.get().into_iter().map(|teammate| {
+                        let name = StoredValue::new(teammate.name.clone());
+                        let is_lead = move || lead.with(|lead| *lead == name.get_value());
+                        let checked = move || is_lead() || members.with(|members| members.contains(&name.get_value()));
+                        view! {
+                            <label class="member-check">
+                                <input
+                                    type="checkbox"
+                                    prop:checked=checked
+                                    disabled=is_lead
+                                    on:change=move |event| {
+                                        let on = event_target_checked(&event);
+                                        let name = name.get_value();
+                                        members.update(|members| {
+                                            members.retain(|member| *member != name);
+                                            if on {
+                                                members.push(name);
+                                            }
+                                        });
+                                    }
+                                />
+                                {teammate.name.clone()}
+                            </label>
+                        }
+                    }).collect_view()}
+                </div>
                 <h3>"Labels"</h3>
                 <div class="label-rows">
                     <For each=move || rows.get() key=|row| row.original.id.clone() children=label_row />

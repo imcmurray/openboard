@@ -7,6 +7,7 @@ mod home;
 mod keys;
 mod menu;
 mod new_item;
+mod org;
 mod panel;
 mod people;
 mod planning;
@@ -30,7 +31,7 @@ use crate::appearance::{Appearance, SCHEME_KEY, SURFACE_KEY, Scheme, Surface, ht
 use crate::cues;
 use crate::display::{DISPLAY_KEY, Display};
 use crate::filters::{self, Filters};
-use crate::model::{Label, Lane, Me, Module, Pin, Project, Role, Task, Teammate};
+use crate::model::{Label, Lane, Me, Module, Pin, Project, ProjectPerson, Role, Task, Teammate};
 use crate::shortcuts::{self, Press, SIDEBAR_KEY, Sequence, Situation};
 use crate::spaces::{self, Direction, Scope};
 use crate::theme::{self, SpaceTheme, ThemeDraft};
@@ -44,14 +45,16 @@ pub enum Layout {
     List,
 }
 
-/// What the page area shows. The address keeps it: no fragment for Home, `#me`, `#team`, or a
-/// project key and tab.
+/// What the page area shows. The address keeps it: no fragment for Home, `#me`, `#team`, `#org`, or
+/// a project key and tab.
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub enum Page {
     Home,
     Project,
     MyWork,
     Team,
+    /// Who is on each project. In the sidebar for admins; members reach it by address, read-only.
+    Organization,
 }
 
 impl Page {
@@ -61,6 +64,7 @@ impl Page {
             Page::Project => None,
             Page::MyWork => Some("me"),
             Page::Team => Some("team"),
+            Page::Organization => Some("org"),
         }
     }
 }
@@ -133,6 +137,8 @@ pub enum Dialog {
 pub struct State {
     pub me: RwSignal<Option<Me>>,
     pub team: RwSignal<Vec<Teammate>>,
+    /// Who is on each project (`project_people`), loaded with the projects.
+    pub people: RwSignal<Vec<ProjectPerson>>,
     pub page: RwSignal<Page>,
     /// The project tab shown while the page is a project, and returned to from My work and Team.
     pub tab: RwSignal<Tab>,
@@ -223,6 +229,7 @@ impl State {
         Self {
             me: RwSignal::new(None),
             team: RwSignal::new(Vec::new()),
+            people: RwSignal::new(Vec::new()),
             page: RwSignal::new(Page::Home),
             tab: RwSignal::new(Tab::Board),
             all_tasks: RwSignal::new(Vec::new()),
@@ -550,6 +557,18 @@ impl State {
         self.reload_board();
     }
 
+    /// The project's lead, when they are on the team.
+    pub fn lead_of(&self, project_id: &str) -> Option<String> {
+        self.people.with(|people| self.team.with(|team| crate::org::lead(people, project_id, team)))
+    }
+
+    /// Sets who is on a project: its lead and members, as `org::with_place` gives them.
+    pub fn set_project_people(&self, project_id: &str, (lead, members): (String, Vec<String>)) {
+        let state = *self;
+        let arguments = json!({ "project_id": project_id, "lead": lead, "members": members });
+        self.change("set_project_people", arguments, move |_| state.reload_projects());
+    }
+
     /// Opens a task in the panel, from any page.
     pub fn select_task(&self, task: &Task) {
         if self.project_id.get_untracked().as_deref() != Some(task.data.project_id.as_str()) {
@@ -600,6 +619,7 @@ impl State {
         match address::parse(&hash) {
             Address::MyWork => self.page.set(Page::MyWork),
             Address::Team => self.page.set(Page::Team),
+            Address::Organization => self.page.set(Page::Organization),
             Address::Home => self.page.set(Page::Home),
             Address::Project { key, tab } => {
                 self.page.set(Page::Project);
@@ -616,8 +636,11 @@ impl State {
         match address::parse(&hash) {
             Address::MyWork if self.page.get_untracked() != Page::MyWork => self.open_page(Page::MyWork),
             Address::Team if self.page.get_untracked() != Page::Team => self.open_page(Page::Team),
+            Address::Organization if self.page.get_untracked() != Page::Organization => {
+                self.open_page(Page::Organization)
+            }
             Address::Home if self.page.get_untracked() != Page::Home => self.open_page(Page::Home),
-            Address::MyWork | Address::Team | Address::Home => {}
+            Address::MyWork | Address::Team | Address::Organization | Address::Home => {}
             Address::Project { key, tab } => {
                 let found = self.projects.with_untracked(|projects| {
                     projects.iter().find(|project| project.key == key).map(|project| project.id.clone())
@@ -663,8 +686,14 @@ impl State {
     fn reload_projects_then(&self, then: impl FnOnce() + 'static) {
         let state = *self;
         spawn_local(async move {
-            match api::call::<Vec<Project>>("projects", json!({ "include_archived": false })).await {
-                Ok(projects) => {
+            let loaded = async {
+                let projects = api::call::<Vec<Project>>("projects", json!({ "include_archived": false })).await?;
+                let people = api::call::<Vec<ProjectPerson>>("project_people", json!({})).await?;
+                Ok::<_, ApiError>((projects, people))
+            };
+            match loaded.await {
+                Ok((projects, people)) => {
+                    replace(state.people, people);
                     let current = state.project_id.get_untracked();
                     let still_there = current.filter(|id| projects.iter().any(|project| &project.id == id));
                     let wanted = state.wanted_key.get_untracked();
@@ -1225,6 +1254,7 @@ pub fn App() -> impl IntoView {
                     (true, Page::Home, _) => view! { <home::Home /> }.into_any(),
                     (true, Page::MyWork, _) => view! { <people::MyWork /> }.into_any(),
                     (true, Page::Team, _) => view! { <people::TeamPage /> }.into_any(),
+                    (true, Page::Organization, _) => view! { <org::OrganizationPage /> }.into_any(),
                     (true, Page::Project, false) => view! { <NoProjects /> }.into_any(),
                     (true, Page::Project, true) => match state.tab.get() {
                         Tab::Board => match state.layout.get() {
@@ -1283,6 +1313,12 @@ fn Sidebar() -> impl IntoView {
                     <span class="view-icon" aria-hidden="true">"◎"</span>
                     <span class="project-name">"Team"</span>
                 </button>
+                <Show when=move || state.is_admin()>
+                    <button class="project" class:selected=move || state.page.get() == Page::Organization on:click=move |_| state.open_page(Page::Organization)>
+                        <span class="view-icon" aria-hidden="true">"⊞"</span>
+                        <span class="project-name">"Organization"</span>
+                    </button>
+                </Show>
             </nav>
             <div class="space-area">
                 <sidebar::SpaceHeader />
@@ -1336,6 +1372,7 @@ fn PageHeader() -> impl IntoView {
                     },
                     Page::MyWork => "My work".to_string(),
                     Page::Team => "Team".to_string(),
+                    Page::Organization => "Organization".to_string(),
                 }}</h1>
                 {move || (state.page.get() == Page::Home).then(|| view! {
                     <p class="muted page-date">{crate::home::full_date(&today())}</p>

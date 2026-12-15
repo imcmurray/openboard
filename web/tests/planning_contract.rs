@@ -47,6 +47,7 @@ fn should_read_the_addresses_the_spec_lists() {
         ("#/modules", Address::Home),
         ("#me", Address::MyWork),
         ("#team", Address::Team),
+        ("#org", Address::Organization),
         ("#ME", project("ME", Tab::Board)),
     ];
     for (hash, expected) in cases {

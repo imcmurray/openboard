@@ -26,7 +26,7 @@ The sidebar is tinted with the current project's theme colors. Switching project
 
 ## The space header
 
-The header shows the project's icon (in the project's color) and its name. A long name is cut off; point at it to see it all.
+The header shows the project's icon (in the project's color) and its name. A long name is cut off; point at it to see it all. When the project has a lead, **Lead:** and their name show under it. See [Organization](02-home-my-work-team.md#organization-admins).
 
 ### The Project options menu
 
@@ -38,7 +38,7 @@ Open it with the **…** button (**Project options**) at the right of the header
 |---|---|---|
 | **Rename…** | Admins | Turns the project name into a field. See [Renaming a project](#renaming-a-project-admins). |
 | **New Module…** | Admins | Opens the new module form. See [Project pages](06-project-pages.md). |
-| **Project Settings…** | Admins | Name, key, description and labels. See [Look and themes](08-look-and-themes.md). |
+| **Project Settings…** | Admins | Name, key, description, people and labels. See [Look and themes](08-look-and-themes.md). |
 | **Edit Theme…** | Admins | The project's colors, mode, intensity and grain. See [Look and themes](08-look-and-themes.md). |
 | **Export Project** | Everyone | Downloads the project as a JSON file named after its key, such as `OB.json`. |
 | **Archived Items** | Everyone | Opens the project's Archived Items page. See [Project pages](06-project-pages.md). |

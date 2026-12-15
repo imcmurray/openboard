@@ -88,8 +88,14 @@ fn Projects() -> impl IntoView {
         <section class="plan-card wide">
             <h2>"Projects"</h2>
             <div class="project-tiles">
+                // The projects you lead come first, then the ones you're on, then the rest.
                 <For
-                    each=move || state.projects.get()
+                    each=move || {
+                        let projects = state.projects.get();
+                        let ids: Vec<String> = projects.iter().map(|project| project.id.clone()).collect();
+                        let order = state.people.with(|people| crate::org::mine_first(&ids, people, &state.my_name()));
+                        order.into_iter().filter_map(|id| projects.iter().find(|project| project.id == id).cloned()).collect::<Vec<_>>()
+                    }
                     key=|project| {
                         (project.id.clone(), project.name.clone(), project.key.clone(), project.color.clone(), project.icon.clone())
                     }
@@ -109,6 +115,7 @@ fn Tile(project: Project) -> impl IntoView {
         Memo::new(move |_| state.all_tasks.with(|tasks| project_progress(tasks, &id)))
     };
     let label = format!("{} progress", project.name);
+    let lead_id = id.clone();
     view! {
         <button type="button" class="project-tile" on:click=move |_| state.open_project_at(id.clone(), Tab::Board)>
             <span class="tile-head">
@@ -116,6 +123,12 @@ fn Tile(project: Project) -> impl IntoView {
                 <span class="tile-name" title=project.name.clone()>{project.name.clone()}</span>
                 <span class="project-key">{project.key}</span>
             </span>
+            {move || state.lead_of(&lead_id).map(|lead| view! {
+                <span class="tile-lead muted">
+                    <span class="avatar" aria-hidden="true">{crate::team::initials(&lead)}</span>
+                    {format!("Lead: {lead}")}
+                </span>
+            })}
             <ProgressBar percent=Signal::derive(move || progress.get().percent()) label=label color=Some(project.color) />
             <span class="tile-figures">
                 <span>{move || format!("{} open", progress.get().total - progress.get().done)}</span>

@@ -122,6 +122,24 @@ pub struct Pin {
     pub sort_order: i64,
 }
 
+/// What a person is on a project: its lead (at most one) or a member. For organizing only: it
+/// grants and hides nothing.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, uniffi::Enum)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectRole {
+    Lead,
+    Member,
+}
+
+/// A person on a project, by their team name. The lead comes first, then the members in order.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, uniffi::Record)]
+pub struct ProjectPerson {
+    pub project_id: String,
+    pub name: String,
+    pub role: ProjectRole,
+    pub sort_order: i64,
+}
+
 /// Theme colors as stored: `#RRGGBB` in upper case, at most three.
 pub(crate) fn normalized_theme_colors(colors: &[String]) -> Result<Vec<String>, CoreError> {
     if colors.len() > MAX_THEME_COLORS {

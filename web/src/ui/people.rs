@@ -189,6 +189,7 @@ fn PersonCard(person: Person) -> impl IntoView {
         (doing, next) => format!("{doing} in progress · {next} to do"),
     };
     let (overdue, stale) = (person.overdue, person.stale);
+    let lead_name = person.name.clone();
     view! {
         <DropZone target=person.name.clone() class="person" me=is_me>
             <header>
@@ -196,6 +197,16 @@ fn PersonCard(person: Person) -> impl IntoView {
                 <div>
                     <h2>{person.name.clone()}{is_me.then_some(" (you)")}{(!person.on_team).then_some(" (not on the team)")}</h2>
                     <p class="muted">{status}</p>
+                    {move || {
+                        let led: Vec<String> = state.people.with(|people| state.projects.with(|projects| {
+                            let ids: Vec<String> = projects.iter().map(|project| project.id.clone()).collect();
+                            crate::org::led_by(people, &ids, &lead_name)
+                                .into_iter()
+                                .map(|id| state.project_key(&id))
+                                .collect()
+                        }));
+                        (!led.is_empty()).then(|| view! { <p class="muted person-leads">{format!("Leads {}", led.join(", "))}</p> })
+                    }}
                     {(overdue > 0 || stale > 0).then(|| view! {
                         <p class="count-badges">
                             {(overdue > 0).then(|| view! { <span class="count-badge overdue">{format!("{overdue} overdue")}</span> })}

@@ -63,6 +63,7 @@ pub enum Action {
     NewProject,
     MyWork,
     Team,
+    Organization,
     AllProjects,
     /// A project id.
     SwitchTo(String),
@@ -163,6 +164,9 @@ pub fn available(context: &Context) -> Vec<Command> {
     commands.push(keyed("G H", "Go to Home", "start dashboard greeting", Action::Home));
     commands.push(keyed("G M", "Go to My work", "home mine", Action::MyWork));
     commands.push(keyed("G T", "Go to Team", "people", Action::Team));
+    if context.admin {
+        commands.push(command("Go to Organization", "people projects leads members who owns", Action::Organization));
+    }
     commands.push(keyed("P", "All Projects…", "list switch go projects", Action::AllProjects));
     if let Some(project) = &context.project_page {
         project_commands(project, context.admin, &mut commands);

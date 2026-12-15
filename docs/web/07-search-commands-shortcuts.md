@@ -74,6 +74,7 @@ Commands appear in the order below. Each one shows only when its condition is me
 | **Go to Home** | <kbd>G</kbd> <kbd>H</kbd> | Always. |
 | **Go to My work** | <kbd>G</kbd> <kbd>M</kbd> | Always. |
 | **Go to Team** | <kbd>G</kbd> <kbd>T</kbd> | Always. |
+| **Go to Organization** | | Admins. |
 | **All Projects…** | <kbd>P</kbd> | Always. Shows the sidebar if it was hidden and opens the All projects list. |
 
 #### On a project page (any tab, including Archived Items)

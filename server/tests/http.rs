@@ -359,3 +359,39 @@ async fn should_refuse_an_assignee_that_is_not_text() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
     assert_eq!(answer["error"]["kind"], "bad_call");
 }
+
+#[tokio::test]
+async fn should_let_an_admin_set_project_people_from_the_team_only() {
+    let fixture = fixture();
+    let task = todo_task(&fixture.app).await;
+    let project = task["project_id"].clone();
+
+    let (status, people) = call(
+        &fixture.app,
+        ADMIN_TOKEN,
+        "set_project_people",
+        json!({ "project_id": project, "lead": "Ada", "members": ["Grace"] }),
+    )
+    .await;
+    let (_, listed) = call(&fixture.app, MEMBER_TOKEN, "project_people", json!({})).await;
+    let (refused, answer) = call(
+        &fixture.app,
+        ADMIN_TOKEN,
+        "set_project_people",
+        json!({ "project_id": project, "lead": "Ada", "members": ["Bob"] }),
+    )
+    .await;
+    let (forbidden, _) = call(
+        &fixture.app,
+        MEMBER_TOKEN,
+        "set_project_people",
+        json!({ "project_id": project, "lead": "Grace", "members": [] }),
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK, "{people}");
+    assert_eq!(listed["ok"], people["ok"]);
+    assert_eq!(refused, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(answer["error"]["message"], "'Bob' is not on the team. Pick one of: Ada, Grace.");
+    assert_eq!(forbidden, StatusCode::FORBIDDEN);
+}

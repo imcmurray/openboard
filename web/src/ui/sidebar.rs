@@ -118,6 +118,10 @@ pub fn SpaceHeader() -> impl IntoView {
                     }
                 ><svg class="lane-icon" viewBox="0 0 16 16" aria-hidden="true"><circle cx="3.5" cy="8" r="1.3" /><circle cx="8" cy="8" r="1.3" /><circle cx="12.5" cy="8" r="1.3" /></svg></button>
             </div>
+            {move || {
+                let lead = state.project_id.get().and_then(|id| state.lead_of(&id))?;
+                Some(view! { <p class="space-lead">"Lead: "<span>{lead}</span></p> })
+            }}
         </Show>
     }
 }

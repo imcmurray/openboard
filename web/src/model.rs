@@ -27,6 +27,22 @@ pub struct Teammate {
     pub role: Role,
 }
 
+/// What someone is on a project, as `project_people` sends it.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ProjectRole {
+    Lead,
+    Member,
+}
+
+/// Someone on a project: its lead or a member, by team name. For organizing only.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+pub struct ProjectPerson {
+    pub project_id: String,
+    pub name: String,
+    pub role: ProjectRole,
+}
+
 #[derive(Clone, Debug, PartialEq, Deserialize)]
 pub struct Project {
     pub id: String,
