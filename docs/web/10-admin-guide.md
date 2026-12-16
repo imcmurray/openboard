@@ -97,7 +97,11 @@ Their name stays on past History entries. Work items assigned to them keep their
 
 ### Rename a person
 
-A rename in `team.json` works like removing the old name and adding a new one with the same link. The old name stays on History entries and on items assigned to it. Reassign those items after the restart.
+Rename people on the **Organization** page (see [Home, My work and Team](02-home-my-work-team.md#rename-someone-admins)). Their link keeps working, and their items, projects and History follow the new name.
+
+The server keeps those names in `people.json` beside the store (`OPENBOARD_PEOPLE` to put it elsewhere), one entry per renamed person: a SHA-256 fingerprint of their token and the new name. The same file keeps each member's view (Basics or Everyday) by name. At startup it lays them over `team.json`'s names, so `team.json` can keep the old name. To make the file match, change the name in `team.json` to the new one; the entry then changes nothing.
+
+A rename made only in `team.json` works like removing the old name and adding a new one with the same link: the old name stays on History entries and on items assigned to it. Use the Organization page instead.
 
 ### Making a token by hand
 

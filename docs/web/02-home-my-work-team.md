@@ -159,6 +159,16 @@ The Organization page (`#org`) shows who leads and works on each project: one ro
 - A project has one lead at most. Making someone the lead makes the old lead a member.
 - Admins can also set a project's lead and members in **Project Settings…**. See [Look, themes, and project settings](08-look-and-themes.md#project-settings).
 - Members don't see the sidebar entry. Opening `#org` shows them the grid read-only.
+- Admins also get a **View** row under the names: **Basics** or **Everyday** for each member. See [Views: Basics, Everyday and power tools](09-roles-and-permissions.md#views-basics-everyday-and-power-tools).
+
+### Rename someone (admins)
+
+Click the pencil beside a person's name at the top of their column, type the new name, and click **Rename** (or press <kbd>Enter</kbd>).
+
+- Their link stays the same, and nobody has to reload: pages pick up the new name within a few seconds.
+- Everything under the old name follows: items assigned to them, the projects they lead or are on, and History (the changes they made, and assignee changes naming them).
+- A name is 1 to 60 characters on one line, without `"` or `\`. A name someone else on the team already has, in any capitals, is refused: "'Sam' is already someone's name on the team."
+- The server keeps the new names in `people.json` beside the board's data, by a fingerprint of each link, never the link itself. The team file keeps the old name until whoever looks after it updates it. See [Admin guide](10-admin-guide.md#rename-a-person).
 
 The grid is for organizing only. Everyone still sees and can work on every project, whoever is on it. Where it shows:
 

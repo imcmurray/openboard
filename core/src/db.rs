@@ -364,6 +364,26 @@ pub(crate) fn project_people(conn: &Connection, project_id: Option<&str>) -> Res
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// Puts `new` wherever `old` is a person's name: assignees, project people (a project that already
+/// lists `new` keeps that row and drops `old`'s), History actors and assignee changes. Returns how
+/// many tasks were assigned to `old`.
+pub(crate) fn rename_person(conn: &Connection, old: &str, new: &str) -> Result<u32, CoreError> {
+    if old == new {
+        return Ok(0);
+    }
+    let assigned = conn.execute("UPDATE task SET assignee = ?2 WHERE assignee = ?1", [old, new])?;
+    conn.execute(
+        "DELETE FROM project_person WHERE name = ?1
+           AND project_id IN (SELECT project_id FROM project_person WHERE name = ?2)",
+        [old, new],
+    )?;
+    conn.execute("UPDATE project_person SET name = ?2 WHERE name = ?1", [old, new])?;
+    conn.execute("UPDATE task_change SET actor = ?2 WHERE actor = ?1", [old, new])?;
+    conn.execute("UPDATE task_change SET old_value = ?2 WHERE field = 'assignee' AND old_value = ?1", [old, new])?;
+    conn.execute("UPDATE task_change SET new_value = ?2 WHERE field = 'assignee' AND new_value = ?1", [old, new])?;
+    Ok(assigned as u32)
+}
+
 /// Replaces the project's people with `people`, in order.
 pub(crate) fn set_project_people(
     conn: &Connection,

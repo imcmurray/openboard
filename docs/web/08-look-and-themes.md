@@ -9,7 +9,7 @@ OpenBoard's look comes from two places, and they work differently:
 
 ![The Appearance menu open from the sidebar footer, with Interface (Glass, Solid) and Theme (System, Light, Dark)](img/appearance-menu.webp)
 
-The **Appearance** button is the small sliders icon at the bottom of the sidebar, next to your name and role (for example **Ian · admin**). Click it to open the menu, and click it again or press <kbd>Esc</kbd> to close it. The menu has two groups, and the current choice in each is checked.
+The **Appearance** button is the small sliders icon at the bottom of the sidebar, next to your name and role (for example **Ian · admin**). Click it to open the menu, and click it again or press <kbd>Esc</kbd> to close it. The menu has two groups, and the current choice in each is checked. Below them, **Your View** has **Power Tools**, **What's in Your View…** and, for admins, **Preview As**; see [Views: Basics, Everyday and power tools](09-roles-and-permissions.md#views-basics-everyday-and-power-tools).
 
 ### Interface
 

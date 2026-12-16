@@ -18,6 +18,8 @@ pub enum Role {
 pub struct Me {
     pub name: String,
     pub role: Role,
+    #[serde(default)]
+    pub level: crate::level::Level,
 }
 
 /// Someone on the team, as `/api/team` lists them.
@@ -25,6 +27,9 @@ pub struct Me {
 pub struct Teammate {
     pub name: String,
     pub role: Role,
+    /// Sent to admins only.
+    #[serde(default)]
+    pub level: Option<crate::level::Level>,
 }
 
 /// What someone is on a project, as `project_people` sends it.

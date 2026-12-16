@@ -145,7 +145,7 @@ mod tests {
     }
 
     fn teammate(name: &str) -> Teammate {
-        Teammate { name: name.into(), role: Role::Member }
+        Teammate { name: name.into(), role: Role::Member, level: None }
     }
 
     #[test]

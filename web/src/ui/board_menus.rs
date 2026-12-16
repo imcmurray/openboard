@@ -18,6 +18,7 @@ use crate::board::{columns, delete_target, lane_move_index, other_lanes};
 use crate::display::{Density, Display, DoneWindow};
 use crate::draft::Link;
 use crate::filters::priority_name;
+use crate::level::{Feature, Level};
 use crate::menu::{Anchor, CardItem, LaneItem, card_items, lane_items};
 use crate::model::{Edit, Kind, Label, Lane, Module, Priority, Project, Status, Task, Teammate};
 use crate::spaces::{Scope, is_pinned};
@@ -212,6 +213,19 @@ fn appearance_entries(state: State) -> Vec<Entry> {
             state.appearance.update(|appearance| appearance.scheme = scheme);
         })
     }));
+    entries.push(Entry::Separator);
+    entries.push(Entry::Heading("Your View".to_string()));
+    let power = state.shows_untracked(Feature::Display) && state.preview.get_untracked().is_none();
+    entries.push(check("Power Tools", power, move || state.set_power_tools(!power)));
+    entries.push(action("What's in Your View…", move || state.dialog.set(Some(Dialog::YourView { raised: false }))));
+    if state.is_admin() {
+        let previewing = state.preview.get_untracked();
+        let choices = std::iter::once((None, "Off (see everything)"))
+            .chain(Level::ALL.into_iter().map(|level| (Some(level), level.title())))
+            .map(|(level, title)| radio(title, level == previewing, None, move || state.preview.set(level)))
+            .collect();
+        entries.push(submenu("Preview As", choices));
+    }
     entries
 }
 
@@ -452,7 +466,9 @@ fn project_entries(state: State, project_id: &str) -> Vec<Entry> {
         entries.push(Entry::Separator);
     }
     entries.push(action("Export Project", move || export_project(state, id.clone())));
-    entries.push(action("Archived Items", move || state.open_tab(Tab::Archived)));
+    if state.shows_untracked(Feature::Archived) {
+        entries.push(action("Archived Items", move || state.open_tab(Tab::Archived)));
+    }
     entries
 }
 
@@ -476,7 +492,21 @@ fn card_entries(state: State, task_id: &str) -> Vec<Entry> {
     };
     let mut entries = Vec::new();
     let pinned = state.pins.with_untracked(|pins| is_pinned(pins, task_id));
+    let (details, linking, pins) = (
+        state.shows_untracked(Feature::Details),
+        state.shows_untracked(Feature::LinkedItems),
+        state.shows_untracked(Feature::ProjectTabs),
+    );
     for item in card_items(state.is_admin(), !labels.is_empty(), task.data.assignee == me, pinned) {
+        let hidden = match item {
+            CardItem::Type | CardItem::Labels => !details,
+            CardItem::CreateLinked => !linking,
+            CardItem::Pin { .. } => !pins,
+            _ => false,
+        };
+        if hidden {
+            continue;
+        }
         let id = id.clone();
         match item {
             CardItem::Open => entries.push(action("Open", move || state.selected.set(Some(id.clone())))),
@@ -640,6 +670,10 @@ pub fn DialogHost() -> impl IntoView {
             Some(Dialog::ProjectSettings(id) | Dialog::ThemeEditor(id)) => {
                 !state.projects.with(|projects| projects.iter().any(|project| &project.id == id))
             }
+            Some(Dialog::YourView { .. }) => false,
+            Some(Dialog::RenamePerson(name)) => {
+                !state.team.with(|team| team.iter().any(|teammate| &teammate.name == name))
+            }
             // An archived task is never among the board's, so its dialog stays. The new item's form
             // chooses again by itself when something it chose goes.
             Some(
@@ -664,6 +698,10 @@ pub fn DialogHost() -> impl IntoView {
             Dialog::ThemeEditor(id) => state.is_admin().then(|| view! { <ThemeEditor id=id /> }).into_any(),
             Dialog::NewWorkItem(link) => view! { <NewWorkItem link=link /> }.into_any(),
             Dialog::Shortcuts => view! { <ShortcutsDialog /> }.into_any(),
+            Dialog::YourView { raised } => view! { <super::org::YourView raised=raised /> }.into_any(),
+            Dialog::RenamePerson(name) => {
+                state.is_admin().then(|| view! { <super::org::RenamePerson name=name /> }).into_any()
+            }
         })}
     }
 }

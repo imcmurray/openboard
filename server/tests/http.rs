@@ -3,6 +3,7 @@ use axum::body::Body;
 use axum::http::{Request, StatusCode, header};
 use http_body_util::BodyExt;
 use openboard_server::app::{Server, router};
+use openboard_server::people::People;
 use openboard_server::team::Team;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -17,6 +18,11 @@ struct Fixture {
 }
 
 fn fixture() -> Fixture {
+    fixture_with(false)
+}
+
+/// With `people`, the server keeps names and levels in `people.json` beside the store.
+fn fixture_with(people: bool) -> Fixture {
     let directory = TempDir::new().unwrap();
     let web = directory.path().join("web");
     std::fs::create_dir(&web).unwrap();
@@ -32,7 +38,12 @@ fn fixture() -> Fixture {
     )
     .unwrap();
     let store = directory.path().join("OpenBoard.sqlite");
-    let server = Server::open(&team, store.to_str().unwrap(), &web).unwrap();
+    let server = if people {
+        let people = People::load(&directory.path().join("people.json")).unwrap();
+        Server::open_with_people(&team, people, store.to_str().unwrap(), &web).unwrap()
+    } else {
+        Server::open(&team, store.to_str().unwrap(), &web).unwrap()
+    };
     Fixture { app: router(server), _directory: directory }
 }
 
@@ -88,7 +99,10 @@ async fn should_name_the_person_behind_a_token() {
     let (status, _, body) = get(&fixture.app, &format!("/u/{MEMBER_TOKEN}/api/me")).await;
 
     assert_eq!(status, StatusCode::OK);
-    assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), json!({ "ok": { "name": "Grace", "role": "member" } }));
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({ "ok": { "name": "Grace", "role": "member", "level": "basics" } })
+    );
 }
 
 #[tokio::test]
@@ -394,4 +408,109 @@ async fn should_let_an_admin_set_project_people_from_the_team_only() {
     assert_eq!(refused, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(answer["error"]["message"], "'Bob' is not on the team. Pick one of: Ada, Grace.");
     assert_eq!(forbidden, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn should_let_an_admin_rename_someone_everywhere_and_keep_their_link() {
+    let fixture = fixture_with(true);
+    let task = todo_task(&fixture.app).await;
+    call(&fixture.app, MEMBER_TOKEN, "set_task_assignee", json!({ "id": task["id"], "assignee": "Grace" })).await;
+
+    let (status, answer) =
+        call(&fixture.app, ADMIN_TOKEN, "rename_person", json!({ "name": "Grace", "new_name": " Grace Hopper " }))
+            .await;
+    let (_, _, me) = get(&fixture.app, &format!("/u/{MEMBER_TOKEN}/api/me")).await;
+    let (_, team) = (0, get(&fixture.app, &format!("/u/{ADMIN_TOKEN}/api/team")).await.2);
+    call(&fixture.app, MEMBER_TOKEN, "set_task_assignee", json!({ "id": task["id"], "assignee": "" })).await;
+    let (_, tasks) = call(&fixture.app, ADMIN_TOKEN, "tasks", json!({ "project_id": task["project_id"] })).await;
+    let (_, history) = call(&fixture.app, ADMIN_TOKEN, "task_history", json!({ "task_id": task["id"] })).await;
+
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["ok"], json!({ "name": "Grace Hopper", "assigned": 1 }));
+    assert_eq!(serde_json::from_slice::<Value>(&me).unwrap()["ok"]["name"], "Grace Hopper");
+    assert!(String::from_utf8(team).unwrap().contains("Grace Hopper"));
+    assert_eq!(tasks["ok"][0]["assignee"], "");
+    // Newest first: her unassigning, made after the rename, then her assigning herself, renamed.
+    let changes = history["ok"].as_array().unwrap();
+    assert_eq!(
+        (changes[0]["actor"].clone(), changes[0]["old_value"].clone()),
+        (json!("Grace Hopper"), json!("Grace Hopper"))
+    );
+    assert_eq!(
+        (changes[1]["actor"].clone(), changes[1]["new_value"].clone()),
+        (json!("Grace Hopper"), json!("Grace Hopper"))
+    );
+    let names = std::fs::read_to_string(fixture._directory.path().join("people.json")).unwrap();
+    assert!(names.contains("Grace Hopper") && !names.contains(MEMBER_TOKEN), "{names}");
+}
+
+#[tokio::test]
+async fn should_refuse_a_rename_from_a_member_or_onto_someone_else() {
+    let fixture = fixture_with(true);
+
+    let (forbidden, _) =
+        call(&fixture.app, MEMBER_TOKEN, "rename_person", json!({ "name": "Grace", "new_name": "G" })).await;
+    let (taken, answer) =
+        call(&fixture.app, ADMIN_TOKEN, "rename_person", json!({ "name": "Grace", "new_name": "ada" })).await;
+    let (unknown, _) =
+        call(&fixture.app, ADMIN_TOKEN, "rename_person", json!({ "name": "Bob", "new_name": "Rob" })).await;
+    let (quoted, _) =
+        call(&fixture.app, ADMIN_TOKEN, "rename_person", json!({ "name": "Grace", "new_name": "G \"H\"" })).await;
+
+    assert_eq!(forbidden, StatusCode::FORBIDDEN);
+    assert_eq!(taken, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(answer["error"]["message"], "'ada' is already someone's name on the team.");
+    assert_eq!(unknown, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(quoted, StatusCode::UNPROCESSABLE_ENTITY);
+}
+
+#[tokio::test]
+async fn should_refuse_a_rename_without_a_people_file() {
+    let fixture = fixture();
+
+    let (status, answer) =
+        call(&fixture.app, ADMIN_TOKEN, "rename_person", json!({ "name": "Grace", "new_name": "G" })).await;
+    let (_, _, me) = get(&fixture.app, &format!("/u/{MEMBER_TOKEN}/api/me")).await;
+
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR, "{answer}");
+    assert_eq!(serde_json::from_slice::<Value>(&me).unwrap()["ok"]["name"], "Grace");
+}
+
+#[tokio::test]
+async fn should_let_an_admin_set_a_members_level_and_show_it_on_their_next_visit() {
+    let fixture = fixture_with(true);
+    let me = |token: &'static str| {
+        let app = fixture.app.clone();
+        async move { serde_json::from_slice::<Value>(&get(&app, &format!("/u/{token}/api/me")).await.2).unwrap() }
+    };
+    assert_eq!(me(MEMBER_TOKEN).await["ok"]["level"], "basics");
+    assert_eq!(me(ADMIN_TOKEN).await["ok"]["level"], "everyday");
+
+    let (status, answer) =
+        call(&fixture.app, ADMIN_TOKEN, "set_person_level", json!({ "name": "Grace", "level": "everyday" })).await;
+    let (forbidden, _) =
+        call(&fixture.app, MEMBER_TOKEN, "set_person_level", json!({ "name": "Grace", "level": "basics" })).await;
+    let (admin, refused) =
+        call(&fixture.app, ADMIN_TOKEN, "set_person_level", json!({ "name": "Ada", "level": "basics" })).await;
+    let (unknown, _) =
+        call(&fixture.app, ADMIN_TOKEN, "set_person_level", json!({ "name": "Grace", "level": "expert" })).await;
+    call(&fixture.app, ADMIN_TOKEN, "rename_person", json!({ "name": "Grace", "new_name": "Grace Hopper" })).await;
+    let team_for = |token: &'static str| {
+        let app = fixture.app.clone();
+        async move { serde_json::from_slice::<Value>(&get(&app, &format!("/u/{token}/api/team")).await.2).unwrap() }
+    };
+
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(forbidden, StatusCode::FORBIDDEN);
+    assert_eq!(
+        (admin, refused["error"]["message"].clone()),
+        (StatusCode::UNPROCESSABLE_ENTITY, json!("Admins always see everything."))
+    );
+    assert_eq!(unknown, StatusCode::UNPROCESSABLE_ENTITY);
+    // The rename carried the level along.
+    assert_eq!(me(MEMBER_TOKEN).await["ok"]["level"], "everyday");
+    assert_eq!(team_for(ADMIN_TOKEN).await["ok"][1]["level"], "everyday");
+    assert!(team_for(MEMBER_TOKEN).await["ok"][1].get("level").is_none());
+    let file = std::fs::read_to_string(fixture._directory.path().join("people.json")).unwrap();
+    assert!(file.contains("{ \"name\": \"Grace Hopper\", \"level\": \"everyday\" }"), "{file}");
 }

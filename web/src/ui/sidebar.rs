@@ -17,6 +17,7 @@ use super::{MenuKind, Page, State, Tab};
 use crate::address::tab_key;
 use crate::api;
 use crate::icons::{ProjectIcon, project_icon};
+use crate::level::Feature;
 use crate::menu::{Anchor, Rect, Step, place, step};
 use crate::model::{Pin, Project};
 use crate::spaces::{
@@ -878,6 +879,9 @@ pub fn listen_for_swipes(state: State, sidebar: NodeRef<html::Aside>) {
             let scrolls =
                 target.is_some_and(|target| target.closest(".space-bar nav, .all-projects").ok().flatten().is_some());
             if scrolls {
+                return;
+            }
+            if !state.shows_untracked(Feature::Swipes) {
                 return;
             }
             let (dx, dy) = (event.delta_x(), event.delta_y());

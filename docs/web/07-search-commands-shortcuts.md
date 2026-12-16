@@ -4,6 +4,8 @@ You can do most things in OpenBoard without the mouse. The **Ctrl K palette** se
 
 On a Mac, <kbd>Cmd</kbd> works wherever this page says <kbd>Ctrl</kbd>.
 
+Commands in the palette, single-key shortcuts and the **?** list come with **power tools**: turn them on in the Appearance menu (**Power Tools**; on for admins). Without them, <kbd>Ctrl</kbd>+<kbd>K</kbd> finds work items and <kbd>Esc</kbd> closes what's open. See [Roles and permissions](09-roles-and-permissions.md#power-tools).
+
 ## The Ctrl K palette
 
 ### Opening and closing it

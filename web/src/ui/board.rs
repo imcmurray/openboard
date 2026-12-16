@@ -13,6 +13,7 @@ use crate::board::{
 use crate::cues::{DueState, due_state, freshness, new_title, stale_days};
 use crate::display::{Density, Display, done_cutoff, hidden_text, split_done};
 use crate::glyphs::{self, PriorityGlyph, StatusGlyph};
+use crate::level::Feature;
 use crate::menu::{Anchor, Rect};
 use crate::model::{Kind, Label, Priority, Status, Task};
 use crate::spaces::in_scope;
@@ -23,10 +24,12 @@ use crate::team::initials;
 fn visible_columns(state: State) -> Vec<(Column, usize)> {
     let key = state.project().map(|project| project.key).unwrap_or_default();
     let filter = state.filter.get();
-    let mine = state.only_mine.get().then(|| state.my_name());
-    let scope = state.scope.get();
-    let filters = state.filters.get();
-    let display = state.display.get();
+    // Without Filters in this view, none apply (an admin's preview leaves theirs in place).
+    let filtering = state.shows(Feature::Filters);
+    let mine = (filtering && state.only_mine.get()).then(|| state.my_name());
+    let scope = state.scope.get().filter(|_| filtering);
+    let filters = if filtering { state.filters.get() } else { Default::default() };
+    let display = state.shown_display();
     let tasks: Vec<Task> = state.tasks.with(|tasks| {
         tasks
             .iter()
@@ -52,7 +55,7 @@ fn visible_columns(state: State) -> Vec<(Column, usize)> {
 }
 
 fn compact(state: State) -> bool {
-    state.display.with(|display| display.density == Density::Compact)
+    state.shown_display().density == Density::Compact
 }
 
 /// Points a drag at `target`, or at nothing when dropping there would leave the card where it is
@@ -164,7 +167,7 @@ enum AddAt {
 #[component]
 fn Lane(column: Column, hidden: usize) -> impl IntoView {
     let state = expect_context::<State>();
-    let window = state.display.with_untracked(|display| display.done_window);
+    let window = untrack(|| state.shown_display()).done_window;
     let lane_id = column.lane.id.clone();
     let (over_lane, aim_lane, cards_lane, add_lane, end_lane) =
         (lane_id.clone(), lane_id.clone(), lane_id.clone(), lane_id.clone(), lane_id.clone());
@@ -411,7 +414,7 @@ fn Slot(lane_id: String, before: Option<String>) -> impl IntoView {
 /// How new the task is to its project (0–1, see `cues::freshness`) and the hover text saying so; None
 /// when it isn't new, or Display's Highlight new items is off. Reads the clock, so it fades as it goes.
 pub(super) fn new_highlight(state: State, task_id: &str) -> Option<(f64, String)> {
-    if !state.display.with(|display| display.highlight_new) {
+    if !state.shown_display().highlight_new {
         return None;
     }
     let now = state.minute.get();
@@ -662,7 +665,10 @@ pub fn TaskSummary(
 ) -> impl IntoView {
     let state = expect_context::<State>();
     // The board and list redraw when Display changes.
-    let shown = if apply_display { state.display.get_untracked() } else { Display::default() };
+    let shown = if apply_display { untrack(|| state.shown_display()) } else { Display::default() };
+    let details = state.shows_untracked(Feature::Details);
+    let shown =
+        Display { show_labels: shown.show_labels && details, show_module: shown.show_module && details, ..shown };
     let labels: Vec<Label> = task.data.label_ids.iter().filter_map(|id| state.label(id)).collect();
     let data = task.data.clone();
     let display_id = task.display_id(&project_key);
@@ -699,7 +705,7 @@ pub fn TaskSummary(
     view! {
         <div class="card-top">
             <span class="card-id">
-                <TypeIcon kind=data.kind />
+                {details.then(|| view! { <TypeIcon kind=data.kind /> })}
                 {shown.show_id.then(|| view! { <span class="task-id">{display_id}</span> })}
             </span>
             <span class="card-signals">

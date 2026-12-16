@@ -7,4 +7,5 @@
 pub mod access;
 pub mod app;
 pub mod backup;
+pub mod people;
 pub mod team;

@@ -16,7 +16,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, RwLock};
 
 use axum::Json;
 use axum::Router;
@@ -32,8 +32,10 @@ use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::access;
-use crate::team::{Role, Team};
+use crate::people::{Level, People, checked_name};
+use crate::team::{Person, Role, Team};
 
+#[derive(Clone)]
 struct Member {
     name: String,
     role: Role,
@@ -47,27 +49,161 @@ struct Teammate {
     role: Role,
 }
 
+/// Who is on the team now: the team file with renames laid over it.
+struct Roster {
+    members: HashMap<String, Member>,
+    /// In the team file's order.
+    team: Vec<Teammate>,
+}
+
 #[derive(Clone)]
 pub struct Server {
-    members: Arc<HashMap<String, Member>>,
-    /// In the team file's order.
-    team: Arc<Vec<Teammate>>,
+    roster: Arc<RwLock<Roster>>,
+    /// The team file's people, as read, for keying renames by token.
+    listed: Arc<Vec<Person>>,
+    /// Renames and levels. Held for a whole change, so two never interleave.
+    people: Arc<Mutex<People>>,
     web_directory: PathBuf,
 }
 
 impl Server {
-    /// Opens one connection to the store at `store_path` per person.
+    /// Opens one connection to the store at `store_path` per person. Renames and levels are
+    /// refused; see [`Server::open_with_people`].
     pub fn open(team: &Team, store_path: &str, web_directory: &Path) -> Result<Self, String> {
+        Self::open_with_people(team, People::none(), store_path, web_directory)
+    }
+
+    /// Like `open`, with the names and levels from the Organization page laid over the team
+    /// file, and kept in `people` when an admin changes them.
+    pub fn open_with_people(
+        team: &Team,
+        names: People,
+        store_path: &str,
+        web_directory: &Path,
+    ) -> Result<Self, String> {
         let mut members = HashMap::new();
+        let mut shown: Vec<Teammate> = Vec::new();
         for person in team.people() {
+            let name = names.name_of(person);
+            if shown.iter().any(|other| other.name.to_lowercase() == name.to_lowercase()) {
+                return Err(format!("The name '{name}' is used twice once the people file is applied."));
+            }
             let store = ProjectStore::open(store_path.to_string())
                 .map_err(|error| format!("Can't open the store at {store_path}: {error}"))?;
-            store.set_actor(person.name.clone());
-            members.insert(person.token.clone(), Member { name: person.name.clone(), role: person.role, store });
+            store.set_actor(name.clone());
+            members.insert(person.token.clone(), Member { name: name.clone(), role: person.role, store });
+            shown.push(Teammate { name, role: person.role });
         }
-        let team =
-            team.people().iter().map(|person| Teammate { name: person.name.clone(), role: person.role }).collect();
-        Ok(Self { members: Arc::new(members), team: Arc::new(team), web_directory: web_directory.to_path_buf() })
+        Ok(Self {
+            roster: Arc::new(RwLock::new(Roster { members, team: shown })),
+            listed: Arc::new(team.people().to_vec()),
+            people: Arc::new(Mutex::new(names)),
+            web_directory: web_directory.to_path_buf(),
+        })
+    }
+
+    fn lock_people(&self) -> std::sync::MutexGuard<'_, People> {
+        self.people.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// What someone sees: an admin everything, others their level.
+    fn level_of(&self, name: &str, role: Role) -> Level {
+        if role == Role::Admin { Level::Everyday } else { self.lock_people().level_of(name) }
+    }
+
+    /// Sets a member's level (`{"name", "level"}`), kept in the people file. They see it the next
+    /// time they open the page.
+    fn set_level(&self, arguments: &Value) -> Response {
+        let invalid = |message: &str| error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_input", message);
+        let Some(name) = arguments.get("name").and_then(Value::as_str) else {
+            return error(StatusCode::BAD_REQUEST, "bad_call", "set_person_level needs 'name'.");
+        };
+        let Some(level) = arguments.get("level").and_then(|level| serde_json::from_value::<Level>(level.clone()).ok())
+        else {
+            return invalid("A level is 'basics' or 'everyday'.");
+        };
+        let role = self.roster().team.iter().find(|teammate| teammate.name == name).map(|teammate| teammate.role);
+        match role {
+            None => return invalid(&format!("'{name}' is not on the team.")),
+            Some(Role::Admin) => return invalid("Admins always see everything."),
+            Some(Role::Member) => {}
+        }
+        let mut people = self.lock_people();
+        let before = people.level_of(name);
+        people.set_level(name, level);
+        if let Err(message) = people.save() {
+            people.set_level(name, before);
+            return error(StatusCode::INTERNAL_SERVER_ERROR, "storage", &message);
+        }
+        Json(json!({ "ok": { "name": name, "level": level } })).into_response()
+    }
+
+    fn roster(&self) -> std::sync::RwLockReadGuard<'_, Roster> {
+        self.roster.read().unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Renames someone on the team everywhere: the board's data (through `store`, the admin's
+    /// connection), the names file, and the running server, so their link keeps working under the
+    /// new name. Answers `{"name", "assigned"}`.
+    async fn rename(&self, store: Arc<ProjectStore>, arguments: &Value) -> Response {
+        let invalid = |message: &str| error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_input", message);
+        let Some(old) = arguments.get("name").and_then(Value::as_str).map(str::to_string) else {
+            return error(StatusCode::BAD_REQUEST, "bad_call", "rename_person needs 'name'.");
+        };
+        let Some(wanted) = arguments.get("new_name").and_then(Value::as_str) else {
+            return error(StatusCode::BAD_REQUEST, "bad_call", "rename_person needs 'new_name'.");
+        };
+        let new = match checked_name(wanted) {
+            Ok(new) => new,
+            Err(message) => return invalid(&message),
+        };
+        let server = self.clone();
+        let answer = tokio::task::spawn_blocking(move || {
+            let mut names = server.lock_people();
+            let token = {
+                let roster = server.roster();
+                let Some((token, _)) = roster.members.iter().find(|(_, member)| member.name == old) else {
+                    return Err(invalid(&format!("'{old}' is not on the team.")));
+                };
+                let taken = roster
+                    .members
+                    .iter()
+                    .any(|(other, member)| other != token && member.name.to_lowercase() == new.to_lowercase());
+                if taken {
+                    return Err(invalid(&format!("'{new}' is already someone's name on the team.")));
+                }
+                token.clone()
+            };
+            let person = server.listed.iter().find(|person| person.token == token).cloned();
+            let Some(person) = person else { return Err(invalid(&format!("'{old}' is not on the team."))) };
+            let renamed = ffi::call(&store, "rename_person", &json!({ "name": old, "new_name": new }));
+            if renamed.get("error").is_some() {
+                return Err((status_for(&renamed), Json(renamed)).into_response());
+            }
+            let before = names.name_of(&person);
+            names.rename(&person, &new);
+            if let Err(message) = names.save() {
+                // Put the board back as it was, so data and names agree.
+                names.rename(&person, &before);
+                ffi::call(&store, "rename_person", &json!({ "name": new, "new_name": old }));
+                return Err(error(StatusCode::INTERNAL_SERVER_ERROR, "storage", &message));
+            }
+            let mut roster = server.roster.write().unwrap_or_else(std::sync::PoisonError::into_inner);
+            if let Some(member) = roster.members.get_mut(&token) {
+                member.name = new.clone();
+                member.store.set_actor(new.clone());
+            }
+            if let Some(teammate) = roster.team.iter_mut().find(|teammate| teammate.name == old) {
+                teammate.name = new.clone();
+            }
+            Ok(json!({ "ok": { "name": new, "assigned": renamed["ok"] } }))
+        })
+        .await;
+        match answer {
+            Ok(Ok(answer)) => Json(answer).into_response(),
+            Ok(Err(response)) => response,
+            Err(_) => error(StatusCode::INTERNAL_SERVER_ERROR, "panic", "The rename stopped halfway."),
+        }
     }
 
     /// An assignee is someone on the team, or nobody (an empty name). The store accepts any short
@@ -87,10 +223,11 @@ impl Server {
 
     fn check_on_team(&self, name: &str) -> Result<(), Response> {
         let name = name.trim();
-        if name.is_empty() || self.team.iter().any(|teammate| teammate.name == name) {
+        let roster = self.roster();
+        if name.is_empty() || roster.team.iter().any(|teammate| teammate.name == name) {
             return Ok(());
         }
-        let names: Vec<&str> = self.team.iter().map(|teammate| teammate.name.as_str()).collect();
+        let names: Vec<&str> = roster.team.iter().map(|teammate| teammate.name.as_str()).collect();
         Err(error(
             StatusCode::UNPROCESSABLE_ENTITY,
             "invalid_input",
@@ -98,8 +235,12 @@ impl Server {
         ))
     }
 
-    fn member(&self, token: &str) -> Result<&Member, Response> {
-        self.members.get(token).ok_or_else(|| error(StatusCode::NOT_FOUND, "not_found", "This link is not valid."))
+    fn member(&self, token: &str) -> Result<Member, Response> {
+        self.roster()
+            .members
+            .get(token)
+            .cloned()
+            .ok_or_else(|| error(StatusCode::NOT_FOUND, "not_found", "This link is not valid."))
     }
 }
 
@@ -175,14 +316,33 @@ async fn page(State(server): State<Server>, UrlPath(token): UrlPath<String>) -> 
 
 async fn me(State(server): State<Server>, UrlPath(token): UrlPath<String>) -> Response {
     match server.member(&token) {
-        Ok(member) => Json(json!({ "ok": { "name": member.name, "role": member.role } })).into_response(),
+        Ok(member) => {
+            let level = server.level_of(&member.name, member.role);
+            Json(json!({ "ok": { "name": member.name, "role": member.role, "level": level } })).into_response()
+        }
         Err(response) => response,
     }
 }
 
 async fn team(State(server): State<Server>, UrlPath(token): UrlPath<String>) -> Response {
     match server.member(&token) {
-        Ok(_) => Json(json!({ "ok": *server.team })).into_response(),
+        // Levels are for admins, who set them.
+        Ok(member) => {
+            let team: Vec<Value> = server
+                .roster()
+                .team
+                .clone()
+                .into_iter()
+                .map(|teammate| {
+                    let mut shown = json!({ "name": teammate.name, "role": teammate.role });
+                    if member.role == Role::Admin {
+                        shown["level"] = json!(server.level_of(&teammate.name, teammate.role));
+                    }
+                    shown
+                })
+                .collect();
+            Json(json!({ "ok": team })).into_response()
+        }
         Err(response) => response,
     }
 }
@@ -206,6 +366,12 @@ async fn call(
     };
     if let Err(response) = checked {
         return response;
+    }
+    if method == "rename_person" {
+        return server.rename(Arc::clone(&member.store), &arguments).await;
+    }
+    if method == "set_person_level" {
+        return server.set_level(&arguments);
     }
     let store = Arc::clone(&member.store);
     let name = member.name.clone();

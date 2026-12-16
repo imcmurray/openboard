@@ -601,6 +601,25 @@ impl ProjectStore {
     }
 
     /// The project's pins, in sidebar order.
+    /// Renames a person everywhere the board keeps their name: items assigned to them, the projects
+    /// they lead or are on, and History (who made each change, and assignee changes). For a team
+    /// member whose name changed; the server checks the new name isn't someone else's. A name with
+    /// nothing under it changes nothing. Returns how many work items were assigned to them.
+    pub fn rename_person(&self, name: String, new_name: String) -> Result<u32, CoreError> {
+        let person = |value: &str| {
+            normalize_assignee(value).map_err(|_| CoreError::invalid("A person's name is one short line."))
+        };
+        let (old, new) = (person(&name)?, person(&new_name)?);
+        if old.is_empty() || new.is_empty() {
+            return Err(CoreError::invalid("A person needs a name."));
+        }
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let assigned = db::rename_person(&transaction, &old, &new)?;
+        transaction.commit()?;
+        Ok(assigned)
+    }
+
     /// Everyone on every project, each project's lead first. For organizing only: it grants nothing.
     pub fn project_people(&self) -> Result<Vec<ProjectPerson>, CoreError> {
         db::project_people(&self.connection(), None)
@@ -2836,6 +2855,37 @@ mod tests {
 
         store.delete_project(project.id).unwrap();
         assert_eq!(store.project_people().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn renaming_a_person_follows_them_through_items_projects_and_history() {
+        let store = store();
+        let project = store.create_project("Support".into()).unwrap();
+        let other = store.create_project("Security".into()).unwrap();
+        let task = store.create_task(lane(&store, &project, TaskStatus::Todo).id, "Port".into(), false).unwrap();
+        store.set_actor("Sam");
+        store.set_task_assignee(task.id.clone(), "Sam".into()).unwrap();
+        store.set_project_people(project.id.clone(), "Sam".into(), vec!["Lee".into()]).unwrap();
+        // A stale row for the new name already on a project: the renamed person takes its place.
+        store.set_project_people(other.id.clone(), "Samuel".into(), vec!["Sam".into()]).unwrap();
+
+        let assigned = store.rename_person("Sam".into(), " Samuel ".into()).unwrap();
+
+        assert_eq!(assigned, 1);
+        assert_eq!(store.tasks(project.id.clone()).unwrap()[0].assignee, "Samuel");
+        let people: Vec<(String, ProjectRole)> = store
+            .project_people()
+            .unwrap()
+            .into_iter()
+            .filter(|person| person.project_id == project.id)
+            .map(|person| (person.name, person.role))
+            .collect();
+        assert_eq!(people, [("Samuel".into(), ProjectRole::Lead), ("Lee".into(), ProjectRole::Member)]);
+        assert_eq!(store.project_people().unwrap().iter().filter(|person| person.project_id == other.id).count(), 1);
+        let change = store.task_history(task.id).unwrap().remove(0);
+        assert_eq!((change.actor.as_str(), change.new_value.as_str()), ("Samuel", "Samuel"));
+        assert!(store.rename_person("".into(), "Ana".into()).is_err());
+        assert_eq!(store.rename_person("Nobody".into(), "Ana".into()).unwrap(), 0);
     }
 
     #[test]

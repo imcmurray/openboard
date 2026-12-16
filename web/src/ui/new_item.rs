@@ -10,6 +10,7 @@ use crate::api::{self, ApiError};
 use crate::board::columns;
 use crate::draft::{Draft, Link, with_link_line};
 use crate::filters::priority_name;
+use crate::level::Feature;
 use crate::model::{Edit, Kind, Label, Lane, Module, Priority, Task};
 use crate::spaces::Scope;
 
@@ -272,6 +273,10 @@ pub fn NewWorkItem(link: Option<Link>) -> impl IntoView {
         Some(boxes.into_any())
     };
 
+    // Basics shows a short form: Title, Notes, Project and Assignee, the rest a click away. Labels,
+    // module and type come with Everyday.
+    let details = state.shows_untracked(Feature::Details);
+    let more = RwSignal::new(details);
     view! {
         <div class="overlay tall" on:click=move |_| cancel()>
             <div
@@ -320,6 +325,7 @@ pub fn NewWorkItem(link: Option<Link>) -> impl IntoView {
                             }).collect_view()}
                         </select>
                     </div>
+                    <Show when=move || more.get()>
                     <div class="new-item-field">
                         <label for="new-item-status">"Status"</label>
                         <select
@@ -334,6 +340,8 @@ pub fn NewWorkItem(link: Option<Link>) -> impl IntoView {
                             }).collect_view()}
                         </select>
                     </div>
+                    </Show>
+                    <Show when=move || details>
                     <div class="new-item-field">
                         <label for="new-item-type">"Type"</label>
                         <select
@@ -351,6 +359,8 @@ pub fn NewWorkItem(link: Option<Link>) -> impl IntoView {
                             }).collect_view()}
                         </select>
                     </div>
+                    </Show>
+                    <Show when=move || more.get()>
                     <div class="new-item-field">
                         <label for="new-item-priority">"Priority"</label>
                         <select
@@ -368,6 +378,8 @@ pub fn NewWorkItem(link: Option<Link>) -> impl IntoView {
                             }).collect_view()}
                         </select>
                     </div>
+                    </Show>
+                    <Show when=move || more.get()>
                     <div class="new-item-field">
                         <label for="new-item-due">"Due date"</label>
                         <input
@@ -379,6 +391,8 @@ pub fn NewWorkItem(link: Option<Link>) -> impl IntoView {
                             on:input=move |event| edit(draft, |draft| draft.due_date = event_target_value(&event))
                         />
                     </div>
+                    </Show>
+                    <Show when=move || details>
                     <div class="new-item-field">
                         <label for="new-item-module">"Module"</label>
                         <select
@@ -397,6 +411,7 @@ pub fn NewWorkItem(link: Option<Link>) -> impl IntoView {
                             }).collect_view()}
                         </select>
                     </div>
+                    </Show>
                     <div class="new-item-field">
                         <label for="new-item-assignee">"Assignee"</label>
                         <select
@@ -413,15 +428,20 @@ pub fn NewWorkItem(link: Option<Link>) -> impl IntoView {
                         </select>
                     </div>
                 </div>
-                <div class="new-item-labels" role="group" aria-label="Labels">
-                    <span class="new-item-caption" aria-hidden="true">"Labels"</span>
-                    {label_boxes}
-                </div>
+                <Show when=move || details>
+                    <div class="new-item-labels" role="group" aria-label="Labels">
+                        <span class="new-item-caption" aria-hidden="true">"Labels"</span>
+                        {label_boxes}
+                    </div>
+                </Show>
+                <Show when=move || !more.get()>
+                    <button type="button" class="button subtle new-item-more" on:click=move |_| more.set(true)>"More options"</button>
+                </Show>
                 {move || load_error.get().or_else(|| error.get()).map(|message| view! {
                     <p class="dialog-error" role="alert">{message}</p>
                 })}
                 <div class="dialog-actions">
-                    <label class="new-item-check">
+                    <label class="new-item-check" class:hidden=move || !more.get()>
                         <input
                             type="checkbox"
                             prop:checked=move || create_more.get()

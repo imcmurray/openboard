@@ -258,6 +258,7 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "delete_module" => to_json(store.delete_module(a.get("id")?)),
 
         "project_people" => to_json(store.project_people()),
+        "rename_person" => to_json(store.rename_person(a.get("name")?, a.get("new_name")?)),
         "set_project_people" => {
             to_json(store.set_project_people(a.get("project_id")?, a.get("lead")?, a.get("members")?))
         }

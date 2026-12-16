@@ -7,6 +7,29 @@ Everyone on the team has one of two roles: **admin** or **member**. Your role is
 
 There are no per-project permissions. Every person sees every project, and a role applies to all of them.
 
+## Views: Basics, Everyday and power tools
+
+Besides their role, each member has a **view**, which an admin sets in the **View** row of the Organization page. It decides how much of OpenBoard they see, so new people can start simple and see more as they get used to it. A view only hides controls: a member at Basics may do everything a member at Everyday may, and the server treats them the same.
+
+| View | What it shows |
+| --- | --- |
+| **Basics** (new members start here) | **Home**, **My work**, **Team**, and each project's board. Cards show the ID, title, priority, assignee and due date. The item panel has the title, notes (tick checklists), assignee, lane, priority and due date. **New Work Item** asks for title, notes, project and assignee, with **More options** for lane, priority and due date. Ctrl K finds work items. |
+| **Everyday** | Adds the **Overview**, **Modules** and **Labels** tabs, the sidebar's **Pinned**, **Modules** and **Labels**, labels, modules and type on cards and in forms, **Filters**, **Mine**, the **Board**/**List** switch, the **History** tab, **Create Linked Item** and **Archived Items**. |
+
+Admins always see Everyday.
+
+- A changed view shows the next time the person opens or reloads OpenBoard, never in the middle of what they're doing. When it went up, a **New for you** note lists what appeared.
+- Anyone can open the note again from the Appearance menu: **What's in Your View…**.
+- The server keeps views in `people.json` beside the board's data, by name, so replacing someone's link keeps their view, and a rename carries it along.
+
+### Power tools
+
+Power tools are a switch each person turns on for themselves: **Appearance** menu, **Power Tools**. They add the **Display** menu, single-key [keyboard shortcuts](07-search-commands-shortcuts.md) and their **?** list, commands in the Ctrl K palette, and switching projects by swiping or with <kbd>Alt</kbd>+<kbd>Shift</kbd>+<kbd>←</kbd>/<kbd>→</kbd>. They're on for admins and off for members until changed, and the choice is kept in this browser (`openboard.power_tools`).
+
+### Preview as (admins)
+
+To see what a member sees, choose **Appearance** › **Preview As** › **Basics** or **Everyday**. A bar at the top of the page says you're previewing; **Stop Preview** (or **Preview As** › **Off**) ends it. A preview turns power tools off and lasts until you reload.
+
 ## How it's enforced
 
 Two layers work together:
@@ -61,6 +84,7 @@ A third rule applies to everyone: an item can be assigned only to someone on the
 | Rename a project (**Rename…**) | No | Yes |
 | **Project Settings…**: name, key, description, people, labels | No | Yes |
 | Set a project's lead and members (Organization page, **Project Settings…**) | No | Yes |
+| Rename someone on the team (Organization page) | No | Yes |
 | Create, rename, recolor or delete labels | No | Yes |
 | **Edit Theme…** | No | Yes |
 | Reorder projects in the space bar | No | Yes |

@@ -31,6 +31,7 @@ use crate::appearance::{Appearance, SCHEME_KEY, SURFACE_KEY, Scheme, Surface, ht
 use crate::cues;
 use crate::display::{DISPLAY_KEY, Display};
 use crate::filters::{self, Filters};
+use crate::level::{Feature, Level, View};
 use crate::model::{Label, Lane, Me, Module, Pin, Project, ProjectPerson, Role, Task, Teammate};
 use crate::shortcuts::{self, Press, SIDEBAR_KEY, Sequence, Situation};
 use crate::spaces::{self, Direction, Scope};
@@ -131,6 +132,12 @@ pub enum Dialog {
     NewWorkItem(Option<crate::draft::Link>),
     /// The list of keyboard shortcuts.
     Shortcuts,
+    /// Rename someone on the team, by their current name (admins, from the Organization page).
+    RenamePerson(String),
+    /// What this person's view shows; `raised` when it opened because their level went up.
+    YourView {
+        raised: bool,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -222,6 +229,12 @@ pub struct State {
     /// Bumped after every reload, so open views (History) fetch again.
     pub revision: RwSignal<u64>,
     data_version: RwSignal<Option<i64>>,
+    /// This person's level, as the page opened: a raise shows on the next visit, never mid-task.
+    pub level: RwSignal<Level>,
+    /// An admin's "Preview as": the page as someone at that level sees it, power tools off.
+    pub preview: RwSignal<Option<Level>>,
+    /// Power tools, as this browser last chose; None until chosen (on for admins, off for others).
+    pub power_tools: RwSignal<Option<bool>>,
 }
 
 impl State {
@@ -270,6 +283,9 @@ impl State {
             dialog: RwSignal::new(None),
             renaming_lane: RwSignal::new(None),
             sidebar_hidden: RwSignal::new(stored_sidebar_hidden()),
+            level: RwSignal::new(Level::Basics),
+            preview: RwSignal::new(None),
+            power_tools: RwSignal::new(stored_power_tools()),
             rename_asked: RwSignal::new(0),
             dragging: RwSignal::new(None),
             drop_target: RwSignal::new(None),
@@ -412,6 +428,59 @@ impl State {
     }
 
     /// Sets and stores the sidebar choice. Hiding closes the All projects list, which is in it.
+    /// What this page shows (`level.rs`).
+    pub fn view(&self) -> View {
+        if let Some(level) = self.preview.get() {
+            return View { level, power_tools: false };
+        }
+        let admin = self.is_admin();
+        View {
+            level: if admin { Level::Everyday } else { self.level.get() },
+            power_tools: self.power_tools.get().unwrap_or(admin),
+        }
+    }
+
+    /// Whether this page shows `feature`, tracked.
+    pub fn shows(&self, feature: Feature) -> bool {
+        self.view().shows(feature)
+    }
+
+    pub fn shows_untracked(&self, feature: Feature) -> bool {
+        untrack(|| self.shows(feature))
+    }
+
+    /// Display as this page applies it: the Display menu's choices with power tools, else the
+    /// defaults; labels and modules only from Everyday.
+    pub fn shown_display(&self) -> Display {
+        let mut display = if self.shows(Feature::Display) { self.display.get() } else { Display::default() };
+        if !self.shows(Feature::Details) {
+            display.show_labels = false;
+            display.show_module = false;
+        }
+        display
+    }
+
+    /// The tab drawn: Board in place of one this view doesn't show.
+    pub fn shown_tab(&self) -> Tab {
+        match self.tab.get() {
+            Tab::Overview | Tab::Modules | Tab::Labels if !self.shows(Feature::ProjectTabs) => Tab::Board,
+            Tab::Archived if !self.shows(Feature::Archived) => Tab::Board,
+            tab => tab,
+        }
+    }
+
+    /// The layout drawn: Board unless this view has the Board/List switch.
+    pub fn shown_layout(&self) -> Layout {
+        if self.shows(Feature::Filters) { self.layout.get() } else { Layout::Board }
+    }
+
+    pub fn set_power_tools(&self, on: bool) {
+        self.power_tools.set(Some(on));
+        if let Some(storage) = sidebar::storage() {
+            let _ = storage.set_item(POWER_TOOLS_KEY, if on { "on" } else { "off" });
+        }
+    }
+
     pub fn set_sidebar_hidden(&self, hidden: bool) {
         if hidden {
             replace(self.project_list, false);
@@ -686,13 +755,16 @@ impl State {
     fn reload_projects_then(&self, then: impl FnOnce() + 'static) {
         let state = *self;
         spawn_local(async move {
+            // Names can change (an admin renames someone), so who is on the team comes with them.
             let loaded = async {
                 let projects = api::call::<Vec<Project>>("projects", json!({ "include_archived": false })).await?;
                 let people = api::call::<Vec<ProjectPerson>>("project_people", json!({})).await?;
-                Ok::<_, ApiError>((projects, people))
+                Ok::<_, ApiError>((projects, people, api::me().await?, api::team().await?))
             };
             match loaded.await {
-                Ok((projects, people)) => {
+                Ok((projects, people, me, team)) => {
+                    replace(state.me, Some(me));
+                    replace(state.team, team);
                     replace(state.people, people);
                     let current = state.project_id.get_untracked();
                     let still_there = current.filter(|id| projects.iter().any(|project| &project.id == id));
@@ -1078,6 +1150,33 @@ fn replace<T: PartialEq + Send + Sync + 'static>(signal: RwSignal<T>, value: T) 
     }
 }
 
+const POWER_TOOLS_KEY: &str = "openboard.power_tools";
+/// The level this browser last showed its "Your view" note for.
+const LEVEL_SEEN_KEY: &str = "openboard.level.seen";
+
+fn stored_power_tools() -> Option<bool> {
+    match sidebar::storage()?.get_item(POWER_TOOLS_KEY).ok()??.as_str() {
+        "on" => Some(true),
+        "off" => Some(false),
+        _ => None,
+    }
+}
+
+/// Keeps this person's level from `me`, and opens the "Your view" note when it went up since this
+/// browser last saw it.
+fn take_level(state: State, me: &Me) {
+    state.level.set(me.level);
+    if me.role == Role::Admin {
+        return;
+    }
+    let Some(storage) = sidebar::storage() else { return };
+    let seen = storage.get_item(LEVEL_SEEN_KEY).ok().flatten().and_then(|word| Level::from_word(&word));
+    if crate::level::announce(seen, me.level) {
+        state.dialog.set(Some(Dialog::YourView { raised: true }));
+    }
+    let _ = storage.set_item(LEVEL_SEEN_KEY, me.level.word());
+}
+
 /// The stored choices; the defaults when storage can't be read.
 fn stored_appearance() -> Appearance {
     let storage = sidebar::storage();
@@ -1160,6 +1259,7 @@ pub fn App() -> impl IntoView {
         let loaded = async { Ok::<_, ApiError>((api::me().await?, api::team().await?)) };
         match loaded.await {
             Ok((me, team)) => {
+                take_level(state, &me);
                 state.me.set(Some(me));
                 state.team.set(team);
                 state.reload_projects();
@@ -1190,7 +1290,11 @@ pub fn App() -> impl IntoView {
                 _ => return,
             };
             sequence.set_value(Sequence::default());
-            if typing_in(&event) || state.searching.get_untracked() || state.dialog.get_untracked().is_some() {
+            if typing_in(&event)
+                || state.searching.get_untracked()
+                || state.dialog.get_untracked().is_some()
+                || !state.shows_untracked(Feature::Swipes)
+            {
                 return;
             }
             event.prevent_default();
@@ -1217,7 +1321,7 @@ pub fn App() -> impl IntoView {
             } else {
                 state.selected.set(None);
             }
-        } else {
+        } else if state.shows_untracked(Feature::Shortcuts) {
             let press = Press {
                 key: event.key(),
                 ctrl: event.ctrl_key(),
@@ -1246,6 +1350,12 @@ pub fn App() -> impl IntoView {
             <Sidebar />
             // The palette acts as a modal: hide what is behind it from focus and assistive technology.
             <main class="page" aria-hidden=move || state.searching.get().then_some("true") inert=move || state.searching.get()>
+                {move || state.preview.get().map(|level| view! {
+                    <div class="preview-bar" role="status">
+                        <span>{format!("Previewing {}: the page as a member at that level sees it.", level.title())}</span>
+                        <button type="button" class="button subtle" on:click=move |_| state.preview.set(None)>"Stop Preview"</button>
+                    </div>
+                })}
                 <PageHeader />
                 // Other pages don't follow the current project, so opening an item from another one
                 // leaves them, and their scroll, as they were.
@@ -1256,8 +1366,8 @@ pub fn App() -> impl IntoView {
                     (true, Page::Team, _) => view! { <people::TeamPage /> }.into_any(),
                     (true, Page::Organization, _) => view! { <org::OrganizationPage /> }.into_any(),
                     (true, Page::Project, false) => view! { <NoProjects /> }.into_any(),
-                    (true, Page::Project, true) => match state.tab.get() {
-                        Tab::Board => match state.layout.get() {
+                    (true, Page::Project, true) => match state.shown_tab() {
+                        Tab::Board => match state.shown_layout() {
                             Layout::Board => view! { <board::Board /> }.into_any(),
                             Layout::List => view! { <board::List /> }.into_any(),
                         },
@@ -1322,10 +1432,12 @@ fn Sidebar() -> impl IntoView {
             </nav>
             <div class="space-area">
                 <sidebar::SpaceHeader />
-                <sidebar::ProjectTabs />
-                <sidebar::PinnedSection folded=pinned />
-                <sidebar::ModulesSection folded=modules />
-                <sidebar::LabelsSection folded=labels />
+                <Show when=move || state.shows(Feature::ProjectTabs)>
+                    <sidebar::ProjectTabs />
+                    <sidebar::PinnedSection folded=pinned />
+                    <sidebar::ModulesSection folded=modules />
+                    <sidebar::LabelsSection folded=labels />
+                </Show>
             </div>
             <div class="sidebar-footer">
                 <div class="whoami">
@@ -1342,7 +1454,8 @@ fn Sidebar() -> impl IntoView {
 #[component]
 fn PageHeader() -> impl IntoView {
     let state = expect_context::<State>();
-    let on_board = move || state.page.get() == Page::Project && state.tab.get() == Tab::Board;
+    let on_board = move || state.page.get() == Page::Project && state.shown_tab() == Tab::Board;
+    let filtering = move || on_board() && state.shows(Feature::Filters);
     let new_module = move || {
         state.page.get() == Page::Project
             && state.tab.get() == Tab::Modules
@@ -1366,7 +1479,7 @@ fn PageHeader() -> impl IntoView {
                 <h1>{move || match state.page.get() {
                     Page::Home => crate::home::greeting(js_sys::Date::new_0().get_hours()).to_string(),
                     Page::Project => match state.project() {
-                        Some(project) if state.tab.get() == Tab::Archived => format!("Archived in {}", project.name),
+                        Some(project) if state.shown_tab() == Tab::Archived => format!("Archived in {}", project.name),
                         Some(project) => project.name,
                         None => String::new(),
                     },
@@ -1378,7 +1491,7 @@ fn PageHeader() -> impl IntoView {
                     <p class="muted page-date">{crate::home::full_date(&today())}</p>
                 })}
             </div>
-            {move || on_board().then(|| view! { <ScopeChip /> <FilterChips /> })}
+            {move || filtering().then(|| view! { <ScopeChip /> <FilterChips /> })}
             <div class="tools">
                 <Show when=on_board>
                 <input
@@ -1389,6 +1502,7 @@ fn PageHeader() -> impl IntoView {
                     prop:value=move || state.filter.get()
                     on:input=move |event| state.filter.set(event_target_value(&event))
                 />
+                <Show when=move || state.shows(Feature::Filters)>
                 <button
                     class="button"
                     class:primary=move || state.only_mine.get()
@@ -1411,6 +1525,8 @@ fn PageHeader() -> impl IntoView {
                         (count > 0).then(|| view! { <span class="filters-badge" aria-hidden="true">{count}</span> })
                     }}
                 </button>
+                </Show>
+                <Show when=move || state.shows(Feature::Display)>
                 <button
                     type="button"
                     class="button"
@@ -1420,6 +1536,8 @@ fn PageHeader() -> impl IntoView {
                     data-display-options=""
                     on:click=move |event| sidebar::toggle_menu(state, MenuKind::Display, &event)
                 >"Display"</button>
+                </Show>
+                <Show when=move || state.shows(Feature::Filters)>
                 <div class="segmented" role="group" aria-label="Layout">
                     <button
                         type="button"
@@ -1434,6 +1552,7 @@ fn PageHeader() -> impl IntoView {
                         on:click=move |_| state.layout.set(Layout::List)
                     >"List"</button>
                 </div>
+                </Show>
                 </Show>
                 {move || new_module().then(|| view! {
                     <button

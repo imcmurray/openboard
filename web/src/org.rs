@@ -124,7 +124,7 @@ mod tests {
     }
 
     fn team(names: &[&str]) -> Vec<Teammate> {
-        names.iter().map(|name| Teammate { name: (*name).into(), role: Role::Member }).collect()
+        names.iter().map(|name| Teammate { name: (*name).into(), role: Role::Member, level: None }).collect()
     }
 
     fn people() -> Vec<ProjectPerson> {

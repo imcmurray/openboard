@@ -4,16 +4,18 @@
 //! Settings come from the environment:
 //! - `OPENBOARD_STORE`: the SQLite file (default `/data/OpenBoard.sqlite`).
 //! - `OPENBOARD_TEAM`: the team file (default `/config/team.json`).
+//! - `OPENBOARD_PEOPLE`: names and levels set on the Organization page (default `people.json` beside the store).
 //! - `OPENBOARD_WEB`: the web app's files (default `/app/web`).
 //! - `OPENBOARD_LISTEN`: the address to listen on (default `0.0.0.0:8080`).
 //! - `OPENBOARD_BACKUPS`: a folder for nightly `export_json` backups (default unset: no backups).
 //! - `OPENBOARD_BACKUP_KEEP`: how many backups to keep, 1 or more (default `14`).
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use openboard_server::app::{Server, router};
 use openboard_server::backup;
+use openboard_server::people::People;
 use openboard_server::team::{Team, new_token};
 
 fn setting(name: &str, default: &str) -> String {
@@ -54,7 +56,12 @@ async fn serve() -> Result<(), String> {
     )?;
 
     let team = Team::load(&team_path).map_err(|error| error.to_string())?;
-    let server = Server::open(&team, &store, &web)?;
+    let people_path = match std::env::var("OPENBOARD_PEOPLE") {
+        Ok(path) if !path.is_empty() => PathBuf::from(path),
+        _ => Path::new(&store).parent().unwrap_or(Path::new(".")).join("people.json"),
+    };
+    let people = People::load(&people_path).map_err(|error| error.to_string())?;
+    let server = Server::open_with_people(&team, people, &store, &web)?;
     let listener =
         tokio::net::TcpListener::bind(&listen).await.map_err(|error| format!("Can't listen on {listen}: {error}"))?;
     println!("OpenBoard is serving {} people from {store} on http://{listen}", team.people().len());

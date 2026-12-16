@@ -16,6 +16,7 @@ pub mod filters;
 pub mod glyphs;
 pub mod home;
 pub mod icons;
+pub mod level;
 pub mod markdown;
 pub mod menu;
 pub mod model;

@@ -11,6 +11,7 @@ use super::{Layout, Page, State, Tab, board_menus, keys};
 use crate::api;
 use crate::board::columns;
 use crate::commands::{self, Action, Command, Context, OpenItem, ProjectRef, ShowAs};
+use crate::level::Feature;
 use crate::model::Task;
 use crate::spaces::is_pinned;
 
@@ -165,8 +166,13 @@ pub fn SearchPalette() -> impl IntoView {
         }
     });
 
-    let listed =
-        Memo::new(move |_| query.with(|query| commands::matching(commands::available(&context(state)), query)));
+    let listed = Memo::new(move |_| {
+        // Without power tools the palette only finds work items.
+        if !state.shows(Feature::Commands) {
+            return Vec::new();
+        }
+        query.with(|query| commands::matching(commands::available(&context(state)), query))
+    });
     let count = Memo::new(move |_| listed.with(Vec::len) + results.with(Vec::len));
     // Results that arrive later keep the place, as far as the list goes.
     let active = Memo::new(move |_| highlighted.get().min(count.get().saturating_sub(1)));
@@ -289,7 +295,7 @@ pub fn SearchPalette() -> impl IntoView {
                     aria-autocomplete="list"
                     aria-activedescendant=move || (count.get() > 0).then(|| option_id(active.get()))
                     aria-label="Search work items or type a command"
-                    placeholder="Search work items or type a command"
+                    placeholder=move || if state.shows(Feature::Commands) { "Search work items or type a command" } else { "Search work items" }
                     autocomplete="off"
                     on:input=move |event| search(event_target_value(&event))
                     on:keydown=keydown

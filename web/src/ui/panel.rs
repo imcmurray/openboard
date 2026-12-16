@@ -8,6 +8,7 @@ use wasm_bindgen::JsCast;
 use super::{State, today};
 use crate::api;
 use crate::cues::{DueState, due_state};
+use crate::level::Feature;
 use crate::markdown;
 use crate::model::{Change, Edit, Kind, Priority, Task};
 use crate::time;
@@ -53,14 +54,16 @@ pub fn TaskPanel() -> impl IntoView {
                             <span class="task-id">{current.display_id(&key)}</span>
                             <div class="segmented" role="tablist">
                                 <button role="tab" class:active=move || tab.get() == Tab::Details on:click=move |_| tab.set(Tab::Details)>"Details"</button>
-                                <button role="tab" class:active=move || tab.get() == Tab::History on:click=move |_| tab.set(Tab::History)>"History"</button>
+                                <Show when=move || state.shows(Feature::History)>
+                                    <button role="tab" class:active=move || tab.get() == Tab::History on:click=move |_| tab.set(Tab::History)>"History"</button>
+                                </Show>
                             </div>
                             <button class="icon" aria-label="Close" title="Close (Esc)" on:click=move |_| state.selected.set(None)>"×"</button>
                         </header>
                     }.into_any()
                 }
             }}
-            {move || match (shown_id.with(Option::is_some), tab.get()) {
+            {move || match (shown_id.with(Option::is_some), if state.shows(Feature::History) { tab.get() } else { Tab::Details }) {
                 (false, _) => ().into_any(),
                 (true, Tab::Details) => view! { <Details task=task notes=notes /> }.into_any(),
                 (true, Tab::History) => view! { <History task=task /> }.into_any(),
@@ -172,6 +175,7 @@ fn Details(task: Memo<Option<Task>>, notes: NotesEditor) -> impl IntoView {
                         }}
                     </select>
                 </dd>
+                <Show when=move || state.shows(Feature::Details)>
                 <dt>"Type"</dt>
                 <dd>
                     <select aria-label="Type" on:change=move |event| {
@@ -187,6 +191,7 @@ fn Details(task: Memo<Option<Task>>, notes: NotesEditor) -> impl IntoView {
                         }}
                     </select>
                 </dd>
+                </Show>
                 <dt>"Due"</dt>
                 <dd class="due-field">
                     <input
@@ -207,6 +212,7 @@ fn Details(task: Memo<Option<Task>>, notes: NotesEditor) -> impl IntoView {
                         }
                     }}
                 </dd>
+                <Show when=move || state.shows(Feature::Details)>
                 <dt>"Module"</dt>
                 <dd>
                     <select aria-label="Module" on:change=move |event| {
@@ -226,7 +232,9 @@ fn Details(task: Memo<Option<Task>>, notes: NotesEditor) -> impl IntoView {
                         }}
                     </select>
                 </dd>
+                </Show>
             </dl>
+            <Show when=move || state.shows(Feature::Details)>
             <div class="labels">
                 {move || {
                     let task = current();
@@ -257,6 +265,7 @@ fn Details(task: Memo<Option<Task>>, notes: NotesEditor) -> impl IntoView {
                     }).collect_view().into_any()
                 }}
             </div>
+            </Show>
             <section class="notes">
                 <header>
                     <h3>"Notes"</h3>
