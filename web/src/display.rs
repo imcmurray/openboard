@@ -68,6 +68,60 @@ impl DoneWindow {
     }
 }
 
+/// How the board groups its cards into rows.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Rows {
+    None,
+    Assignee,
+}
+
+impl Rows {
+    pub const ALL: [Rows; 2] = [Rows::None, Rows::Assignee];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            Rows::None => "No rows",
+            Rows::Assignee => "By assignee",
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            Rows::None => "none",
+            Rows::Assignee => "assignee",
+        }
+    }
+}
+
+/// How the board shows its Done lanes: in full, as a narrow strip that opens on a click, or not at
+/// all.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DoneLanes {
+    Shown,
+    Collapsed,
+    Hidden,
+}
+
+impl DoneLanes {
+    pub const ALL: [DoneLanes; 3] = [DoneLanes::Shown, DoneLanes::Collapsed, DoneLanes::Hidden];
+
+    pub fn title(self) -> &'static str {
+        match self {
+            DoneLanes::Shown => "Shown",
+            DoneLanes::Collapsed => "Collapsed",
+            DoneLanes::Hidden => "Hidden",
+        }
+    }
+
+    fn word(self) -> &'static str {
+        match self {
+            DoneLanes::Shown => "shown",
+            DoneLanes::Collapsed => "collapsed",
+            DoneLanes::Hidden => "hidden",
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Display {
     pub show_id: bool,
@@ -81,6 +135,8 @@ pub struct Display {
     pub highlight_new: bool,
     pub density: Density,
     pub done_window: DoneWindow,
+    pub rows: Rows,
+    pub done_lanes: DoneLanes,
 }
 
 impl Default for Display {
@@ -96,6 +152,8 @@ impl Default for Display {
             highlight_new: true,
             density: Density::Comfortable,
             done_window: DoneWindow::All,
+            rows: Rows::None,
+            done_lanes: DoneLanes::Shown,
         }
     }
 }
@@ -113,6 +171,8 @@ impl Display {
             "highlight_new": self.highlight_new,
             "density": self.density.word(),
             "done_window": self.done_window.word(),
+            "rows": self.rows.word(),
+            "done_lanes": self.done_lanes.word(),
         })
         .to_string()
     }
@@ -140,6 +200,11 @@ impl Display {
                 .into_iter()
                 .find(|window| word("done_window") == Some(window.word()))
                 .unwrap_or(base.done_window),
+            rows: Rows::ALL.into_iter().find(|rows| word("rows") == Some(rows.word())).unwrap_or(base.rows),
+            done_lanes: DoneLanes::ALL
+                .into_iter()
+                .find(|lanes| word("done_lanes") == Some(lanes.word()))
+                .unwrap_or(base.done_lanes),
         }
     }
 }
@@ -195,7 +260,9 @@ mod tests {
 
     #[test]
     fn should_load_every_choice_it_stored() {
-        for done_window in DoneWindow::ALL {
+        for (done_window, (rows, done_lanes)) in
+            DoneWindow::ALL.into_iter().zip([Rows::None, Rows::Assignee].into_iter().zip(DoneLanes::ALL))
+        {
             let chosen = Display {
                 show_id: false,
                 show_priority: false,
@@ -207,6 +274,8 @@ mod tests {
                 highlight_new: false,
                 density: Density::Compact,
                 done_window,
+                rows,
+                done_lanes,
             };
 
             assert_eq!(Display::from_stored(Some(&chosen.to_stored())), chosen);

@@ -15,7 +15,7 @@ use super::{Dialog, MenuKind, OpenMenu, State, Tab};
 use crate::api;
 use crate::appearance::{Scheme, Surface};
 use crate::board::{columns, delete_target, lane_move_index, other_lanes};
-use crate::display::{Density, Display, DoneWindow};
+use crate::display::{Density, Display, DoneLanes, DoneWindow, Rows};
 use crate::draft::Link;
 use crate::filters::priority_name;
 use crate::level::{Feature, Level};
@@ -314,7 +314,21 @@ fn display_entries(state: State) -> Vec<Entry> {
         })
     }));
     entries.push(Entry::Separator);
-    entries.push(Entry::Heading("Done lanes show".to_string()));
+    entries.push(Entry::Heading("Rows".to_string()));
+    entries.extend(Rows::ALL.into_iter().map(|rows| {
+        radio(rows.title(), rows == current.rows, None, move || {
+            state.display.update(|display| display.rows = rows);
+        })
+    }));
+    entries.push(Entry::Separator);
+    entries.push(Entry::Heading("Done lanes".to_string()));
+    entries.extend(DoneLanes::ALL.into_iter().map(|lanes| {
+        radio(lanes.title(), lanes == current.done_lanes, None, move || {
+            state.display.update(|display| display.done_lanes = lanes);
+        })
+    }));
+    entries.push(Entry::Separator);
+    entries.push(Entry::Heading("Done items shown".to_string()));
     entries.extend(DoneWindow::ALL.into_iter().map(|window| {
         radio(window.title(), window == current.done_window, None, move || {
             state.display.update(|display| display.done_window = window);

@@ -71,11 +71,38 @@ pub fn drop_index(lane_tasks: &[Task], dragged: &str, before: Option<&str>) -> u
     u32::try_from(index).expect("A lane holds fewer than 4 billion tasks.")
 }
 
-/// Where a dragged card would land: in `lane_id`, before the card `before`, or at the end.
+/// Where a dragged card would land: in `lane_id`, before the card `before`, or at the end. With rows
+/// by assignee, `row` is the row's person (empty for Unassigned), whom the card is assigned to.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     pub lane_id: String,
     pub before: Option<String>,
+    pub row: Option<String>,
+}
+
+impl Target {
+    pub fn new(lane_id: String, before: Option<String>, row: Option<String>) -> Target {
+        Target { lane_id, before, row }
+    }
+}
+
+/// Whether dropping `dragged` on `target` gives it another assignee (its row's person).
+pub fn reassigns(tasks: &[Task], dragged: &str, target: &Target) -> bool {
+    let Some(row) = &target.row else { return false };
+    tasks.iter().find(|task| task.data.id == dragged).is_some_and(|task| &task.data.assignee != row)
+}
+
+/// The rows of a board grouped by assignee: the project's people in their order (lead first), then
+/// anyone else with items here by name, then Unassigned (`""`), which is always there to drop on.
+pub fn assignee_rows(tasks: &[Task], people: &[String]) -> Vec<String> {
+    let mut others: Vec<String> = tasks
+        .iter()
+        .map(|task| task.data.assignee.clone())
+        .filter(|name| !name.is_empty() && !people.contains(name))
+        .collect();
+    others.sort_by_key(|name| name.to_lowercase());
+    others.dedup();
+    people.iter().cloned().chain(others).chain([String::new()]).collect()
 }
 
 /// The tasks of `lane_id` in board order.
@@ -88,7 +115,7 @@ fn lane_tasks(tasks: &[Task], lane_id: &str) -> Vec<Task> {
 /// Whether dropping `dragged` on `target` would leave it where it is.
 pub fn is_noop(tasks: &[Task], dragged: &str, target: &Target) -> bool {
     let Some(task) = tasks.iter().find(|task| task.data.id == dragged) else { return true };
-    if task.data.lane_id != target.lane_id {
+    if task.data.lane_id != target.lane_id || reassigns(tasks, dragged, target) {
         return false;
     }
     let lane = lane_tasks(tasks, &target.lane_id);
@@ -102,7 +129,10 @@ pub fn is_noop(tasks: &[Task], dragged: &str, target: &Target) -> bool {
 /// task or lane isn't loaded.
 pub fn apply_move(tasks: &[Task], lanes: &[Lane], dragged: &str, target: &Target) -> Option<Vec<Task>> {
     let lane = lanes.iter().find(|lane| lane.id == target.lane_id)?;
-    let moving = tasks.iter().find(|task| task.data.id == dragged)?.clone();
+    let mut moving = tasks.iter().find(|task| task.data.id == dragged)?.clone();
+    if let Some(row) = &target.row {
+        moving = moving.assigned(row);
+    }
     let current = lane_tasks(tasks, &lane.id);
     let index = drop_index(&current, dragged, target.before.as_deref()) as usize;
     let mut order: Vec<Task> = current.into_iter().filter(|task| task.data.id != dragged).collect();
@@ -148,7 +178,8 @@ pub fn matches(task: &Task, project_key: &str, filter: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::model::tests::task;
+    use crate::model::tests::{task, task_with};
+    use serde_json::json;
 
     fn lane(id: &str, status: Status, sort_order: i64) -> Lane {
         Lane { id: id.into(), name: id.into(), status, sort_order }
@@ -306,7 +337,34 @@ mod tests {
     }
 
     fn target(lane_id: &str, before: Option<&str>) -> Target {
-        Target { lane_id: lane_id.into(), before: before.map(str::to_string) }
+        Target { lane_id: lane_id.into(), before: before.map(str::to_string), row: None }
+    }
+
+    #[test]
+    fn should_assign_a_card_dropped_in_another_persons_row() {
+        let (lanes, tasks) = board();
+        let mut in_place = target("todo", Some("b"));
+        in_place.row = Some("Sam".into());
+
+        assert!(!is_noop(&tasks, "a", &in_place));
+        let moved = apply_move(&tasks, &lanes, "a", &in_place).unwrap();
+        assert_eq!(moved.iter().find(|task| task.data.id == "a").unwrap().data.assignee, "Sam");
+        assert!(!reassigns(&moved, "a", &in_place));
+    }
+
+    #[test]
+    fn should_list_the_projects_people_then_others_then_unassigned() {
+        let tasks = [
+            task_with("a", 1, json!({ "assignee": "zoe" })),
+            task_with("b", 2, json!({ "assignee": "Lee" })),
+            task_with("c", 3, json!({ "assignee": "Ana" })),
+            task_with("d", 4, json!({ "assignee": "" })),
+            task_with("e", 5, json!({ "assignee": "Ana" })),
+        ];
+
+        let rows = assignee_rows(&tasks, &["Lee".into(), "Sam".into()]);
+
+        assert_eq!(rows, ["Lee", "Sam", "Ana", "zoe", ""]);
     }
 
     #[test]

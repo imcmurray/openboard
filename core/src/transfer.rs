@@ -6,20 +6,21 @@ use serde::{Deserialize, Serialize};
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, Project, ProjectPerson, ProjectRole,
-    TaskChange, TaskItem, TaskLabel, TaskStatus, normalize_agent, normalize_assignee, normalized_key,
-    normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
+    AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, PROJECT_COLORS, Pin, Project,
+    ProjectPerson, ProjectRole, TaskChange, TaskItem, TaskLabel, TaskStatus, normalize_agent, normalize_assignee,
+    normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 
 const FORMAT: &str = "openboard";
 /// Version 2 added lanes, version 3 project keys, task numbers, labels, and five priorities,
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
 /// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor,
-/// version 12 task assignees, version 13 the people on each project (lead and members).
+/// version 12 task assignees, version 13 the people on each project (lead and members), version 14
+/// links between work items.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 13;
+const VERSION: u32 = 14;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -57,6 +58,8 @@ struct ExportFile {
     history: Vec<TaskChange>,
     #[serde(default)]
     project_people: Vec<ProjectPerson>,
+    #[serde(default)]
+    links: Vec<ItemLink>,
 }
 
 pub(crate) fn export(connection: &Connection) -> Result<String, CoreError> {
@@ -71,6 +74,8 @@ pub(crate) fn export_project(connection: &Connection, project_id: &str) -> Resul
 
 fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String, CoreError> {
     let keep = |id: &str| only.is_none_or(|only| only == id);
+    let tasks: HashSet<String> =
+        db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).map(|t| t.id).collect();
     let file = ExportFile {
         format: FORMAT.into(),
         version: VERSION,
@@ -82,12 +87,16 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
         modules: db::modules(connection, only)?,
         tasks: db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).collect(),
         pins: db::pins(connection, only)?,
-        history: {
-            let tasks: HashSet<String> =
-                db::all_tasks(connection)?.into_iter().filter(|t| keep(&t.project_id)).map(|t| t.id).collect();
-            db::task_changes(connection, None)?.into_iter().filter(|c| tasks.contains(&c.task_id)).collect()
-        },
+        history: db::task_changes(connection, None)?.into_iter().filter(|c| tasks.contains(&c.task_id)).collect(),
         project_people: db::project_people(connection, only)?,
+        // A project's own file keeps only links between its own items.
+        links: db::item_links(connection, None)?
+            .into_iter()
+            .filter(|link| {
+                tasks.contains(&link.source_item)
+                    && link.target_item.as_ref().is_none_or(|target| tasks.contains(target))
+            })
+            .collect(),
     };
     serde_json::to_string_pretty(&file).map_err(|error| CoreError::Storage { message: error.to_string() })
 }
@@ -100,7 +109,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     let transaction = connection.transaction()?;
     if mode == ImportMode::Replace {
         transaction.execute_batch(
-            "DELETE FROM task_change; DELETE FROM pin; DELETE FROM project_person; DELETE FROM task; DELETE FROM label; DELETE FROM cycle; DELETE FROM module; \
+            "DELETE FROM item_link; DELETE FROM task_change; DELETE FROM pin; DELETE FROM project_person; DELETE FROM task; DELETE FROM label; DELETE FROM cycle; DELETE FROM module; \
              DELETE FROM lane; DELETE FROM project;",
         )?;
     }
@@ -206,6 +215,27 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
                 db::delete_pin_for_item(&transaction, pin.kind, &pin.item_id)?;
             }
             db::upsert_pin(&transaction, pin)?;
+        }
+    }
+    // A link whose items are missing, or that doesn't hold together, is dropped, not an error.
+    for link in &file.links {
+        if db::task(&transaction, &link.source_item).is_err() {
+            continue;
+        }
+        let valid = match link.kind {
+            LinkKind::Blocks | LinkKind::Relates => {
+                link.target_ref.is_none()
+                    && link
+                        .target_item
+                        .as_deref()
+                        .is_some_and(|target| target != link.source_item && db::task(&transaction, target).is_ok())
+            }
+            LinkKind::Evidence => {
+                link.target_item.is_none() && link.target_ref.as_deref().is_some_and(|r| !r.trim().is_empty())
+            }
+        };
+        if valid {
+            db::upsert_item_link(&transaction, link)?;
         }
     }
     // Files before version 13 don't know who is on a project, so the store keeps its people. From 13
@@ -423,6 +453,31 @@ mod tests {
         let modules = ids.iter().flat_map(|id| store.modules(id.clone()).unwrap()).collect();
         let tasks = ids.iter().flat_map(|id| store.tasks(id.clone()).unwrap()).collect();
         (projects, lanes, labels, cycles, modules, tasks)
+    }
+
+    #[test]
+    fn links_travel_with_the_file_and_a_project_file_keeps_only_its_own() {
+        let source = seeded_store();
+        let website = source.projects(false).unwrap().remove(0);
+        let todo = lane(&source, &website.id, TaskStatus::Todo).id;
+        let homepage = source.tasks(website.id.clone()).unwrap().remove(0);
+        let pricing = source.create_task(todo.clone(), "Pricing".into(), false).unwrap();
+        let other = source.create_project("Other".into()).unwrap();
+        let elsewhere = source.create_task(lane(&source, &other.id, TaskStatus::Todo).id, "Far".into(), false).unwrap();
+        source.create_item_link(homepage.id.clone(), LinkKind::Blocks, Some(pricing.id.clone()), None).unwrap();
+        source
+            .create_item_link(homepage.id.clone(), LinkKind::Evidence, None, Some("https://example.com/1".into()))
+            .unwrap();
+        source.create_item_link(pricing.id.clone(), LinkKind::Relates, Some(elsewhere.id), None).unwrap();
+
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        target.import_json(source.export_json().unwrap(), ImportMode::Replace).unwrap();
+        assert_eq!(target.item_links(pricing.id.clone()).unwrap(), source.item_links(pricing.id.clone()).unwrap());
+
+        let only = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        only.import_json(source.export_project_json(website.id.clone()).unwrap(), ImportMode::Replace).unwrap();
+        assert_eq!(only.item_links(pricing.id).unwrap().len(), 1);
+        assert_eq!(only.item_links(homepage.id).unwrap().len(), 2);
     }
 
     #[test]

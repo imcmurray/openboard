@@ -14,7 +14,7 @@ Besides their role, each member has a **view**, which an admin sets in the **Vie
 | View | What it shows |
 | --- | --- |
 | **Basics** (new members start here) | **Home**, **My work**, **Team**, and each project's board. Cards show the ID, title, priority, assignee and due date. The item panel has the title, notes (tick checklists), assignee, lane, priority and due date. **New Work Item** asks for title, notes, project and assignee, with **More options** for lane, priority and due date. Ctrl K finds work items. |
-| **Everyday** | Adds the **Overview**, **Modules** and **Labels** tabs, the sidebar's **Pinned**, **Modules** and **Labels**, labels, modules and type on cards and in forms, **Filters**, **Mine**, the **Board**/**List** switch, the **History** tab, **Create Linked Item** and **Archived Items**. |
+| **Everyday** | Adds the **Overview**, **Modules** and **Labels** tabs, the sidebar's **Pinned**, **Modules** and **Labels**, labels, modules and type on cards and in forms, **Filters**, **Mine**, the **Board**/**List** switch, the **History** tab (with **Undo**), **Create Linked Item**, adding and removing **Links**, and **Archived Items**. Everyone sees an item's links and the **Blocked** chip. |
 
 Admins always see Everyday.
 
@@ -74,6 +74,8 @@ A third rule applies to everyone: an item can be assigned only to someone on the
 | **Delete…** a work item for good (card menu, palette, Archived Items page) | No | Yes |
 | **Pin to Sidebar** / **Unpin from Sidebar** a work item | No | Yes |
 | Tick checklist boxes in notes; **Create Linked Item** (card menu, palette) | Yes | Yes |
+| Add and remove [links](05-work-items.md#links) between items and to evidence | Yes | Yes |
+| **Undo** a change from History | Yes | Yes |
 | **Move to Project** a work item (card menu, palette) | No | Yes |
 
 ### Project setup

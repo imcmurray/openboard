@@ -354,6 +354,24 @@ pub struct Change {
     pub new_value: String,
     #[serde(default)]
     pub actor: String,
+    /// The entry's number, for Undo (`revert_change`).
+    #[serde(default)]
+    pub seq: i64,
+}
+
+/// Fields whose History entries `revert_change` can put back.
+const UNDOABLE: [&str; 9] =
+    ["title", "notes", "type", "priority", "due date", "module", "labels", "status", "assignee"];
+
+/// Which of `changes` (newest first, as `task_history` sends them) get an Undo button: the newest
+/// entry of each field that can be undone. An older one would only be refused, since its field has
+/// changed again since.
+pub fn undoable(changes: &[Change]) -> Vec<bool> {
+    let mut seen = std::collections::HashSet::new();
+    changes
+        .iter()
+        .map(|change| UNDOABLE.contains(&change.field.as_str()) && change.seq > 0 && seen.insert(change.field.clone()))
+        .collect()
 }
 
 impl Change {
@@ -365,6 +383,8 @@ impl Change {
             _ if self.field == "notes" => "Notes edited".to_string(),
             _ if self.field == "checked" => format!("Checked: {}", self.new_value),
             _ if self.field == "unchecked" => format!("Unchecked: {}", self.new_value),
+            _ if self.field == "links" && self.old_value.is_empty() => format!("Linked: {}", self.new_value),
+            _ if self.field == "links" => format!("Unlinked: {}", self.old_value),
             (true, true) => field,
             (true, false) => format!("{field}: {}", self.new_value),
             (false, true) => format!("{field}: {} → none", self.old_value),
@@ -472,6 +492,13 @@ impl Task {
         raw["status"] = Value::from(status.word());
         raw["sort_order"] = Value::from(sort_order);
         Task { data: TaskData { lane_id: lane_id.to_string(), status, sort_order, ..self.data.clone() }, raw }
+    }
+
+    /// The task with another assignee, as the server will have it after `set_task_assignee`.
+    pub fn assigned(&self, assignee: &str) -> Task {
+        let mut raw = self.raw.clone();
+        raw["assignee"] = Value::from(assignee);
+        Task { data: TaskData { assignee: assignee.to_string(), ..self.data.clone() }, raw }
     }
 
     /// Arguments for `update_task`: the task as it arrived with one field changed.
@@ -797,7 +824,31 @@ pub(crate) mod tests {
             old_value: old_value.into(),
             new_value: new_value.into(),
             actor: actor.into(),
+            seq: 0,
         }
+    }
+
+    #[test]
+    fn should_offer_undo_on_the_newest_entry_of_each_undoable_field() {
+        let numbered = |field: &str, seq: i64| Change { seq, ..change(field, "", "", "") };
+        let history = [
+            numbered("title", 5),
+            numbered("status", 4),
+            numbered("title", 3),
+            numbered("created", 1),
+            numbered("notes", 0),
+        ];
+
+        assert_eq!(undoable(&history), [true, true, false, false, false]);
+    }
+
+    #[test]
+    fn should_describe_link_entries() {
+        assert_eq!(change("links", "", "blocked by WEB-1", "Sam").describe(), "Linked: blocked by WEB-1");
+        assert_eq!(
+            change("links", "evidence https://example.com", "", "Sam").describe(),
+            "Unlinked: evidence https://example.com"
+        );
     }
 
     #[test]

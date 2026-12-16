@@ -213,6 +213,20 @@ impl Server {
         self.check_on_team(assignee)
     }
 
+    /// Undoing an assignee change puts back a name, which must still be on the team.
+    fn check_revert(&self, store: &ProjectStore, arguments: &Value) -> Result<(), Response> {
+        let (Some(task_id), Some(seq)) =
+            (arguments.get("task_id").and_then(Value::as_str), arguments.get("seq").and_then(Value::as_i64))
+        else {
+            return Ok(());
+        };
+        let Ok(history) = store.task_history(task_id.to_string()) else { return Ok(()) };
+        match history.into_iter().find(|change| change.seq == seq) {
+            Some(change) if change.field == "assignee" => self.check_on_team(&change.old_value),
+            _ => Ok(()),
+        }
+    }
+
     /// The lead and members of `set_project_people` must all be on the team.
     fn check_project_people(&self, arguments: &Value) -> Result<(), Response> {
         let lead = arguments.get("lead").and_then(Value::as_str).into_iter();
@@ -362,6 +376,7 @@ async fn call(
     let checked = match method.as_str() {
         "set_task_assignee" => server.check_assignee(&arguments),
         "set_project_people" => server.check_project_people(&arguments),
+        "revert_change" => server.check_revert(&member.store, &arguments),
         _ => Ok(()),
     };
     if let Err(response) = checked {

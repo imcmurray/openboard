@@ -6,12 +6,14 @@ use serde_json::json;
 
 use super::board_menus::open_menu;
 use super::{MenuKind, State, today};
+use std::collections::HashSet;
+
 use crate::board::{
-    Column, LabelDisplay, Target, apply_move, collapsed_label_text, columns, drop_index, is_noop, label_display,
-    matches,
+    Column, LabelDisplay, Target, apply_move, assignee_rows, collapsed_label_text, columns, drop_index, is_noop,
+    label_display, matches, reassigns,
 };
 use crate::cues::{DueState, assigned_freshness, assigned_title, due_state, freshness, new_title, stale_days};
-use crate::display::{Density, Display, done_cutoff, hidden_text, split_done};
+use crate::display::{Density, Display, DoneLanes, Rows, done_cutoff, hidden_text, split_done};
 use crate::glyphs::{self, PriorityGlyph, StatusGlyph};
 use crate::level::Feature;
 use crate::menu::{Anchor, Rect};
@@ -46,6 +48,7 @@ fn visible_columns(state: State) -> Vec<(Column, usize)> {
         .with(|lanes| columns(lanes, &tasks))
         .into_iter()
         .filter(|column| display.show_backlog || column.lane.status != Status::Backlog)
+        .filter(|column| display.done_lanes != DoneLanes::Hidden || column.lane.status != Status::Done)
         .map(|Column { lane, tasks }| {
             let cutoff = cutoff.filter(|_| lane.status == Status::Done);
             let (tasks, hidden) = split_done(tasks, cutoff);
@@ -82,6 +85,11 @@ fn finish_drop(state: State, pointer: (f64, f64)) {
         lane
     });
     let index = drop_index(&lane_tasks, &dragged, target.before.as_deref());
+    // With rows by assignee, a drop in another person's row assigns it to them as well.
+    let assignee =
+        target.row.clone().filter(|_| state.tasks.with_untracked(|tasks| reassigns(tasks, &dragged, &target)));
+    let place = Target { row: None, ..target.clone() };
+    let moves = !state.tasks.with_untracked(|tasks| is_noop(tasks, &dragged, &place));
     let Some(moved) = state
         .lanes
         .with_untracked(|lanes| state.tasks.with_untracked(|tasks| apply_move(tasks, lanes, &dragged, &target)))
@@ -94,20 +102,87 @@ fn finish_drop(state: State, pointer: (f64, f64)) {
     state.settle_until.set(js_sys::Date::now() + motion::GLIDE_MILLISECONDS);
     state.tasks.set(moved);
     motion::glide(first);
-    state.change("move_task", json!({ "id": dragged, "lane_id": target.lane_id, "index": index }), |_| {});
+    let assign = move |id: String| {
+        if let Some(assignee) = assignee {
+            state.change("set_task_assignee", json!({ "id": id, "assignee": assignee }), |_| {});
+        }
+    };
+    if moves {
+        let id = dragged.clone();
+        state.change("move_task", json!({ "id": dragged, "lane_id": target.lane_id, "index": index }), move |_| {
+            assign(id)
+        });
+    } else {
+        assign(dragged);
+    }
 }
 
 #[component]
 pub fn Board() -> impl IntoView {
     let state = expect_context::<State>();
+    // Collapsed Done lanes opened, and rows closed, on this visit.
+    let opened = RwSignal::new(HashSet::<String>::new());
+    let closed_rows = RwSignal::new(HashSet::<String>::new());
+    let by_assignee = move || state.shown_display().rows == Rows::Assignee;
+    let lanes = move |columns: Vec<(Column, usize)>, row: Option<String>| {
+        let display = state.shown_display();
+        columns
+            .into_iter()
+            .map(|(column, hidden)| {
+                let collapsed = display.done_lanes == DoneLanes::Collapsed
+                    && column.lane.status == Status::Done
+                    && !opened.with(|opened| opened.contains(&column.lane.id));
+                view! { <Lane column=column hidden=hidden row=row.clone() collapsed=collapsed opened=opened /> }
+            })
+            .collect_view()
+    };
     view! {
-        <div class="board" class:compact=move || compact(state)>
-            {move || visible_columns(state)
-                .into_iter()
-                .map(|(column, hidden)| view! { <Lane column=column hidden=hidden /> })
-                .collect_view()}
+        <div class="board" class:compact=move || compact(state) class:rows=by_assignee>
+            {move || {
+                let columns = visible_columns(state);
+                if !by_assignee() {
+                    return lanes(columns, None).into_any();
+                }
+                let tasks: Vec<Task> = columns.iter().flat_map(|(column, _)| column.tasks.clone()).collect();
+                let people: Vec<String> = state.project_id.get().map(|project_id| {
+                    state.people.with(|people| state.team.with(|team| {
+                        crate::org::on_project(people, &project_id, team).into_iter().map(|person| person.name.clone()).collect()
+                    }))
+                }).unwrap_or_default();
+                assignee_rows(&tasks, &people).into_iter().map(|name| {
+                    let row_columns: Vec<(Column, usize)> = columns.iter().map(|(column, _)| {
+                        let tasks = column.tasks.iter().filter(|task| task.data.assignee == name).cloned().collect();
+                        (Column { lane: column.lane.clone(), tasks }, 0)
+                    }).collect();
+                    let count: usize = row_columns.iter().map(|(column, _)| column.tasks.len()).sum();
+                    let (toggled, shown_name) = (name.clone(), name.clone());
+                    let open = !closed_rows.with(|closed| closed.contains(&name));
+                    let title = if name.is_empty() { "Unassigned".to_string() } else { name.clone() };
+                    let label = title.clone();
+                    view! {
+                        <section class="board-row" class:closed=!open aria-label=label>
+                            <button
+                                type="button"
+                                class="board-row-header"
+                                aria-expanded=open.to_string()
+                                on:click=move |_| closed_rows.update(|closed| {
+                                    if !closed.remove(&toggled) {
+                                        closed.insert(toggled.clone());
+                                    }
+                                })
+                            >
+                                <span class="board-row-caret" aria-hidden="true">{if open { "▾" } else { "▸" }}</span>
+                                {(!shown_name.is_empty()).then(|| view! { <Avatar name=shown_name.clone() /> })}
+                                <span class="board-row-name">{title}</span>
+                                <span class="count">{count}</span>
+                            </button>
+                            {open.then(|| view! { <div class="board-row-lanes">{lanes(row_columns, Some(name.clone()))}</div> })}
+                        </section>
+                    }
+                }).collect_view().into_any()
+            }}
             // Outside the closure above, so a board redraw leaves a half-typed name alone.
-            {move || state.is_admin().then(|| view! { <AddLane /> })}
+            {move || (state.is_admin() && !by_assignee()).then(|| view! { <AddLane /> })}
         </div>
     }
 }
@@ -165,8 +240,19 @@ enum AddAt {
 }
 
 #[component]
-fn Lane(column: Column, hidden: usize) -> impl IntoView {
+fn Lane(
+    column: Column,
+    hidden: usize,
+    /// The row's person with rows by assignee (empty for Unassigned).
+    row: Option<String>,
+    /// A Done lane drawn as a narrow strip, which opens on a click.
+    collapsed: bool,
+    opened: RwSignal<HashSet<String>>,
+) -> impl IntoView {
     let state = expect_context::<State>();
+    if collapsed {
+        return collapsed_lane(state, column, row, opened).into_any();
+    }
     let window = untrack(|| state.shown_display()).done_window;
     let lane_id = column.lane.id.clone();
     let (over_lane, aim_lane, cards_lane, add_lane, end_lane) =
@@ -181,10 +267,16 @@ fn Lane(column: Column, hidden: usize) -> impl IntoView {
     view! {
         <section
             class=format!("lane {}", column.lane.status.css_class())
-            class:over=move || state.drop_target.with(|target| target.as_ref().is_some_and(|target| target.lane_id == over_lane))
-            on:dragover=move |event| {
-                event.prevent_default();
-                aim(state, Target { lane_id: aim_lane.clone(), before: None });
+            class:over={
+                let row = row.clone();
+                move || state.drop_target.with(|target| target.as_ref().is_some_and(|target| target.lane_id == over_lane && target.row == row))
+            }
+            on:dragover={
+                let row = row.clone();
+                move |event| {
+                    event.prevent_default();
+                    aim(state, Target::new(aim_lane.clone(), None, row.clone()));
+                }
             }
             on:drop=move |event| {
                 event.prevent_default();
@@ -192,33 +284,75 @@ fn Lane(column: Column, hidden: usize) -> impl IntoView {
             }
         >
             <LaneHeader lane_id=top_lane.clone() name=name status=status count=count adding=adding />
-            <AddField lane_id=top_lane adding=adding place=AddAt::Top />
+            <AddField lane_id=top_lane adding=adding place=AddAt::Top row=row.clone() />
             <div
                 class="cards"
-                on:dragover=move |event| {
-                    event.prevent_default();
-                    event.stop_propagation();
-                    let elsewhere = state.drop_target.with_untracked(|target| {
-                        target.as_ref().is_none_or(|target| target.lane_id != cards_lane)
-                    });
-                    if elsewhere {
-                        aim(state, Target { lane_id: cards_lane.clone(), before: None });
+                on:dragover={
+                    let row = row.clone();
+                    move |event| {
+                        event.prevent_default();
+                        event.stop_propagation();
+                        let here = Target::new(cards_lane.clone(), None, row.clone());
+                        let elsewhere = state.drop_target.with_untracked(|target| {
+                            target.as_ref().is_none_or(|target| target.lane_id != here.lane_id || target.row != here.row)
+                        });
+                        if elsewhere {
+                            aim(state, here);
+                        }
                     }
                 }
             >
                 {column.tasks.into_iter().zip(next_ids).map(|(task, next_id)| {
                     let lane_id = lane_id.clone();
                     view! {
-                        <Slot lane_id=lane_id.clone() before=Some(task.data.id.clone()) />
-                        <Card task=task project_key=key.clone() lane_id=lane_id next_id=next_id />
+                        <Slot lane_id=lane_id.clone() before=Some(task.data.id.clone()) row=row.clone() />
+                        <Card task=task project_key=key.clone() lane_id=lane_id next_id=next_id row=row.clone() />
                     }
                 }).collect_view()}
-                <Slot lane_id=end_lane before=None />
+                <Slot lane_id=end_lane before=None row=row.clone() />
             </div>
             {(hidden > 0).then(|| view! { <p class="older-hidden">{hidden_text(hidden, window)}</p> })}
-            <AddField lane_id=add_lane adding=adding place=AddAt::Bottom />
+            <AddField lane_id=add_lane adding=adding place=AddAt::Bottom row=row.clone() />
         </section>
     }
+    .into_any()
+}
+
+/// A Done lane as a narrow strip with its name and count. Cards dropped on it go to the lane; a
+/// click opens it for this visit.
+fn collapsed_lane(state: State, column: Column, row: Option<String>, opened: RwSignal<HashSet<String>>) -> AnyView {
+    let lane_id = column.lane.id.clone();
+    let (over_lane, aim_lane) = (lane_id.clone(), lane_id.clone());
+    let over_row = row.clone();
+    let name = column.lane.name.clone();
+    let count = column.tasks.len();
+    view! {
+        <section
+            class=format!("lane collapsed {}", column.lane.status.css_class())
+            class:over=move || state.drop_target.with(|target| target.as_ref().is_some_and(|target| target.lane_id == over_lane && target.row == over_row))
+            on:dragover=move |event| {
+                event.prevent_default();
+                aim(state, Target::new(aim_lane.clone(), None, row.clone()));
+            }
+            on:drop=move |event| {
+                event.prevent_default();
+                finish_drop(state, (f64::from(event.client_x()), f64::from(event.client_y())));
+            }
+        >
+            <button
+                type="button"
+                class="lane-strip"
+                title=format!("Open {name}")
+                aria-label=format!("Open {name}, {count} items")
+                on:click=move |_| opened.update(|opened| { opened.insert(lane_id.clone()); })
+            >
+                <StatusIcon status=column.lane.status />
+                <span class="strip-name">{name.clone()}</span>
+                <span class="count">{count}</span>
+            </button>
+        </section>
+    }
+    .into_any()
 }
 
 /// The lane's status icon, name, and count, with "+" for everyone and the lane menu for admins.
@@ -389,9 +523,9 @@ fn AddLane() -> impl IntoView {
 
 /// The gap that opens where a dragged card would land, as tall as the card.
 #[component]
-fn Slot(lane_id: String, before: Option<String>) -> impl IntoView {
+fn Slot(lane_id: String, before: Option<String>, row: Option<String>) -> impl IntoView {
     let state = expect_context::<State>();
-    let here = Target { lane_id, before };
+    let here = Target::new(lane_id, before, row);
     let open = move || state.drop_target.with(|target| target.as_ref() == Some(&here));
     let height = {
         let open = open.clone();
@@ -440,7 +574,13 @@ pub(super) fn fresh_style(state: State, task_id: &str) -> Option<String> {
 }
 
 #[component]
-fn Card(task: Task, project_key: String, lane_id: String, next_id: Option<String>) -> impl IntoView {
+fn Card(
+    task: Task,
+    project_key: String,
+    lane_id: String,
+    next_id: Option<String>,
+    row: Option<String>,
+) -> impl IntoView {
     let state = expect_context::<State>();
     let id = task.data.id.clone();
     let node = NodeRef::<html::Article>::new();
@@ -485,7 +625,7 @@ fn Card(task: Task, project_key: String, lane_id: String, next_id: Option<String
                 let rect = card.get_bounding_client_rect();
                 let upper_half = f64::from(event.client_y()) < rect.top() + rect.height() / 2.0;
                 let before = if upper_half { Some(aim_id.clone()) } else { next_id.clone() };
-                aim(state, Target { lane_id: lane_id.clone(), before });
+                aim(state, Target::new(lane_id.clone(), before, row.clone()));
             }
             on:click={
                 let open_id = open_id.clone();
@@ -697,6 +837,12 @@ pub fn TaskSummary(
             view! { <span class="chip stale" title=format!("No change for {days} days")>{format!("stale {days} d")}</span> }
         })
     };
+    let task_id = data.id.clone();
+    let blocked = move || {
+        state.blocked.with(|blocked| blocked.contains(&task_id)).then(|| {
+            view! { <span class="chip blocked" title="Waiting on an open item that blocks it (see Links)">"Blocked"</span> }
+        })
+    };
     // Only the current project's modules are loaded; another project's task shows none.
     let module_id = data.module_id.clone();
     let module = move || {
@@ -727,6 +873,7 @@ pub fn TaskSummary(
         <div class="chips">
             {module}
             {shown.show_labels.then(|| label_chips(labels))}
+            {blocked}
             {due}
             {stale}
             {(!data.agent.is_empty() && !data.agent_session.is_empty()).then(|| view! {
@@ -745,7 +892,13 @@ pub fn Avatar(name: String) -> impl IntoView {
 /// A lane's new-task field, at the top (opened by the header's "+") or the bottom (by "+ Add item").
 /// Both share `adding`, so a lane has one open at a time.
 #[component]
-fn AddField(lane_id: String, adding: RwSignal<Option<AddAt>>, place: AddAt) -> impl IntoView {
+fn AddField(
+    lane_id: String,
+    adding: RwSignal<Option<AddAt>>,
+    place: AddAt,
+    /// With rows by assignee, the row's person, who gets the new item.
+    row: Option<String>,
+) -> impl IntoView {
     let state = expect_context::<State>();
     let open = Memo::new(move |_| adding.get() == Some(place));
     let node = NodeRef::<html::Input>::new();
@@ -766,7 +919,16 @@ fn AddField(lane_id: String, adding: RwSignal<Option<AddAt>>, place: AddAt) -> i
             return;
         }
         let at_top = place == AddAt::Top;
-        state.change("create_task", json!({ "lane_id": lane_id.clone(), "title": title, "at_top": at_top }), |_| {});
+        let assignee = row.clone().filter(|name| !name.is_empty());
+        state.change(
+            "create_task",
+            json!({ "lane_id": lane_id.clone(), "title": title, "at_top": at_top }),
+            move |created| {
+                if let (Some(assignee), Some(id)) = (assignee, created.get("id").and_then(|id| id.as_str())) {
+                    state.change("set_task_assignee", json!({ "id": id, "assignee": assignee }), |_| {});
+                }
+            },
+        );
     };
     view! {
         {move || if open.get() {

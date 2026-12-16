@@ -117,6 +117,7 @@ A card shows one work item. Click it, or focus it and press `Enter`, to open the
 |---|---|
 | Module | The item is in a module. Shows a four-squares icon and the module name. |
 | Labels | One colored chip per label. Three or more labels collapse into one chip, such as **3 labels**. Hover it to see the names. |
+| Blocked | An open item [blocks](05-work-items.md#links) it. Orange, until every item blocking it is Done or archived. |
 | Due date | The item has a due date. **Due 2026-12-20** normally. **Due today** on the day it's due. **Overdue 2026-12-10**, in red, when the date has passed. |
 | Stale | The item is In Progress and nothing has changed on it for 5 days or more. Shows **stale 6 d**. Hover it for "No change for 6 days". |
 | Agent | An AI agent holds the item. Shows the agent name and its session, such as **claude · working** or **claude · blocked**. See [Agent claims](05-work-items.md#agent-claims). |
@@ -126,7 +127,7 @@ When the cues apply:
 - **Overdue** and **Due today** apply to items that are not Done, Backlog included. On a Done item the due date shows plain. "Today" is your browser's local date.
 - **Stale** counts from the item's latest History entry, or from when it was created. Reordering an item within its lane doesn't count as a change. The stale chip appears a moment after the board loads, once the change times arrive.
 
-You can hide the ID, priority, due date, labels, module, and assignee with the [Display menu](#display-menu). The stale and agent chips always show.
+You can hide the ID, priority, due date, labels, module, and assignee with the [Display menu](#display-menu). The blocked, stale and agent chips always show.
 
 ### New items
 
@@ -239,20 +240,35 @@ Where filters are kept:
 
 ### Display menu
 
-![The Display menu: Show on cards checkboxes, the Backlog toggle, Density and Done lanes show](img/display-menu.webp)
+![The Display menu: Show on cards checkboxes, the Backlog toggle, Density and the Done lane choices](img/display-menu.webp)
 
 | Section | Choices | Default |
 |---|---|---|
 | **Show on cards** | **ID**, **Priority**, **Due date**, **Labels**, **Module**, **Assignee**. Each is a checkbox. | All on |
 | (no heading) | **Backlog**: shows or hides the Backlog lane. **Highlight new items**: the glow on items others added in the last day (see [New items](#new-items)); it also applies to the rows on Home, My work and Team. | On, On |
 | **Density** | **Comfortable** or **Compact**. Compact uses smaller gaps, padding, and chips. | Comfortable |
-| **Done lanes show** | **All**, **Last 7 days**, or **Last 30 days**. | All |
+| **Rows** | **No rows**, or **By assignee**: a row per person (see [Rows by assignee](#rows-by-assignee)). | No rows |
+| **Done lanes** | **Shown**; **Collapsed**, a narrow strip with the lane's name and count, which opens when you choose it and still takes dropped cards; or **Hidden**. | Shown |
+| **Done items shown** | **All**, **Last 7 days**, or **Last 30 days**. | All |
 
 Notes:
 
 - Turning off **ID** hides the ID text. The type icon stays.
 - With **Last 7 days** or **Last 30 days**, a Done lane shows only items completed within that many days before now. Items without a completion time always show. Under the lane, a note such as "3 older hidden · last 7 days shown" counts the hidden ones. The lane header count includes only the items shown.
 - Turning off **Backlog** hides the Backlog in both Board and List.
+- A collapsed Done lane you open stays open until you reload the page. With Done lanes **Hidden**, finish an item with `Ctrl/Cmd+Enter`, the card menu's **Status**, or the panel's **Lane** field.
+
+### Rows by assignee
+
+With **Rows** › **By assignee**, the board shows one row per person, each with every lane:
+
+- First the project's lead and members, in their order on the [Organization page](02-home-my-work-team.md#organization-admins), even with nothing assigned, then anyone else with items here, by name, then **Unassigned**.
+- The row header shows the person's initials, name and item count. Choose it to fold the row away or open it again (until you reload).
+- Dragging a card into another person's row assigns it to them, and into another lane moves it as well. History records both. Dragging into **Unassigned** clears the assignee.
+- **+** or **+ Add item** in a person's row creates the item assigned to them.
+- Lane counts are per row, and the "older hidden" note doesn't show. **Add lane** appears only without rows.
+
+Rows apply to the Board, not the List.
 
 Display choices apply to the Board and List of every project. They don't change My work or Team. They are saved in this browser (local storage) and stay after you close it. They are yours alone, and a different browser or computer has its own.
 

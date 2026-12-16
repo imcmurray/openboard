@@ -514,3 +514,45 @@ async fn should_let_an_admin_set_a_members_level_and_show_it_on_their_next_visit
     let file = std::fs::read_to_string(fixture._directory.path().join("people.json")).unwrap();
     assert!(file.contains("{ \"name\": \"Grace Hopper\", \"level\": \"everyday\" }"), "{file}");
 }
+
+#[tokio::test]
+async fn should_let_a_member_undo_a_change_but_not_back_to_someone_off_the_team() {
+    let fixture = fixture();
+    let task = todo_task(&fixture.app).await;
+    call(&fixture.app, MEMBER_TOKEN, "set_task_assignee", json!({ "id": task["id"], "assignee": "Grace" })).await;
+    let (_, history) = call(&fixture.app, MEMBER_TOKEN, "task_history", json!({ "task_id": task["id"] })).await;
+    let seq = history["ok"][0]["seq"].clone();
+
+    let (status, answer) =
+        call(&fixture.app, MEMBER_TOKEN, "revert_change", json!({ "task_id": task["id"], "seq": seq })).await;
+
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert_eq!(answer["ok"]["assignee"], "");
+}
+
+#[tokio::test]
+async fn should_let_a_member_link_items_and_see_what_is_blocked() {
+    let fixture = fixture();
+    let first = todo_task(&fixture.app).await;
+    let (_, second) = call(
+        &fixture.app,
+        ADMIN_TOKEN,
+        "create_task",
+        json!({ "lane_id": first["lane_id"], "title": "Order toner", "at_top": false }),
+    )
+    .await;
+    let second = second["ok"].clone();
+
+    let (status, link) = call(
+        &fixture.app,
+        MEMBER_TOKEN,
+        "create_item_link",
+        json!({ "source_item": first["id"], "kind": "blocks", "target_item": second["id"] }),
+    )
+    .await;
+    let (_, blocked) =
+        call(&fixture.app, MEMBER_TOKEN, "blocked_task_ids", json!({ "project_id": first["project_id"] })).await;
+
+    assert_eq!(status, StatusCode::OK, "{link}");
+    assert_eq!(blocked["ok"], json!([second["id"]]));
+}

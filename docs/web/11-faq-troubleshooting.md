@@ -71,7 +71,7 @@ Check these in order:
    - Text in the **Filter** box.
    - **Mine** highlighted, which shows only items assigned to you.
    - A number on **Filters**, or chips such as **Priority: High**, **Labels: Bug**, **Module: Board**, or **Label: Bug**. Click a chip's **×**, or **Clear all** when two or more filters are on.
-3. **The Display menu hides it.** With **Backlog** unchecked, the Backlog lane is hidden. With **Done lanes show** set to **Last 7 days** or **Last 30 days**, older Done items are hidden. The Done lane then shows a line such as "3 older hidden · last 30 days shown". See [Board and List](04-board-and-list.md).
+3. **The Display menu hides it.** With **Backlog** unchecked, the Backlog lane is hidden. With **Done lanes** set to **Hidden**, the Done lanes don't show, and with **Collapsed** each is a narrow strip until you open it. With **Done items shown** set to **Last 7 days** or **Last 30 days**, older Done items are hidden. The Done lane then shows a line such as "3 older hidden · last 30 days shown". See [Board and List](04-board-and-list.md).
 4. **It moved.** Someone may have moved it to another lane or marked it Done. Search for it with <kbd>Ctrl</kbd>+<kbd>K</kbd>. Search covers every project, but not archived items.
 5. **It was deleted.** Admins can delete items for good. A deleted item is gone from the board. An admin can find it in a backup made before the deletion.
 

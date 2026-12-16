@@ -5,8 +5,9 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, PinKind, Project, ProjectPerson,
-    ProjectRole, TaskArrival, TaskAssignment, TaskChange, TaskItem, TaskLabel, TaskStatus, suggested_key,
+    AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, PROJECT_COLORS, Pin, PinKind, Project,
+    ProjectPerson, ProjectRole, TaskArrival, TaskAssignment, TaskChange, TaskItem, TaskLabel, TaskStatus,
+    suggested_key,
 };
 
 type Migration = fn(&Connection) -> Result<(), CoreError>;
@@ -27,6 +28,7 @@ const MIGRATIONS: &[Migration] = &[
     add_history_actor,
     add_task_assignee,
     add_project_people,
+    add_item_links,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -346,6 +348,132 @@ fn add_project_people(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// Links between work items: `blocks` and `relates` point at another item, `evidence` at a web
+/// address or file path. A link goes when either item is deleted.
+fn add_item_links(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        r"
+        CREATE TABLE item_link (
+            id          TEXT PRIMARY KEY,
+            source_item TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+            kind        TEXT NOT NULL CHECK (kind IN ('blocks', 'relates', 'evidence')),
+            target_item TEXT REFERENCES task(id) ON DELETE CASCADE,
+            target_ref  TEXT,
+            created_at  INTEGER NOT NULL,
+            CHECK (
+                (kind IN ('blocks', 'relates') AND target_item IS NOT NULL AND target_ref IS NULL) OR
+                (kind = 'evidence' AND target_item IS NULL AND target_ref IS NOT NULL)
+            )
+        );
+        CREATE INDEX item_link_by_source ON item_link (source_item);
+        CREATE INDEX item_link_by_target ON item_link (target_item);
+        ",
+    )?;
+    Ok(())
+}
+
+fn item_link_from_row(row: &Row<'_>) -> rusqlite::Result<ItemLink> {
+    Ok(ItemLink {
+        id: row.get(0)?,
+        source_item: row.get(1)?,
+        kind: row.get(2)?,
+        target_item: row.get(3)?,
+        target_ref: row.get(4)?,
+        created_at: row.get(5)?,
+    })
+}
+
+/// Links from or to `task_id`, or every link when `None`, oldest first.
+pub(crate) fn item_links(conn: &Connection, task_id: Option<&str>) -> Result<Vec<ItemLink>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT id, source_item, kind, target_item, target_ref, created_at FROM item_link
+         WHERE ?1 IS NULL OR source_item = ?1 OR target_item = ?1
+         ORDER BY created_at, id",
+    )?;
+    let rows = statement.query_map([task_id], item_link_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub(crate) fn item_link(conn: &Connection, id: &str) -> Result<ItemLink, CoreError> {
+    conn.query_row(
+        "SELECT id, source_item, kind, target_item, target_ref, created_at FROM item_link WHERE id = ?1",
+        [id],
+        item_link_from_row,
+    )
+    .optional()?
+    .ok_or_else(|| CoreError::not_found(id))
+}
+
+pub(crate) fn upsert_item_link(conn: &Connection, link: &ItemLink) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "INSERT INTO item_link (id, source_item, kind, target_item, target_ref, created_at)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6)
+         ON CONFLICT (id) DO UPDATE SET
+             source_item = excluded.source_item, kind = excluded.kind,
+             target_item = excluded.target_item, target_ref = excluded.target_ref,
+             created_at = excluded.created_at",
+    )?
+    .execute(params![link.id, link.source_item, link.kind, link.target_item, link.target_ref, link.created_at])?;
+    Ok(())
+}
+
+pub(crate) fn delete_item_link(conn: &Connection, id: &str) -> Result<(), CoreError> {
+    conn.prepare_cached("DELETE FROM item_link WHERE id = ?1")?.execute([id])?;
+    Ok(())
+}
+
+/// The items `source_item` blocks.
+pub(crate) fn blocks_targets(conn: &Connection, source_item: &str) -> Result<Vec<String>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT target_item FROM item_link WHERE source_item = ?1 AND kind = 'blocks' AND target_item IS NOT NULL",
+    )?;
+    let rows = statement.query_map([source_item], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Whether the same link is there already. `relates` counts either way round.
+pub(crate) fn item_link_exists(
+    conn: &Connection,
+    source_item: &str,
+    kind: LinkKind,
+    target_item: Option<&str>,
+    target_ref: Option<&str>,
+) -> Result<bool, CoreError> {
+    let sql = match kind {
+        LinkKind::Blocks => {
+            "SELECT COUNT(*) FROM item_link WHERE source_item = ?1 AND kind = 'blocks' AND target_item = ?2"
+        }
+        LinkKind::Relates => {
+            "SELECT COUNT(*) FROM item_link WHERE kind = 'relates'
+               AND ((source_item = ?1 AND target_item = ?2) OR (source_item = ?2 AND target_item = ?1))"
+        }
+        LinkKind::Evidence => {
+            "SELECT COUNT(*) FROM item_link WHERE source_item = ?1 AND kind = 'evidence' AND target_ref = ?2"
+        }
+    };
+    let other = if kind == LinkKind::Evidence { target_ref } else { target_item };
+    let count: i64 = conn.query_row(sql, params![source_item, other], |row| row.get(0))?;
+    Ok(count > 0)
+}
+
+/// Open items (not Done, not archived) in `project_id`, or anywhere, held up by an open item that
+/// blocks them.
+pub(crate) fn blocked_task_ids(conn: &Connection, project_id: Option<&str>) -> Result<Vec<String>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT DISTINCT l.target_item
+           FROM item_link l
+           JOIN task blocker ON blocker.id = l.source_item
+           JOIN task target ON target.id = l.target_item
+          WHERE l.kind = 'blocks'
+            AND blocker.status != 'done' AND blocker.archived_at IS NULL
+            AND target.status != 'done' AND target.archived_at IS NULL
+            AND (?1 IS NULL OR target.project_id = ?1)
+          ORDER BY l.target_item",
+    )?;
+    let rows = statement.query_map([project_id], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// Everyone on every project (or on `project_id` only), each project's lead first.
 pub(crate) fn project_people(conn: &Connection, project_id: Option<&str>) -> Result<Vec<ProjectPerson>, CoreError> {
     let mut statement = conn.prepare_cached(
@@ -418,6 +546,24 @@ pub(crate) fn record_change(conn: &Connection, change: &TaskChange) -> Result<()
     Ok(())
 }
 
+/// One History entry, by its number.
+pub(crate) fn task_change(conn: &Connection, seq: i64) -> Result<TaskChange, CoreError> {
+    conn.prepare_cached("SELECT task_id, at, field, old_value, new_value, actor, seq FROM task_change WHERE seq = ?1")?
+        .query_row([seq], |row| {
+            Ok(TaskChange {
+                task_id: row.get(0)?,
+                at: row.get(1)?,
+                field: row.get(2)?,
+                old_value: row.get(3)?,
+                new_value: row.get(4)?,
+                actor: row.get(5)?,
+                seq: row.get(6)?,
+            })
+        })
+        .optional()?
+        .ok_or_else(|| CoreError::not_found(&format!("History entry {seq}")))
+}
+
 pub(crate) struct LatestChange {
     pub seq: i64,
     pub at: i64,
@@ -460,7 +606,7 @@ pub(crate) fn delete_change(conn: &Connection, seq: i64) -> Result<(), CoreError
 pub(crate) fn task_changes(conn: &Connection, task_id: Option<&str>) -> Result<Vec<TaskChange>, CoreError> {
     let order = if task_id.is_some() { "DESC" } else { "ASC" };
     let sql = format!(
-        "SELECT task_id, at, field, old_value, new_value, actor FROM task_change
+        "SELECT task_id, at, field, old_value, new_value, actor, seq FROM task_change
          WHERE ?1 IS NULL OR task_id = ?1 ORDER BY at {order}, seq {order}"
     );
     let changes = conn
@@ -473,6 +619,8 @@ pub(crate) fn task_changes(conn: &Connection, task_id: Option<&str>) -> Result<V
                 old_value: row.get(3)?,
                 new_value: row.get(4)?,
                 actor: row.get(5)?,
+                // Only a task's own History carries entry numbers; exports don't.
+                seq: if task_id.is_some() { row.get(6)? } else { 0 },
             })
         })?
         .collect::<Result<_, _>>()?;

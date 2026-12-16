@@ -7,10 +7,10 @@ use crate::checklist;
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, ProjectPerson,
-    ProjectRole, TaskArrival, TaskAssignment, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent,
-    normalize_assignee, normalize_claim_key, normalized_key, normalized_theme_colors, required_text, suggested_key,
-    validate_cycle_dates, validate_date,
+    AgentSession, Cycle, ItemLink, Lane, LinkKind, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project,
+    ProjectPerson, ProjectRole, TaskArrival, TaskAssignment, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus,
+    normalize_agent, normalize_assignee, normalize_claim_key, normalized_key, normalized_theme_colors, required_text,
+    suggested_key, validate_cycle_dates, validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
 use crate::transfer::{self, ImportMode, ImportSummary};
@@ -995,6 +995,233 @@ impl ProjectStore {
         db::task_changes(&self.connection(), Some(&task_id))
     }
 
+    /// Links from or to `task_id`, oldest first.
+    pub fn item_links(&self, task_id: String) -> Result<Vec<ItemLink>, CoreError> {
+        db::item_links(&self.connection(), Some(&task_id))
+    }
+
+    /// Links `source_item` to `target_item` (`blocks`, `relates`) or to `target_ref` (`evidence`: a web
+    /// address or file path). Refuses a link to itself, the same link twice (`relates` either way
+    /// round), and a `blocks` link that would close a loop. Both items' History records it.
+    pub fn create_item_link(
+        &self,
+        source_item: String,
+        kind: LinkKind,
+        target_item: Option<String>,
+        target_ref: Option<String>,
+    ) -> Result<ItemLink, CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let source = db::task(&transaction, &source_item)?;
+        let actor = self.current_actor();
+        let (target_item, target_ref) = match kind {
+            LinkKind::Blocks | LinkKind::Relates => {
+                if target_ref.as_deref().is_some_and(|reference| !reference.trim().is_empty()) {
+                    return Err(CoreError::invalid(format!("A “{}” link points to a work item.", kind.as_str())));
+                }
+                let target_id = target_item
+                    .filter(|id| !id.trim().is_empty())
+                    .ok_or_else(|| CoreError::invalid("Choose the work item to link to."))?;
+                if target_id == source_item {
+                    return Err(CoreError::invalid("A work item can't link to itself."));
+                }
+                let target = db::task(&transaction, &target_id)?;
+                if db::item_link_exists(&transaction, &source_item, kind, Some(&target_id), None)? {
+                    return Err(CoreError::invalid("Those items are linked that way already."));
+                }
+                if kind == LinkKind::Blocks && creates_blocks_cycle(&transaction, &source_item, &target_id)? {
+                    return Err(CoreError::invalid(format!(
+                        "{} already waits on {}, so it can't block it.",
+                        task_key(&transaction, &source),
+                        task_key(&transaction, &target)
+                    )));
+                }
+                let (forward, back) = link_words(kind);
+                record(
+                    &transaction,
+                    &source.id,
+                    "links",
+                    "",
+                    &format!("{forward} {}", task_key(&transaction, &target)),
+                    &actor,
+                )?;
+                record(
+                    &transaction,
+                    &target.id,
+                    "links",
+                    "",
+                    &format!("{back} {}", task_key(&transaction, &source)),
+                    &actor,
+                )?;
+                (Some(target_id), None)
+            }
+            LinkKind::Evidence => {
+                if target_item.as_deref().is_some_and(|id| !id.trim().is_empty()) {
+                    return Err(CoreError::invalid("Evidence is a web address or a file path, not a work item."));
+                }
+                let reference = required_text(target_ref.as_deref().unwrap_or(""), "Evidence")?;
+                if reference.contains('\n') || reference.chars().count() > 2000 {
+                    return Err(CoreError::invalid("Evidence is one line, at most 2000 characters."));
+                }
+                if db::item_link_exists(&transaction, &source_item, kind, None, Some(&reference))? {
+                    return Err(CoreError::invalid("That evidence is linked already."));
+                }
+                record(&transaction, &source.id, "links", "", &format!("evidence {reference}"), &actor)?;
+                (None, Some(reference))
+            }
+        };
+        let link =
+            ItemLink { id: db::new_id(), source_item, kind, target_item, target_ref, created_at: db::now_millis() };
+        db::upsert_item_link(&transaction, &link)?;
+        transaction.commit()?;
+        Ok(link)
+    }
+
+    /// Removes a link, recorded in the History of each item it joined.
+    pub fn delete_item_link(&self, id: String) -> Result<(), CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let link = db::item_link(&transaction, &id)?;
+        let source = db::task(&transaction, &link.source_item)?;
+        let actor = self.current_actor();
+        match (&link.target_item, &link.target_ref) {
+            (Some(target_id), _) => {
+                let target = db::task(&transaction, target_id)?;
+                let (forward, back) = link_words(link.kind);
+                record(
+                    &transaction,
+                    &source.id,
+                    "links",
+                    &format!("{forward} {}", task_key(&transaction, &target)),
+                    "",
+                    &actor,
+                )?;
+                record(
+                    &transaction,
+                    &target.id,
+                    "links",
+                    &format!("{back} {}", task_key(&transaction, &source)),
+                    "",
+                    &actor,
+                )?;
+            }
+            (None, reference) => {
+                let reference = reference.as_deref().unwrap_or("");
+                record(&transaction, &source.id, "links", &format!("evidence {reference}"), "", &actor)?;
+            }
+        }
+        db::delete_item_link(&transaction, &id)?;
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Open items in `project_id` held up by an open item that blocks them.
+    pub fn blocked_task_ids(&self, project_id: String) -> Result<Vec<String>, CoreError> {
+        db::blocked_task_ids(&self.connection(), Some(&project_id))
+    }
+
+    /// Puts back what one History entry changed (Undo): the title, notes, type, priority, due date,
+    /// module, labels, lane (`status`) or assignee goes back to the entry's old value, recorded as a
+    /// new change by whoever undoes it. Refused when that field changed again since (it no longer
+    /// reads as the entry left it), when what it named (a lane, module or label) is gone, and for
+    /// entries that can't be undone (created, moved between projects, checklist ticks).
+    pub fn revert_change(&self, task_id: String, seq: i64) -> Result<TaskItem, CoreError> {
+        let (task, change) = {
+            let connection = self.connection();
+            (db::task(&connection, &task_id)?, db::task_change(&connection, seq)?)
+        };
+        if change.task_id != task.id {
+            return Err(CoreError::not_found(&format!("History entry {seq}")));
+        }
+        let (old, new) = (change.old_value.as_str(), change.new_value.as_str());
+        let check = |now: &str| {
+            if now == new {
+                Ok(())
+            } else if now.is_empty() {
+                Err(CoreError::invalid("It changed again since; it's empty now."))
+            } else {
+                Err(CoreError::invalid(format!("It changed again since; it's now “{now}”.")))
+            }
+        };
+        let gone = |what: &str| CoreError::invalid(format!("The {what} “{old}” is gone, so this can't be undone."));
+        let mut edited = task.clone();
+        match change.field.as_str() {
+            "title" => {
+                check(&task.title)?;
+                edited.title = old.to_string();
+            }
+            "notes" => {
+                check(&task.notes)?;
+                edited.notes = old.to_string();
+            }
+            "type" => {
+                check(task.kind.display())?;
+                let kinds = [TaskKind::Task, TaskKind::Bug, TaskKind::Feature, TaskKind::Improvement];
+                edited.kind = kinds.into_iter().find(|kind| kind.display() == old).ok_or_else(|| gone("type"))?;
+            }
+            "priority" => {
+                check(task.priority.display())?;
+                let priorities =
+                    [Priority::NoPriority, Priority::Low, Priority::Medium, Priority::High, Priority::Urgent];
+                edited.priority = priorities
+                    .into_iter()
+                    .find(|priority| priority.display() == old)
+                    .ok_or_else(|| gone("priority"))?;
+            }
+            "due date" => {
+                check(task.due_date.as_deref().unwrap_or(""))?;
+                edited.due_date = (!old.is_empty()).then(|| old.to_string());
+            }
+            "module" => {
+                let modules = self.modules(task.project_id.clone())?;
+                let name_of =
+                    |id: &str| modules.iter().find(|module| module.id == id).map(|module| module.name.clone());
+                check(&task.module_id.as_deref().and_then(name_of).unwrap_or_default())?;
+                edited.module_id = if old.is_empty() {
+                    None
+                } else {
+                    Some(modules.iter().find(|module| module.name == old).ok_or_else(|| gone("module"))?.id.clone())
+                };
+            }
+            "labels" => {
+                let labels = self.labels(task.project_id.clone())?;
+                let mut names: Vec<String> = task
+                    .label_ids
+                    .iter()
+                    .filter_map(|id| labels.iter().find(|label| &label.id == id).map(|label| label.name.clone()))
+                    .collect();
+                names.sort();
+                check(&names.join(", "))?;
+                let ids = old
+                    .split(", ")
+                    .filter(|name| !name.is_empty())
+                    .map(|name| {
+                        labels.iter().find(|label| label.name == name).map(|label| label.id.clone()).ok_or_else(|| {
+                            CoreError::invalid(format!("The label “{name}” is gone, so this can't be undone."))
+                        })
+                    })
+                    .collect::<Result<Vec<_>, _>>()?;
+                return self.set_task_labels(task.id, ids);
+            }
+            "status" => {
+                let lanes = self.lanes(task.project_id.clone())?;
+                let now =
+                    lanes.iter().find(|lane| lane.id == task.lane_id).map(|lane| lane.name.as_str()).unwrap_or("");
+                check(now)?;
+                let target = lanes.iter().find(|lane| lane.name == old).ok_or_else(|| gone("lane"))?;
+                let index =
+                    self.tasks(task.project_id.clone())?.iter().filter(|other| other.lane_id == target.id).count();
+                return self.move_task(task.id, target.id.clone(), index as u32);
+            }
+            "assignee" => {
+                check(&task.assignee)?;
+                return self.set_task_assignee(task.id, old.to_string());
+            }
+            _ => return Err(CoreError::invalid("This change can't be undone.")),
+        }
+        self.update_task_from(task, edited)
+    }
+
     /// Changes whenever another connection (the `openboard` command, an agent) commits to the store,
     /// so the app knows to reload. Its own writes don't change it.
     pub fn data_version(&self) -> Result<i64, CoreError> {
@@ -1064,6 +1291,37 @@ impl ProjectStore {
     }
 }
 
+/// `WEB-12`, as History names an item.
+fn task_key(connection: &Connection, task: &TaskItem) -> String {
+    db::project(connection, &task.project_id)
+        .map(|project| format!("{}-{}", project.key, task.number))
+        .unwrap_or_else(|_| task.title.clone())
+}
+
+/// How History reads a link from each side: `blocks WEB-3` on one item, `blocked by WEB-1` on the other.
+fn link_words(kind: LinkKind) -> (&'static str, &'static str) {
+    match kind {
+        LinkKind::Blocks => ("blocks", "blocked by"),
+        LinkKind::Relates | LinkKind::Evidence => ("relates to", "relates to"),
+    }
+}
+
+/// Whether `source` blocking `target` would close a loop: `target` already blocks `source`, directly
+/// or through other items.
+fn creates_blocks_cycle(connection: &Connection, source: &str, target: &str) -> Result<bool, CoreError> {
+    let mut seen = std::collections::HashSet::new();
+    let mut queue = std::collections::VecDeque::from([target.to_string()]);
+    while let Some(current) = queue.pop_front() {
+        if current == source {
+            return Ok(true);
+        }
+        if seen.insert(current.clone()) {
+            queue.extend(db::blocks_targets(connection, &current)?);
+        }
+    }
+    Ok(false)
+}
+
 fn record(
     connection: &Connection,
     task_id: &str,
@@ -1081,6 +1339,7 @@ fn record(
             old_value: old.into(),
             new_value: new.into(),
             actor: actor.into(),
+            seq: 0,
         },
     )
 }
@@ -2804,6 +3063,91 @@ mod tests {
         let same = store.move_task_to_project(task.id.clone(), from.id).unwrap();
         assert_eq!(same.number, 1);
         assert!(store.task_history(task.id).unwrap().iter().all(|change| change.field != "project"));
+    }
+
+    #[test]
+    fn links_refuse_loops_and_repeats_and_mark_blocked_items() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let done = lane(&store, &project, TaskStatus::Done);
+        let a = store.create_task(todo.id.clone(), "A".into(), false).unwrap();
+        let b = store.create_task(todo.id.clone(), "B".into(), false).unwrap();
+        let c = store.create_task(todo.id.clone(), "C".into(), false).unwrap();
+        let link = |source: &TaskItem, kind, target: &TaskItem| {
+            store.create_item_link(source.id.clone(), kind, Some(target.id.clone()), None)
+        };
+
+        assert!(link(&a, LinkKind::Blocks, &a).is_err());
+        link(&a, LinkKind::Blocks, &b).unwrap();
+        link(&b, LinkKind::Blocks, &c).unwrap();
+        let related = link(&a, LinkKind::Relates, &c).unwrap();
+        assert!(link(&a, LinkKind::Blocks, &b).is_err());
+        assert!(link(&c, LinkKind::Relates, &a).is_err());
+        let error = link(&c, LinkKind::Blocks, &a).unwrap_err();
+        assert!(error.to_string().contains("already waits on"), "{error}");
+        assert!(store.create_item_link(a.id.clone(), LinkKind::Evidence, None, Some(" ".into())).is_err());
+        let evidence = store
+            .create_item_link(a.id.clone(), LinkKind::Evidence, None, Some("https://example.com/7".into()))
+            .unwrap();
+
+        assert_eq!(store.blocked_task_ids(project.id.clone()).unwrap().len(), 2);
+        store.move_task(a.id.clone(), done.id, 0).unwrap();
+        assert_eq!(store.blocked_task_ids(project.id.clone()).unwrap(), std::slice::from_ref(&c.id));
+
+        let latest = |task: &TaskItem| store.task_history(task.id.clone()).unwrap().remove(0);
+        assert_eq!((latest(&c).field.as_str(), latest(&c).new_value.as_str()), ("links", "relates to WEB-1"));
+        let blocked_by = store.task_history(b.id.clone()).unwrap();
+        assert!(blocked_by.iter().any(|change| change.new_value == "blocked by WEB-1"));
+
+        store.delete_item_link(related.id).unwrap();
+        store.delete_item_link(evidence.id).unwrap();
+        assert_eq!(latest(&c).old_value, "relates to WEB-1");
+        assert_eq!(store.item_links(a.id.clone()).unwrap().len(), 1);
+        store.delete_task(b.id).unwrap();
+        assert!(store.item_links(a.id).unwrap().is_empty());
+    }
+
+    #[test]
+    fn undo_puts_one_history_entry_back_unless_it_changed_since() {
+        let store = store();
+        let project = store.create_project("Support".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let doing = lane(&store, &project, TaskStatus::Doing);
+        let urgent = store.create_label(project.id.clone(), "Urgent".into(), "red".into()).unwrap();
+        let task = store.create_task(todo.id.clone(), "Printer".into(), false).unwrap();
+        store.set_actor("Sam");
+        let mut edited = task.clone();
+        edited.title = "Printer jam".into();
+        edited.priority = Priority::High;
+        let task = store.update_task_from(task.clone(), edited).unwrap();
+        store.set_task_labels(task.id.clone(), vec![urgent.id.clone()]).unwrap();
+        store.set_task_assignee(task.id.clone(), "Lee".into()).unwrap();
+        store.move_task(task.id.clone(), doing.id.clone(), 0).unwrap();
+        let seq_of = |field: &str| {
+            store.task_history(task.id.clone()).unwrap().into_iter().find(|change| change.field == field).unwrap().seq
+        };
+        let sams_title = seq_of("title");
+        store.set_actor("Ana");
+
+        for field in ["title", "priority", "labels", "assignee", "status"] {
+            store.revert_change(task.id.clone(), seq_of(field)).unwrap();
+        }
+
+        let now = store.tasks(project.id.clone()).unwrap().remove(0);
+        assert_eq!((now.title.as_str(), now.priority, now.assignee.as_str()), ("Printer", Priority::NoPriority, ""));
+        assert!(now.label_ids.is_empty());
+        assert_eq!(now.lane_id, todo.id);
+        assert_eq!(store.task_history(task.id.clone()).unwrap()[0].actor, "Ana");
+
+        // The title moved on since Sam's entry: undoing it again is refused.
+        let error = store.revert_change(task.id.clone(), sams_title).unwrap_err();
+        assert!(error.to_string().contains("changed again since"), "{error}");
+        let created =
+            store.task_history(task.id.clone()).unwrap().into_iter().find(|change| change.field == "created").unwrap();
+        assert!(store.revert_change(task.id.clone(), created.seq).is_err());
+        let other = store.create_task(todo.id, "Other".into(), false).unwrap();
+        assert!(store.revert_change(other.id, sams_title).is_err());
     }
 
     #[test]

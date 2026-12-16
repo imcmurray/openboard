@@ -312,6 +312,69 @@ pub struct TaskChange {
     pub new_value: String,
     #[serde(default)]
     pub actor: String,
+    /// The entry's number in this store, for Undo. Never exported (a file's entries get new ones).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub seq: i64,
+}
+
+fn is_zero(value: &i64) -> bool {
+    *value == 0
+}
+
+/// How a work item links to another work item (`blocks`, `relates`) or to evidence outside the board
+/// (`evidence`: a web address or a file path).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum LinkKind {
+    Blocks,
+    Relates,
+    Evidence,
+}
+
+impl LinkKind {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Blocks => "blocks",
+            Self::Relates => "relates",
+            Self::Evidence => "evidence",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value {
+            "blocks" => Some(Self::Blocks),
+            "relates" => Some(Self::Relates),
+            "evidence" => Some(Self::Evidence),
+            _ => None,
+        }
+    }
+}
+
+impl ToSql for LinkKind {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(self.as_str().into())
+    }
+}
+
+impl FromSql for LinkKind {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        let text = value.as_str()?;
+        Self::parse(text).ok_or_else(|| FromSqlError::Other(format!("unknown link kind '{text}'").into()))
+    }
+}
+
+/// A link from `source_item` to another work item (`target_item`, for `blocks` and `relates`) or to
+/// evidence (`target_ref`). Both items show it; `blocks` reads "blocked by" from the other side.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ItemLink {
+    pub id: String,
+    pub source_item: String,
+    pub kind: LinkKind,
+    #[serde(default)]
+    pub target_item: Option<String>,
+    #[serde(default)]
+    pub target_ref: Option<String>,
+    pub created_at: i64,
 }
 
 /// Everything a project starts with, from the New Project form in the sidebar.

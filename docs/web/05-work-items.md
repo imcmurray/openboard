@@ -227,6 +227,25 @@ When their part is work of its own that their project should track, create a lin
 
 The New Work Item form opens as **New Item Linked to OB-12**, in that project, with the item's title already selected so typing replaces it, and "For OB-12" in the notes. When you create it, a checklist line such as `- [ ] WEB-31 Open the switch port` is added to the end of OB-12's notes. Each ID links to the other item, and ticking the line in OB-12 once WEB-31 is done records it in History. Members and admins can both create linked items.
 
+## Links
+
+The **Links** section of the task panel, between the labels and the notes, joins an item to others and to evidence outside the board. It lists:
+
+| Shown as | Meaning |
+|---|---|
+| **Blocked by** *OB-3 Title* | OB-3 has to be finished first. Shown in orange. |
+| **Blocks** *OB-9 Title* | This item holds up OB-9. |
+| **Related to** *OB-5 Title* | The two items are about the same thing. Both list it. |
+| **Evidence** *address or path* | A ticket, change record or file that backs the item up. A web or mail address opens in a new tab; a file path such as `\\files\it\change-42.pdf` shows as text to copy. |
+
+To add one, pick **Blocks**, **Blocked by**, **Related to** or **Evidence**, type an item ID (`WEB-12`, any project, any case) or the address, and choose **Add** or press `Enter`. **×** removes a link. Both items' History records each link added or removed, such as "Linked: blocked by OB-3" or "Unlinked: relates to OB-5".
+
+The app refuses a link to the item itself, the same link twice (a **Related to** link counts both ways), and a **Blocks** link that would close a loop ("OB-9 already waits on OB-3, so it can't block it").
+
+An item that an open item blocks shows an orange **Blocked** chip on its card until every item blocking it is Done or archived. Links stay when an item is archived or moved to another project, and go when an item is deleted.
+
+Everyone sees the links. Adding and removing them comes with the Everyday view, like **Create Linked Item in** (see [Roles and permissions](09-roles-and-permissions.md#views-basics-everyday-and-power-tools)).
+
 ## Archive, restore and delete
 
 ### Archive
@@ -269,6 +288,18 @@ The **History** tab of the task panel lists every recorded change to the item, n
 
 Each entry shows what changed, then who made the change and when: "just now", "5 min ago", "3 h ago", "2 d ago", and after a week the date. The list reloads whenever the board does, so new changes appear on their own. It says "Loading…" while it loads and "No changes yet." if there are none.
 
+### Undo
+
+The newest entry for each of these fields has an **Undo** button: title, notes, type, priority, due date, module, labels, lane (**Status**) and assignee. **Undo** puts that field back as it was before the change. The undo is a change of its own: History adds a new entry with your name, and you can undo that too.
+
+Undo is refused, with a message, when:
+
+- the field changed again since that entry ("It changed again since; it's now “Printer jam”."), so it never overwrites a newer change;
+- what the entry named is gone: a deleted lane, module or label;
+- the assignee it would put back is no longer on the team.
+
+**Created**, **Project**, **Archived**, **Restored**, **Checked**, **Links** and **Agent** entries have no **Undo**. Members and admins can both undo.
+
 ### What History records
 
 | Entry | When |
@@ -283,6 +314,7 @@ Each entry shows what changed, then who made the change and when: "just now", "5
 | **Due date:** *old* → *new* | The due date was set, changed, or removed. |
 | **Module:** *old* → *new* | The module changed. |
 | **Labels:** *old list* → *new list* | Labels were added or removed. |
+| **Linked:** *link* / **Unlinked:** *link* | A [link](#links) was added or removed, such as "Linked: blocks OB-9". |
 | **Assignee:** *old* → *new* | The assignee changed. |
 | **Project:** *old ID* → *new ID* | An admin moved the item to another project. |
 | **Archived** / **Restored** | The item was archived or restored. |
@@ -324,7 +356,8 @@ For how agents use claims, see the "Working with OpenBoard tasks" part of [AGENT
 | Edit any field, labels, notes; move between lanes | Yes | Yes |
 | Assign to anyone on the team | Yes | Yes |
 | Archive and restore | Yes | Yes |
-| See History | Yes | Yes |
+| See History; undo a change | Yes | Yes |
+| Add and remove links | Yes (Everyday view) | Yes |
 | Pin an item to the sidebar | No | Yes |
 | Delete an item for good | No | Yes |
 

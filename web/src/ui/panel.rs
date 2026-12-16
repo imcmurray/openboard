@@ -9,6 +9,7 @@ use super::{State, today};
 use crate::api;
 use crate::cues::{DueState, due_state};
 use crate::level::Feature;
+use crate::links::{self, Link, Relation};
 use crate::markdown;
 use crate::model::{Change, Edit, Kind, Priority, Task};
 use crate::time;
@@ -266,6 +267,7 @@ fn Details(task: Memo<Option<Task>>, notes: NotesEditor) -> impl IntoView {
                 }}
             </div>
             </Show>
+            <Links task=task />
             <section class="notes">
                 <header>
                     <h3>"Notes"</h3>
@@ -368,14 +370,166 @@ fn History(task: Memo<Option<Task>>) -> impl IntoView {
                 match changes.get() {
                     None => view! { <li class="muted">"Loading…"</li> }.into_any(),
                     Some(changes) if changes.is_empty() => view! { <li class="muted">"No changes yet."</li> }.into_any(),
-                    Some(changes) => changes.into_iter().map(|change| view! {
-                        <li>
-                            <span class="what">{change.describe()}</span>
-                            <span class="muted">{format!("{} · {}", change.who(), super::relative_time(now, change.at))}</span>
-                        </li>
-                    }).collect_view().into_any(),
+                    Some(changes) => {
+                        let undo = crate::model::undoable(&changes);
+                        changes.into_iter().zip(undo).map(|(change, undo)| {
+                            let seq = change.seq;
+                            view! {
+                                <li>
+                                    <span class="what">{change.describe()}</span>
+                                    <span class="history-meta">
+                                        <span class="muted">{format!("{} · {}", change.who(), super::relative_time(now, change.at))}</span>
+                                        {undo.then(|| view! {
+                                            <button
+                                                type="button"
+                                                class="history-undo"
+                                                title="Put this back as it was before this change"
+                                                on:click=move |_| {
+                                                    let Some(task_id) = task.with_untracked(|task| task.as_ref().map(|task| task.data.id.clone())) else { return };
+                                                    state.change("revert_change", json!({ "task_id": task_id, "seq": seq }), |_| {});
+                                                }
+                                            >"Undo"</button>
+                                        })}
+                                    </span>
+                                </li>
+                            }
+                        }).collect_view().into_any()
+                    }
                 }
             }}
         </ol>
+    }
+}
+
+/// The item's links: items it blocks or waits on, related items, and evidence. Everyone sees them;
+/// adding and removing them comes with the view that has Create Linked Item.
+#[component]
+fn Links(task: Memo<Option<Task>>) -> impl IntoView {
+    let state = expect_context::<State>();
+    let links = RwSignal::new(Vec::<Link>::new());
+    let task_id = move || task.with(|task| task.as_ref().map(|task| task.data.id.clone()));
+    Effect::new(move |_| {
+        state.revision.track();
+        let Some(task_id) = task_id() else { return };
+        spawn_local(async move {
+            match api::call::<Vec<Link>>("item_links", json!({ "task_id": task_id })).await {
+                Ok(loaded) => links.set(loaded),
+                Err(error) => state.report(error),
+            }
+        });
+    });
+    let editable = move || state.shows(Feature::LinkedItems);
+    let relation = RwSignal::new(Relation::Blocks);
+    let typed = RwSignal::new(String::new());
+    let add = move || {
+        let Some(this) = task_id() else { return };
+        let text = typed.get_untracked();
+        if text.trim().is_empty() {
+            return;
+        }
+        let chosen = relation.get_untracked();
+        if chosen == Relation::Evidence {
+            state.change("create_item_link", links::arguments(chosen, &this, &text), move |_| typed.set(String::new()));
+            return;
+        }
+        let Some(wanted) = links::item_id(&text) else {
+            state.notify(format!("“{}” isn't an item id. Type one like WEB-12.", text.trim()));
+            return;
+        };
+        let named =
+            move |candidate: &Task| candidate.display_id(&state.project_key(&candidate.data.project_id)) == wanted;
+        let link_to = move |other: &Task| {
+            state.change("create_item_link", links::arguments(chosen, &this, &other.data.id), move |_| {
+                typed.set(String::new())
+            });
+        };
+        let loaded =
+            state.tasks.with_untracked(|tasks| tasks.iter().find(|candidate| named(candidate)).cloned()).or_else(
+                || state.all_tasks.with_untracked(|tasks| tasks.iter().find(|candidate| named(candidate)).cloned()),
+            );
+        if let Some(other) = loaded {
+            link_to(&other);
+            return;
+        }
+        let query = links::item_id(&text).unwrap_or_default();
+        spawn_local(async move {
+            match api::call::<Vec<Task>>("search_tasks", json!({ "query": query, "limit": 20 })).await {
+                Ok(found) => match found.iter().find(|candidate| named(candidate)) {
+                    Some(other) => link_to(other),
+                    None => state.notify(format!("{query} isn't open. It may be archived or not exist.")),
+                },
+                Err(error) => state.report(error),
+            }
+        });
+    };
+    view! {
+        <Show when=move || editable() || links.with(|links| !links.is_empty())>
+            <section class="links">
+                <h3>"Links"</h3>
+                <ul>
+                    {move || {
+                        let Some(this) = task_id() else { return ().into_any() };
+                        links::rows(&links.get(), &this).into_iter().map(|row| {
+                            let link_id = row.id.clone();
+                            let target = match (&row.other, &row.reference) {
+                                (Some(other), _) => match state.find_task(other) {
+                                    Some(other) => {
+                                        let shown = other.display_id(&state.project_key(&other.data.project_id));
+                                        let opened = shown.clone();
+                                        view! {
+                                            <a class="task-ref" href="#" on:click=move |event| {
+                                                event.prevent_default();
+                                                state.open_reference(opened.clone());
+                                            }>{shown}</a>
+                                            " "
+                                            <span class="link-title">{other.data.title.clone()}</span>
+                                        }.into_any()
+                                    }
+                                    None => view! { <span class="muted">"An item that's archived or not loaded"</span> }.into_any(),
+                                },
+                                (None, Some(reference)) => match links::href(reference) {
+                                    Some(href) => view! {
+                                        <a class="link-ref" href=href.to_string() target="_blank" rel="noopener noreferrer">{reference.clone()}</a>
+                                    }.into_any(),
+                                    None => view! { <code class="link-ref">{reference.clone()}</code> }.into_any(),
+                                },
+                                (None, None) => ().into_any(),
+                            };
+                            view! {
+                                <li>
+                                    <span class=format!("link-kind {}", row.relation.word())>{row.relation.title()}</span>
+                                    <span class="link-target">{target}</span>
+                                    {editable().then(|| view! {
+                                        <button class="icon link-remove" aria-label="Remove link" title="Remove link" on:click=move |_| {
+                                            state.change("delete_item_link", json!({ "id": link_id }), |_| {});
+                                        }>"×"</button>
+                                    })}
+                                </li>
+                            }
+                        }).collect_view().into_any()
+                    }}
+                </ul>
+                <Show when=editable>
+                    <form class="link-add" on:submit=move |event| { event.prevent_default(); add(); }>
+                        <select aria-label="Link type" on:change=move |event| {
+                            if let Some(chosen) = Relation::from_word(&event_target_value(&event)) {
+                                relation.set(chosen);
+                            }
+                        }>
+                            {Relation::ALL.into_iter().map(|choice| view! {
+                                <option value=choice.word() prop:selected=move || relation.get() == choice>{choice.title()}</option>
+                            }).collect_view()}
+                        </select>
+                        <input
+                            aria-label="Link to"
+                            placeholder=move || relation.get().placeholder()
+                            prop:value=move || typed.get()
+                            on:input=move |event| typed.set(event_target_value(&event))
+                        />
+                        <button class="button subtle" type="submit">"Add"</button>
+                    </form>
+                </Show>
+            </section>
+        </Show>
     }
 }
