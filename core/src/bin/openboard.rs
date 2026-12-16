@@ -1,5 +1,4 @@
 //! `openboard`: read and change OpenBoard work items from a shell or an agent. Run `openboard help`.
-//! The app ships the same command inside its own executable; see `cli.rs`.
 
 use std::process::ExitCode;
 

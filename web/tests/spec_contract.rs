@@ -1,32 +1,8 @@
 //! Checks of the sidebar spec through the public API. `cargo test --lib` skips this file; run it
 //! with `cargo test --test spec_contract`.
 
-use openboard_web::icons;
 use openboard_web::menu::{CardItem, card_items};
 use openboard_web::spaces::{self, Direction, Swipe};
-
-/// From PICKER's doc comment to the end of SYMBOLS.
-fn copied_block(source: &str) -> &str {
-    let start = source.find("/// How many of `SYMBOLS`").expect("PICKER has its doc comment");
-    let length = source[start..].find("\n];").expect("SYMBOLS is closed");
-    &source[start..start + length]
-}
-
-#[test]
-fn should_copy_the_linux_icons_verbatim() {
-    // Read while the test runs: the spec rules out including the Linux file by path.
-    let path = concat!(env!("CARGO_MANIFEST_DIR"), "/../linux/src/icons.rs");
-    let linux = std::fs::read_to_string(path).expect("the Linux icons are in the repository");
-
-    let ours = copied_block(include_str!("../src/icons.rs"));
-    let theirs = copied_block(&linux);
-
-    for (line, (ours, theirs)) in ours.lines().zip(theirs.lines()).enumerate() {
-        assert_eq!(ours, theirs, "line {line} of the copied block differs");
-    }
-    assert_eq!(ours.len(), theirs.len());
-    assert!(icons::PICKER <= icons::SYMBOLS.len());
-}
 
 #[test]
 fn should_move_as_the_core_does_for_every_drop() {

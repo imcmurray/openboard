@@ -50,12 +50,6 @@ fn copy_folder(from: &Path, to: &Path, old_store: &str, new_store: &str) -> io::
     Ok(())
 }
 
-/// For the app: the same as [`adopt_data`], for the store it is about to open.
-#[uniffi::export]
-pub fn adopt_previous_data(store_path: String) -> bool {
-    adopt_data(Path::new(&store_path)).unwrap_or(false)
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

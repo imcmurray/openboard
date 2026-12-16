@@ -1,7 +1,7 @@
 use crate::CoreError;
 use std::process::Command;
 
-#[derive(Debug, Clone, PartialEq, Eq, uniffi::Record)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct GitCommit {
     pub id: String,
     /// Git committer timestamp in strict ISO 8601, including its original UTC offset.
@@ -115,7 +115,7 @@ mod tests {
     }
 }
 
-#[derive(Debug, Clone, uniffi::Record)]
+#[derive(Debug, Clone)]
 pub struct CommitDetails {
     pub id: String,
     pub repository: String,

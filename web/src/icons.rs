@@ -2,8 +2,8 @@
 //! weight, MIT, phosphoricons.com), since SF Symbols are licensed for Apple platforms only. The
 //! shapes are SVG path data on a 256 grid. Generated; the last entries are not in the picker.
 //!
-//! `PICKER` and `SYMBOLS` are copied from `linux/src/icons.rs`, since the Docker build copies only
-//! `web/`. The shapes are Phosphor, MIT.
+//! Projects keep the symbol names the desktop apps wrote, so boards made there show the same icons.
+//! The shapes are Phosphor, MIT.
 
 /// How many of `SYMBOLS`, from the start, the icon picker shows, in the Mac app's order.
 pub const PICKER: usize = 111;

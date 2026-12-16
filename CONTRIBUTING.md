@@ -1,7 +1,7 @@
 # Contributing
 
-Thanks for helping. OpenBoard is kept small on purpose: one person's projects, on their Mac, with
-no accounts or servers. Changes that keep it lean are the easiest to take.
+OpenBoard for a team is kept small on purpose: a board for a small team, in one container, with no
+accounts and nothing sent outside your network. Changes that keep it lean are the easiest to take.
 
 ## Before you start
 
@@ -12,65 +12,24 @@ no accounts or servers. Changes that keep it lean are the easiest to take.
 
 ## Making a change
 
-1. Build it: `./build.sh --open` (see [Build from source](README.md#build-from-source)).
-2. Rules and data changes go in the Rust core (`core/`), each with a test: `cd core && cargo test`.
-3. A new stored field needs a migration appended to `MIGRATIONS` in `core/src/db.rs`, so existing
+1. Rules and data changes go in the Rust core (`core/`), each with a test: `cd core && cargo test`.
+2. A new stored field needs a migration appended to `MIGRATIONS` in `core/src/db.rs`, so existing
    data keeps loading.
-4. UI changes: run `tools/snap.sh` and look at the light and dark screenshots in
-   `/tmp/OpenBoard-shots/`.
-5. Every new action gets a menu item and a keyboard shortcut (`Sources/OpenBoard/AppCommands.swift`).
+3. Server: `cd server && cargo test`. A new store method is admin-only until it's added to
+   `server/src/access.rs`.
+4. Web: `cd web && cargo test`, then look at the page in light and dark. Anything people can see
+   updates its page in `docs/web/`.
 
 The second half of `AGENTS.md` (Working on OpenBoard's code) is the map of the code and its rules;
 it's written for AI agents, and it's just as useful for people.
 
-Tests and snapshots use a store in `/tmp`; they never touch your real data.
+Tests use their own data; they never touch a real board.
 
 ## Pull requests
 
-Small pull requests get reviewed quickly; large ones wait. Each one should be something a reviewer
-can read in one sitting.
-
-### One thing per pull request
-
-- A pull request does one thing: one fix, one feature, or one refactor. If you notice something else
-  along the way, open a separate pull request (or an issue) for it.
-- Keep it to one platform where you can. A change to the core and the apps that use it may go
-  together, but a Mac fix and a Windows fix are two pull requests.
-- Branch from `main`, not from another unmerged branch. Don't stack pull requests on top of each
-  other: if one depends on another, wait until the first is merged, then rebase on `main`.
-- Don't mix in unrelated formatting, renames, or moved files; they hide the real change.
-- Write a sentence or two on what changed and why.
-
-### Title prefix
-
-Start the title with the part of OpenBoard it changes, then a colon:
-
-| Prefix     | For                                                                 |
-|------------|---------------------------------------------------------------------|
-| `Core:`    | the Rust core in `core/`: rules, storage, migrations, export/import |
-| `Mac:`     | the macOS app in `Sources/`                                         |
-| `Windows:` | the Windows app in `windows/`                                       |
-| `Linux:`   | the Linux app in `linux/`                                           |
-| `Agents:`  | the `openboard` command and MCP server, and `AGENTS.md`             |
-| `Site:`    | the website in `site/`                                              |
-| `Docs:`    | the README, this guide, and other documentation                     |
-| `Build:`   | `build.sh`, the scripts in `tools/`, CI workflows, and packaging    |
-
-The release notes are made from these titles, so write them so they read well as a changelog line:
-"Mac: Add due-date reminders", not "fix stuff". If a pull request seems to need two prefixes, it
-probably should be two pull requests.
-
-### Screenshots and recordings
-
-If a pull request changes anything you can see, attach screenshots of before and after, in light
-and dark mode. If it changes movement or interaction (dragging, animations, transitions, hover
-states), also attach a screen recording if you can. Pull requests with visual changes and nothing
-to look at will wait until they have one.
-
-### Before you open it
-
-- `cargo test` passes and `./build.sh` builds without warnings (and, for the Windows or Linux
-  app, its own tests and build pass).
-- The branch is up to date with `main`.
+- One thing per pull request.
+- If it changes anything you can see, attach screenshots of before and after, in light and dark.
+- `cargo fmt --check`, `cargo clippy --all-targets -- -D warnings` (for `web/`, with
+  `--target wasm32-unknown-unknown`) and `cargo test` pass in `core/`, `server/` and `web/`.
 
 By contributing you agree that your work is released under the [MIT license](LICENSE).

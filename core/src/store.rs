@@ -17,16 +17,13 @@ use crate::transfer::{self, ImportMode, ImportSummary};
 
 pub const IN_MEMORY: &str = ":memory:";
 
-#[derive(uniffi::Object)]
 pub struct ProjectStore {
     connection: Mutex<Connection>,
     search_index: Mutex<SearchIndex>,
     actor: Mutex<String>,
 }
 
-#[uniffi::export]
 impl ProjectStore {
-    #[uniffi::constructor]
     pub fn open(path: String) -> Result<Arc<Self>, CoreError> {
         let mut connection = if path == IN_MEMORY {
             Connection::open_in_memory()?
