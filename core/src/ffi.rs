@@ -100,6 +100,7 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "archived_tasks" => to_json(store.archived_tasks(a.get("project_id")?)),
         "task_history" => to_json(store.task_history(a.get("task_id")?)),
         "task_arrivals" => to_json(store.task_arrivals(a.get("project_id")?, a.get("since")?)),
+        "task_assignments" => to_json(store.task_assignments(a.get("project_id")?, a.get("since")?)),
         "task_activity" => to_json(store.task_activity(a.get("project_id")?)),
         "move_task_to_project" => to_json(store.move_task_to_project(a.get("id")?, a.get("project_id")?)),
         "set_checklist_item" => {

@@ -10,7 +10,7 @@ use crate::board::{
     Column, LabelDisplay, Target, apply_move, collapsed_label_text, columns, drop_index, is_noop, label_display,
     matches,
 };
-use crate::cues::{DueState, due_state, freshness, new_title, stale_days};
+use crate::cues::{DueState, assigned_freshness, assigned_title, due_state, freshness, new_title, stale_days};
 use crate::display::{Density, Display, done_cutoff, hidden_text, split_done};
 use crate::glyphs::{self, PriorityGlyph, StatusGlyph};
 use crate::level::Feature;
@@ -419,10 +419,19 @@ pub(super) fn new_highlight(state: State, task_id: &str) -> Option<(f64, String)
     }
     let now = state.minute.get();
     let me = state.my_name();
-    state.arrivals.with(|arrivals| {
+    let arrived = state.arrivals.with(|arrivals| {
         let arrival = arrivals.get(task_id)?;
         freshness(Some(arrival), &me, now).map(|fresh| (fresh, new_title(arrival, now)))
-    })
+    });
+    let assigned = state.assignments.with(|assignments| {
+        let assignment = assignments.get(task_id)?;
+        assigned_freshness(Some(assignment), &me, now).map(|fresh| (fresh, assigned_title(assignment, now)))
+    });
+    // The fresher of the two says why it glows.
+    match (arrived, assigned) {
+        (Some(arrived), Some(assigned)) => Some(if assigned.0 >= arrived.0 { assigned } else { arrived }),
+        (arrived, assigned) => arrived.or(assigned),
+    }
 }
 
 /// `style` for a card or row: its `--fresh` value when it is new.

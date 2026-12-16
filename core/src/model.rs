@@ -289,6 +289,14 @@ pub struct TaskArrival {
     pub actor: String,
 }
 
+/// When a task was given to the person it's assigned to now, and who gave it to them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskAssignment {
+    pub at: i64,
+    pub actor: String,
+    pub assignee: String,
+}
+
 /// One change to a task, for its history: which field, from what, to what, and when. Values are the
 /// text people see (lane and label names, "High", a date), so the history reads the same after the
 /// things it names are renamed or deleted.

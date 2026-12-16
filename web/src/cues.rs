@@ -71,6 +71,15 @@ pub struct Arrival {
     pub actor: String,
 }
 
+/// When a task was given to its current assignee, and by whom: `task_assignments`.
+#[derive(Clone, Debug, PartialEq, Eq, serde::Deserialize)]
+pub struct Assignment {
+    pub at: i64,
+    #[serde(default)]
+    pub actor: String,
+    pub assignee: String,
+}
+
 /// How strongly to highlight a task that arrived in its project recently: 1 for its first hour, then
 /// fading evenly to 0 at [`NEW_HOURS`]. None when it is older, when `me` brought it (you know about
 /// your own items), or when nothing says when it arrived.
@@ -79,12 +88,36 @@ pub fn freshness(arrival: Option<&Arrival>, me: &str, now: i64) -> Option<f64> {
     if !me.is_empty() && arrival.actor == me {
         return None;
     }
-    let age = (now - arrival.at).max(0);
+    fade(arrival.at, now)
+}
+
+/// Like [`freshness`], for a task someone else assigned to `me`: it fades the same way. None when
+/// it's assigned to someone else, or `me` assigned it to themselves.
+pub fn assigned_freshness(assignment: Option<&Assignment>, me: &str, now: i64) -> Option<f64> {
+    let assignment = assignment?;
+    if me.is_empty() || assignment.assignee != me || assignment.actor == me {
+        return None;
+    }
+    fade(assignment.at, now)
+}
+
+fn fade(at: i64, now: i64) -> Option<f64> {
+    let age = (now - at).max(0);
     if age >= NEW_HOURS * HOUR {
         return None;
     }
     let fading = (age - HOUR).max(0) as f64 / ((NEW_HOURS - 1) * HOUR) as f64;
     Some(1.0 - fading)
+}
+
+/// The hover text of an item assigned to you: "Assigned to you · 2 h ago, by Sam".
+pub fn assigned_title(assignment: &Assignment, now: i64) -> String {
+    let when = crate::time::relative(now, assignment.at);
+    if assignment.actor.is_empty() {
+        format!("Assigned to you · {when}")
+    } else {
+        format!("Assigned to you · {when}, by {}", assignment.actor)
+    }
 }
 
 /// The hover text of a new item: "New · 2 h ago, from Sam".
@@ -101,6 +134,23 @@ pub fn ymd(year: u32, month: u32, day: u32) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn should_highlight_an_item_someone_else_assigned_to_me() {
+        let given = |actor: &str, assignee: &str, hours: i64| Assignment {
+            at: NOW - hours * HOUR,
+            actor: actor.into(),
+            assignee: assignee.into(),
+        };
+        assert_eq!(assigned_freshness(Some(&given("Sam", "Ana", 0)), "Ana", NOW), Some(1.0));
+        assert!(assigned_freshness(Some(&given("Sam", "Ana", 12)), "Ana", NOW).is_some_and(|fresh| fresh < 1.0));
+        assert_eq!(assigned_freshness(Some(&given("Sam", "Ana", 24)), "Ana", NOW), None);
+        assert_eq!(assigned_freshness(Some(&given("Ana", "Ana", 0)), "Ana", NOW), None);
+        assert_eq!(assigned_freshness(Some(&given("Sam", "Lee", 0)), "Ana", NOW), None);
+        assert_eq!(assigned_freshness(None, "Ana", NOW), None);
+        assert!(assigned_title(&given("Sam", "Ana", 2), NOW).starts_with("Assigned to you · "));
+        assert!(assigned_title(&given("Sam", "Ana", 2), NOW).ends_with(", by Sam"));
+    }
     use crate::model::tests::task_with;
     use serde_json::json;
 

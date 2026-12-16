@@ -132,6 +132,8 @@ You can hide the ID, priority, due date, labels, module, and assignee with the [
 
 An item someone else added to the project in the last 24 hours has a soft accent-colored glow around its border. That includes items an admin moved in from another project. The glow is full for the first hour, then fades evenly until it's gone at 24 hours. Hover the card for "New · 2 h ago, from Sam Lee". Items you added yourself don't glow.
 
+An item someone else assigned to you in the last 24 hours glows the same way, whoever added it and however old it is: hover for "Assigned to you · 2 h ago, by Sam Lee". Assigning an item to yourself doesn't make it glow.
+
 The glow shows on board cards, List rows, and the rows on Home, My work and Team. It looks different from a selected card, which has a crisp accent ring. To turn it off for your browser, clear **Highlight new items** in the [Display menu](#display-menu).
 
 ### Dragging cards

@@ -8,7 +8,7 @@ use crate::db;
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, Lane, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, ProjectPerson,
-    ProjectRole, TaskArrival, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent,
+    ProjectRole, TaskArrival, TaskAssignment, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus, normalize_agent,
     normalize_assignee, normalize_claim_key, normalized_key, normalized_theme_colors, required_text, suggested_key,
     validate_cycle_dates, validate_date,
 };
@@ -1039,6 +1039,16 @@ impl ProjectStore {
         since: i64,
     ) -> Result<std::collections::HashMap<String, TaskArrival>, CoreError> {
         db::task_arrivals(&self.connection(), &project_id, since)
+    }
+
+    /// Each open task whose current assignee got it at `since` or later, by id: when, who assigned
+    /// it, and to whom. For highlighting items newly assigned to someone.
+    pub fn task_assignments(
+        &self,
+        project_id: String,
+        since: i64,
+    ) -> Result<std::collections::HashMap<String, TaskAssignment>, CoreError> {
+        db::task_assignments(&self.connection(), &project_id, since)
     }
 
     pub fn set_actor(&self, actor: impl Into<String>) {
@@ -2794,6 +2804,33 @@ mod tests {
         let same = store.move_task_to_project(task.id.clone(), from.id).unwrap();
         assert_eq!(same.number, 1);
         assert!(store.task_history(task.id).unwrap().iter().all(|change| change.field != "project"));
+    }
+
+    #[test]
+    fn assignments_list_who_gave_each_task_to_its_current_assignee() {
+        let store = store();
+        let project = store.create_project("Support".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo).id;
+        let given = store.create_task(todo.clone(), "Given".into(), false).unwrap();
+        let passed_on = store.create_task(todo.clone(), "Passed on".into(), false).unwrap();
+        let dropped = store.create_task(todo, "Dropped".into(), false).unwrap();
+        store.set_actor("Sam");
+        store.set_task_assignee(given.id.clone(), "Lee".into()).unwrap();
+        store.set_task_assignee(passed_on.id.clone(), "Lee".into()).unwrap();
+        store.set_task_assignee(dropped.id.clone(), "Lee".into()).unwrap();
+        store.set_actor("Ana");
+        store.set_task_assignee(passed_on.id.clone(), "Ana".into()).unwrap();
+        store.set_task_assignee(dropped.id.clone(), "".into()).unwrap();
+
+        let assignments = store.task_assignments(project.id.clone(), 0).unwrap();
+
+        assert_eq!(assignments.len(), 2);
+        assert_eq!((assignments[&given.id].actor.as_str(), assignments[&given.id].assignee.as_str()), ("Sam", "Lee"));
+        assert_eq!(
+            (assignments[&passed_on.id].actor.as_str(), assignments[&passed_on.id].assignee.as_str()),
+            ("Ana", "Ana")
+        );
+        assert!(store.task_assignments(project.id, db::now_millis() + 60_000).unwrap().is_empty());
     }
 
     #[test]

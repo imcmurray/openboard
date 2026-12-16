@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, DEFAULT_PROJECT_ICON, Lane, Module, PROJECT_COLORS, Pin, PinKind, Project, ProjectPerson,
-    ProjectRole, TaskArrival, TaskChange, TaskItem, TaskLabel, TaskStatus, suggested_key,
+    ProjectRole, TaskArrival, TaskAssignment, TaskChange, TaskItem, TaskLabel, TaskStatus, suggested_key,
 };
 
 type Migration = fn(&Connection) -> Result<(), CoreError>;
@@ -514,6 +514,30 @@ pub(crate) fn task_arrivals(
         arrivals.insert(id, arrival);
     }
     Ok(arrivals)
+}
+
+/// Each open task in the project with an assignee who got it at `since` or later, by id: their latest
+/// assignment (the History entry that set the current assignee) and who made it.
+pub(crate) fn task_assignments(
+    conn: &Connection,
+    project_id: &str,
+    since: i64,
+) -> Result<HashMap<String, TaskAssignment>, CoreError> {
+    let mut assignments = HashMap::new();
+    let mut statement = conn.prepare_cached(
+        "SELECT c.task_id, c.at, c.actor, t.assignee FROM task_change c JOIN task t ON t.id = c.task_id
+         WHERE t.project_id = ?1 AND t.archived_at IS NULL AND t.assignee <> ''
+           AND c.field = 'assignee' AND c.new_value = t.assignee AND c.at >= ?2
+         ORDER BY c.at, c.seq",
+    )?;
+    let rows = statement.query_map(params![project_id, since], |row| {
+        Ok((row.get::<_, String>(0)?, TaskAssignment { at: row.get(1)?, actor: row.get(2)?, assignee: row.get(3)? }))
+    })?;
+    for row in rows {
+        let (id, assignment) = row?;
+        assignments.insert(id, assignment);
+    }
+    Ok(assignments)
 }
 
 /// Sidebar pins. One column per kind of item, so deleting the item deletes its pin.

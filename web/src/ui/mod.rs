@@ -156,6 +156,8 @@ pub struct State {
     pub activity: RwSignal<HashMap<String, i64>>,
     /// When loaded tasks arrived in their project in the last day, and who brought them, by task id.
     pub arrivals: RwSignal<HashMap<String, cues::Arrival>>,
+    /// When loaded tasks were given to their assignee in the last day, and by whom, by task id.
+    pub assignments: RwSignal<HashMap<String, cues::Assignment>>,
     /// The minute (ms since 1970, whole minutes), so new-item highlights fade as time passes.
     pub minute: RwSignal<i64>,
     pub only_mine: RwSignal<bool>,
@@ -249,6 +251,7 @@ impl State {
             all_labels: RwSignal::new(Vec::new()),
             activity: RwSignal::new(HashMap::new()),
             arrivals: RwSignal::new(HashMap::new()),
+            assignments: RwSignal::new(HashMap::new()),
             minute: RwSignal::new(this_minute()),
             only_mine: RwSignal::new(false),
             wanted_key: RwSignal::new(None),
@@ -375,6 +378,16 @@ impl State {
         }
         merged.extend(loaded);
         replace(self.arrivals, merged);
+    }
+
+    /// Like `merge_arrivals`, for `task_assignments`.
+    fn merge_assignments(&self, task_ids: &[String], loaded: HashMap<String, cues::Assignment>) {
+        let mut merged = self.assignments.get_untracked();
+        for id in task_ids {
+            merged.remove(id);
+        }
+        merged.extend(loaded);
+        replace(self.assignments, merged);
     }
 
     /// Whether the lanes, tasks, labels and modules on hand are the current project's (tracked).
@@ -856,7 +869,7 @@ impl State {
     /// Puts a project's board (fresh, or kept from earlier) on the page.
     fn show_board(&self, project_id: String, board: BoardData) {
         let state = *self;
-        let BoardData { lanes, tasks, labels, modules, pins, activity, arrivals } = board;
+        let BoardData { lanes, tasks, labels, modules, pins, activity, arrivals, assignments } = board;
         let scope_gone = state.scope.with_untracked(|scope| match scope {
             Some(Scope::Module(id)) => !modules.iter().any(|module| &module.id == id),
             Some(Scope::Label(id)) => !labels.iter().any(|label| &label.id == id),
@@ -872,6 +885,7 @@ impl State {
         state.merge_activity(activity);
         let ids: Vec<String> = tasks.iter().map(|task| task.data.id.clone()).collect();
         state.merge_arrivals(&ids, arrivals);
+        state.merge_assignments(&ids, assignments);
         replace(state.pins, pins);
         replace(state.lanes, lanes);
         replace(state.tasks, tasks);
@@ -935,6 +949,7 @@ impl State {
                 let mut labels = Vec::new();
                 let mut activity = HashMap::new();
                 let mut arrivals = HashMap::new();
+                let mut assignments = HashMap::new();
                 for project_id in project_ids {
                     let arguments = json!({ "project_id": project_id });
                     tasks.extend(api::call::<Vec<Task>>("tasks", arguments.clone()).await?);
@@ -944,14 +959,22 @@ impl State {
                         api::call::<HashMap<String, cues::Arrival>>("task_arrivals", arrivals_arguments(&project_id))
                             .await?,
                     );
+                    assignments.extend(
+                        api::call::<HashMap<String, cues::Assignment>>(
+                            "task_assignments",
+                            arrivals_arguments(&project_id),
+                        )
+                        .await?,
+                    );
                 }
-                Ok::<_, ApiError>((tasks, labels, activity, arrivals))
+                Ok::<_, ApiError>((tasks, labels, activity, arrivals, assignments))
             };
             match loaded.await {
-                Ok((tasks, labels, activity, arrivals)) => {
+                Ok((tasks, labels, activity, arrivals, assignments)) => {
                     state.merge_activity(activity);
                     let ids: Vec<String> = tasks.iter().map(|task| task.data.id.clone()).collect();
                     state.merge_arrivals(&ids, arrivals);
+                    state.merge_assignments(&ids, assignments);
                     replace(state.all_labels, labels);
                     replace(state.all_tasks, tasks);
                     state.revision.update(|revision| *revision += 1);
@@ -1045,12 +1068,13 @@ struct BoardData {
     pins: Vec<Pin>,
     activity: HashMap<String, i64>,
     arrivals: HashMap<String, cues::Arrival>,
+    assignments: HashMap<String, cues::Assignment>,
 }
 
 /// Fetches a project's board, its calls all at once.
 async fn fetch_board(project_id: &str) -> Result<BoardData, ApiError> {
     let arguments = json!({ "project_id": project_id });
-    let (lanes, tasks, labels, modules, pins, activity, arrivals) = futures::try_join!(
+    let (lanes, tasks, labels, modules, pins, activity, arrivals, assignments) = futures::try_join!(
         api::call::<Vec<Lane>>("lanes", arguments.clone()),
         api::call::<Vec<Task>>("tasks", arguments.clone()),
         api::call::<Vec<Label>>("labels", arguments.clone()),
@@ -1058,8 +1082,9 @@ async fn fetch_board(project_id: &str) -> Result<BoardData, ApiError> {
         api::call::<Vec<Pin>>("pins", arguments.clone()),
         api::call::<HashMap<String, i64>>("task_activity", arguments.clone()),
         api::call::<HashMap<String, cues::Arrival>>("task_arrivals", arrivals_arguments(project_id)),
+        api::call::<HashMap<String, cues::Assignment>>("task_assignments", arrivals_arguments(project_id)),
     )?;
-    Ok(BoardData { lanes, tasks, labels, modules, pins, activity, arrivals })
+    Ok(BoardData { lanes, tasks, labels, modules, pins, activity, arrivals, assignments })
 }
 
 /// Now, rounded down to the minute (ms since 1970).
