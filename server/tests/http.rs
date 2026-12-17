@@ -556,3 +556,54 @@ async fn should_let_a_member_link_items_and_see_what_is_blocked() {
     assert_eq!(status, StatusCode::OK, "{link}");
     assert_eq!(blocked["ok"], json!([second["id"]]));
 }
+
+#[tokio::test]
+async fn should_let_a_member_set_snooze_dismiss_and_clear_a_reminder_but_not_fire_them() {
+    let fixture = fixture();
+    let task = todo_task(&fixture.app).await;
+    let set = json!({
+        "task_id": task["id"], "remind_on": "2020-01-31", "person": "Grace", "note": "Renew",
+        "action": "remind", "repeat_months": 0
+    });
+
+    let (status, reminder) = call(&fixture.app, MEMBER_TOKEN, "set_reminder", set).await;
+    let (listed, all) = call(&fixture.app, MEMBER_TOKEN, "reminders", json!({})).await;
+    let (forbidden, _) =
+        call(&fixture.app, MEMBER_TOKEN, "fire_reminders", json!({ "today": "2020-03-01", "dry_run": false })).await;
+    let (admin, fired) =
+        call(&fixture.app, ADMIN_TOKEN, "fire_reminders", json!({ "today": "2020-03-01", "dry_run": false })).await;
+    let (snoozed, _) =
+        call(&fixture.app, MEMBER_TOKEN, "snooze_reminder", json!({ "task_id": task["id"], "until": "2020-03-08" }))
+            .await;
+    let (fired_again, _) =
+        call(&fixture.app, ADMIN_TOKEN, "fire_reminders", json!({ "today": "2020-03-08", "dry_run": false })).await;
+    let (dismissed, _) = call(&fixture.app, MEMBER_TOKEN, "dismiss_reminder", json!({ "task_id": task["id"] })).await;
+    let (cleared, _) = call(&fixture.app, MEMBER_TOKEN, "clear_reminder", json!({ "task_id": task["id"] })).await;
+
+    assert_eq!(status, StatusCode::OK, "{reminder}");
+    assert_eq!((listed, all["ok"].as_array().unwrap().len()), (StatusCode::OK, 1));
+    assert_eq!(forbidden, StatusCode::FORBIDDEN);
+    assert_eq!((admin, fired["ok"].as_array().unwrap().len()), (StatusCode::OK, 1));
+    assert_eq!([snoozed, fired_again, dismissed, cleared], [StatusCode::OK; 4]);
+}
+
+#[tokio::test]
+async fn should_refuse_a_reminder_for_someone_who_is_not_on_the_team() {
+    let fixture = fixture();
+    let task = todo_task(&fixture.app).await;
+    let reminder = |person: Value, remind_on: &str| {
+        json!({
+            "task_id": task["id"], "remind_on": remind_on, "person": person, "note": "",
+            "action": "remind", "repeat_months": 0
+        })
+    };
+
+    let (status, answer) = call(&fixture.app, MEMBER_TOKEN, "set_reminder", reminder(json!("Bob"), "2027-12-01")).await;
+    let (empty, _) = call(&fixture.app, MEMBER_TOKEN, "set_reminder", reminder(json!(""), "2027-12-01")).await;
+    let (bad_date, _) = call(&fixture.app, MEMBER_TOKEN, "set_reminder", reminder(json!("Ada"), "2020-02-30")).await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(answer["error"]["kind"], "invalid_input");
+    assert!(answer["error"]["message"].as_str().unwrap().contains("Ada, Grace"), "{answer}");
+    assert_eq!((empty, bad_date), (StatusCode::UNPROCESSABLE_ENTITY, StatusCode::UNPROCESSABLE_ENTITY));
+}

@@ -61,6 +61,8 @@ A third rule applies to everyone: an item can be assigned only to someone on the
 
 ### Work items
 
+Members can set, clear, dismiss and snooze reminders. In the Basics view the panel shows a reminder as read-only text, but Home shows fired reminders, with Dismiss and Snooze, to everyone.
+
 | Action | Member | Admin |
 |---|:-:|:-:|
 | Create a work item (**New Work Item**, lane **+**, **+ Add item**) | Yes | Yes |
@@ -76,6 +78,8 @@ A third rule applies to everyone: an item can be assigned only to someone on the
 | Tick checklist boxes in notes; **Create Linked Item** (card menu, palette) | Yes | Yes |
 | Add and remove [links](05-work-items.md#links) between items and to evidence | Yes | Yes |
 | **Undo** a change from History | Yes | Yes |
+| Set, clear, dismiss and snooze [reminders](05-work-items.md#reminders) | Yes | Yes |
+| Fire due reminders (`fire_reminders`; the server does this itself every 15 minutes) | No | Yes, through the server only |
 | **Move to Project** a work item (card menu, palette) | No | Yes |
 
 ### Project setup

@@ -12,6 +12,7 @@ use crate::level::Feature;
 use crate::links::{self, Link, Relation};
 use crate::markdown;
 use crate::model::{Change, Edit, Kind, Priority, Task};
+use crate::reminders::{self, Action};
 use crate::time;
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -268,6 +269,7 @@ fn Details(task: Memo<Option<Task>>, notes: NotesEditor) -> impl IntoView {
             </div>
             </Show>
             <Links task=task />
+            <Reminder task=task />
             <section class="notes">
                 <header>
                     <h3>"Notes"</h3>
@@ -398,6 +400,172 @@ fn History(task: Memo<Option<Task>>) -> impl IntoView {
                 }
             }}
         </ol>
+    }
+}
+
+/// The item's reminder: set, change or clear it where the level shows Reminders; elsewhere it reads as
+/// one line, and only when there is one.
+#[component]
+fn Reminder(task: Memo<Option<Task>>) -> impl IntoView {
+    let state = expect_context::<State>();
+    let task_id = move || task.with(|task| task.as_ref().map(|task| task.data.id.clone()));
+    let existing = Memo::new(move |_| {
+        let id = task_id()?;
+        state.reminders.with(|reminders| reminders::for_task(reminders, &id).cloned())
+    });
+    let has = Memo::new(move |_| existing.with(Option::is_some));
+    let date = RwSignal::new(String::new());
+    let person = RwSignal::new(String::new());
+    let note = RwSignal::new(String::new());
+    let chosen = RwSignal::new(Action::Remind);
+    let repeat = RwSignal::new(0_u32);
+    // The form starts from the item's reminder, and follows it when it changes.
+    Effect::new(move |_| match existing.get() {
+        Some(reminder) => {
+            date.set(reminder.remind_on);
+            person.set(reminder.person);
+            note.set(reminder.note);
+            chosen.set(reminder.action);
+            repeat.set(reminder.repeat_months);
+        }
+        None => {
+            date.set(String::new());
+            person.set(state.my_name());
+            note.set(String::new());
+            chosen.set(Action::Remind);
+            repeat.set(0);
+        }
+    });
+    let save_reminder = move || {
+        let Some(id) = task_id() else { return };
+        let remind_on = date.get_untracked();
+        if remind_on.is_empty() {
+            state.notify("Pick a date for the reminder.".to_string());
+            return;
+        }
+        let arguments = json!({
+            "task_id": id,
+            "remind_on": remind_on,
+            "person": person.get_untracked(),
+            "note": note.get_untracked(),
+            "action": reminders::action_word(chosen.get_untracked()),
+            "repeat_months": repeat.get_untracked(),
+        });
+        state.change("set_reminder", arguments, |_| {});
+    };
+    let form = move || {
+        let people = {
+            let mut names: Vec<String> = state.team.get().into_iter().map(|teammate| teammate.name).collect();
+            let current = existing.with_untracked(|reminder| reminder.as_ref().map(|reminder| reminder.person.clone()));
+            if let Some(current) = current.filter(|name| !names.contains(name)) {
+                names.push(current);
+            }
+            names
+        };
+        let mut repeats: Vec<(String, u32)> =
+            reminders::REPEATS.iter().map(|(label, months)| ((*label).to_string(), *months)).collect();
+        let odd = repeat.get_untracked();
+        if repeats.iter().all(|(_, months)| *months != odd) {
+            repeats.push((reminders::repeat_label(odd), odd));
+        }
+        view! {
+            <form class="reminder-form" on:submit=move |event| { event.prevent_default(); save_reminder(); }>
+                <div class="reminder-picks" role="group" aria-label="Quick dates">
+                    {reminders::QUICK_PICKS.into_iter().map(|(label, months)| view! {
+                        <button type="button" class="button subtle" on:click=move |_| {
+                            if let Some(picked) = reminders::add_months(&today(), months) {
+                                date.set(picked);
+                            }
+                        }>{label}</button>
+                    }).collect_view()}
+                </div>
+                <label class="reminder-field">
+                    <span>"Date"</span>
+                    <input type="date" prop:value=move || date.get() on:input=move |event| date.set(event_target_value(&event)) />
+                </label>
+                <label class="reminder-field">
+                    <span>"For"</span>
+                    <select on:change=move |event| person.set(event_target_value(&event))>
+                        {people.into_iter().map(|name| {
+                            let mine = name.clone();
+                            let value = name.clone();
+                            view! { <option value=value prop:selected=move || person.get() == mine>{name}</option> }
+                        }).collect_view()}
+                    </select>
+                </label>
+                <label class="reminder-field">
+                    <span>"Note"</span>
+                    <input
+                        type="text"
+                        maxlength="200"
+                        prop:value=move || note.get()
+                        on:input=move |event| note.set(event_target_value(&event))
+                    />
+                </label>
+                <div class="reminder-actions" role="radiogroup" aria-label="When it comes">
+                    {Action::ALL.into_iter().map(|choice| view! {
+                        <label class="reminder-action">
+                            <input
+                                type="radio"
+                                name="reminder-action"
+                                prop:checked=move || chosen.get() == choice
+                                on:change=move |_| chosen.set(choice)
+                            />
+                            <span>{reminders::action_label(choice)}</span>
+                        </label>
+                    }).collect_view()}
+                </div>
+                <label class="reminder-field">
+                    <span>"Repeat every"</span>
+                    <select on:change=move |event| repeat.set(event_target_value(&event).parse().unwrap_or(0))>
+                        {repeats.into_iter().map(|(label, months)| view! {
+                            <option value=months.to_string() prop:selected=move || repeat.get() == months>{label}</option>
+                        }).collect_view()}
+                    </select>
+                </label>
+                <div class="reminder-buttons">
+                    <button type="submit" class="button primary">"Save"</button>
+                    <Show when=move || has.get()>
+                        <button type="button" class="button subtle" on:click=move |_| {
+                            if let Some(id) = task_id() {
+                                state.change("clear_reminder", json!({ "task_id": id }), |_| {});
+                            }
+                        }>"Clear"</button>
+                    </Show>
+                </div>
+            </form>
+        }
+    };
+    let came = move || {
+        let reminder =
+            existing.get().filter(|reminder| !reminders::fired(std::slice::from_ref(reminder)).is_empty())?;
+        let at = reminder.last_fired_at?;
+        Some(view! {
+            <p class="reminder-came">{format!("The reminder came on {}.", time::local_date(at, super::timezone_offset(at)))}</p>
+        })
+    };
+    view! {
+        {move || {
+            if state.shows(Feature::Reminders) {
+                view! {
+                    <section class="reminder-section">
+                        <h3>"Reminder"</h3>
+                        {came}
+                        {form()}
+                    </section>
+                }.into_any()
+            } else if has.get() {
+                view! {
+                    <section class="reminder-section">
+                        <h3>"Reminder"</h3>
+                        <p class="reminder-summary">{move || existing.get().map(|reminder| reminders::summary(&reminder))}</p>
+                        {came}
+                    </section>
+                }.into_any()
+            } else {
+                ().into_any()
+            }
+        }}
     }
 }
 

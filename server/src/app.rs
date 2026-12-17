@@ -235,6 +235,15 @@ impl Server {
         lead.chain(members).try_for_each(|name| self.check_on_team(name))
     }
 
+    /// A reminder is for someone on the team: a name that is missing, empty or not on it is refused.
+    fn check_reminder_person(&self, arguments: &Value) -> Result<(), Response> {
+        let person = arguments.get("person").and_then(Value::as_str).unwrap_or("").trim();
+        if person.is_empty() {
+            return Err(error(StatusCode::UNPROCESSABLE_ENTITY, "invalid_input", "Choose who the reminder is for."));
+        }
+        self.check_on_team(person)
+    }
+
     fn check_on_team(&self, name: &str) -> Result<(), Response> {
         let name = name.trim();
         let roster = self.roster();
@@ -376,6 +385,7 @@ async fn call(
     let checked = match method.as_str() {
         "set_task_assignee" => server.check_assignee(&arguments),
         "set_project_people" => server.check_project_people(&arguments),
+        "set_reminder" => server.check_reminder_person(&arguments),
         "revert_change" => server.check_revert(&member.store, &arguments),
         _ => Ok(()),
     };

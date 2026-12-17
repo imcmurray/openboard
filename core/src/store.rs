@@ -7,10 +7,11 @@ use crate::checklist;
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, ItemLink, Lane, LinkKind, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project,
-    ProjectPerson, ProjectRole, TaskArrival, TaskAssignment, TaskChange, TaskItem, TaskKind, TaskLabel, TaskStatus,
-    normalize_agent, normalize_assignee, normalize_claim_key, normalized_key, normalized_theme_colors, required_text,
-    suggested_key, validate_cycle_dates, validate_date,
+    AgentSession, Cycle, FiredReminder, ItemLink, Lane, LinkKind, MAX_REMINDER_NOTE, MAX_REPEAT_MONTHS, Module,
+    NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, ProjectPerson, ProjectRole, REMINDER_ACTOR,
+    ReminderAction, TaskArrival, TaskAssignment, TaskChange, TaskItem, TaskKind, TaskLabel, TaskReminder, TaskStatus,
+    add_months, normalize_agent, normalize_assignee, normalize_claim_key, normalized_key, normalized_theme_colors,
+    reminder_summary, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
 use crate::transfer::{self, ImportMode, ImportSummary};
@@ -382,41 +383,7 @@ impl ProjectStore {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
         let lane = db::lane(&transaction, &lane_id)?;
-        let mut order = db::task_ids_in_lane(&transaction, &lane.id)?;
-        let task = TaskItem {
-            id: db::new_id(),
-            number: db::take_task_number(&transaction, &lane.project_id)?,
-            project_id: lane.project_id,
-            lane_id: lane.id,
-            title,
-            notes: String::new(),
-            status: TaskStatus::Todo,
-            priority: Priority::NoPriority,
-            due_date: None,
-            sort_order: 0,
-            created_at: db::now_millis(),
-            completed_at: None,
-            commit_id: None,
-            commit_date: None,
-            label_ids: Vec::new(),
-            kind: TaskKind::Task,
-            cycle_id: None,
-            module_id: None,
-            archived_at: None,
-            agent: String::new(),
-            agent_session: AgentSession::None,
-            agent_claim: String::new(),
-            assignee: String::new(),
-        }
-        .with_status(lane.status);
-        if at_top {
-            order.insert(0, task.id.clone());
-        } else {
-            order.push(task.id.clone());
-        }
-        db::upsert_task(&transaction, &task)?;
-        db::set_task_order(&transaction, &order)?;
-        record(&transaction, &task.id, "created", "", &lane.name, &self.current_actor())?;
+        let task = insert_task_in_lane(&transaction, &lane, title, at_top, &self.current_actor(), |task| task)?;
         let created = db::task(&transaction, &task.id)?;
         transaction.commit()?;
         Ok(created)
@@ -590,11 +557,216 @@ impl ProjectStore {
     }
 
     pub fn delete_task(&self, id: String) -> Result<(), CoreError> {
-        let deleted = self.connection().execute("DELETE FROM task WHERE id = ?1", [&id])?;
-        if deleted == 0 {
-            return Err(CoreError::not_found(&id));
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let task = db::task(&transaction, &id)?;
+        if let Some(reminder) = db::reminder_for_task(&transaction, &id)? {
+            if reminder.last_fired_at.is_none() {
+                db::delete_reminder(&transaction, &reminder.id)?;
+            } else {
+                // It stays on Home with what the item was called, and never fires again.
+                let kept = TaskReminder {
+                    task_key: task_key(&transaction, &task),
+                    title: task.title.clone(),
+                    fired_at: reminder.fired_at.or(reminder.last_fired_at),
+                    ..reminder
+                };
+                db::upsert_reminder(&transaction, &kept)?;
+            }
         }
+        transaction.execute("DELETE FROM task WHERE id = ?1", [&id])?;
+        transaction.commit()?;
         Ok(())
+    }
+
+    /// Sets the item's reminder (one per item), replacing the one it has. It fires on `remind_on`.
+    pub fn set_reminder(
+        &self,
+        task_id: String,
+        remind_on: String,
+        person: String,
+        note: String,
+        action: ReminderAction,
+        repeat_months: u32,
+    ) -> Result<TaskReminder, CoreError> {
+        validate_date(&remind_on)?;
+        let person = normalize_assignee(&person)?;
+        if person.is_empty() {
+            return Err(CoreError::invalid("Choose who the reminder is for."));
+        }
+        let note = note.trim().to_string();
+        if note.chars().any(char::is_control) {
+            return Err(CoreError::invalid("A reminder's note is one line."));
+        }
+        if note.chars().count() > MAX_REMINDER_NOTE {
+            return Err(CoreError::invalid(format!("A reminder's note is at most {MAX_REMINDER_NOTE} characters.")));
+        }
+        if repeat_months > MAX_REPEAT_MONTHS {
+            return Err(CoreError::invalid(format!("A reminder repeats every 1 to {MAX_REPEAT_MONTHS} months.")));
+        }
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let task = db::task(&transaction, &task_id)?;
+        let actor = self.current_actor();
+        let existing = db::reminder_for_task(&transaction, &task_id)?;
+        let reminder = TaskReminder {
+            id: existing.as_ref().map_or_else(db::new_id, |existing| existing.id.clone()),
+            task_id: Some(task_id.clone()),
+            task_key: task_key(&transaction, &task),
+            title: task.title.clone(),
+            remind_on,
+            person,
+            note,
+            action,
+            repeat_months,
+            fired_at: None,
+            dismissed_at: None,
+            dismissed_by: String::new(),
+            last_error: None,
+            created_by: actor.clone(),
+            created_at: existing.as_ref().map_or_else(db::now_millis, |existing| existing.created_at),
+            last_fired_at: None,
+            last_fired_on: None,
+            snoozed_from: None,
+        };
+        db::upsert_reminder(&transaction, &reminder)?;
+        let before = existing.as_ref().map(reminder_text).unwrap_or_default();
+        let after = reminder_text(&reminder);
+        if before != after {
+            record(&transaction, &task_id, "reminder", &before, &after, &actor)?;
+        }
+        transaction.commit()?;
+        Ok(reminder)
+    }
+
+    /// Removes the item's reminder. An item with none is left as it is.
+    pub fn clear_reminder(&self, task_id: String) -> Result<(), CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        db::task(&transaction, &task_id)?;
+        if let Some(reminder) = db::reminder_for_task(&transaction, &task_id)? {
+            db::delete_reminder(&transaction, &reminder.id)?;
+            record(&transaction, &task_id, "reminder", &reminder_text(&reminder), "", &self.current_actor())?;
+        }
+        transaction.commit()?;
+        Ok(())
+    }
+
+    /// Every reminder, the newest date last.
+    pub fn reminders(&self) -> Result<Vec<TaskReminder>, CoreError> {
+        db::reminders(&self.connection())
+    }
+
+    /// Fires every reminder due on `today` (a `YYYY-MM-DD` date): each in its own transaction, as the
+    /// actor `Reminder`. A reminder fires at most once per `today`. `dry_run` only lists them.
+    pub fn fire_reminders(&self, today: String, dry_run: bool) -> Result<Vec<FiredReminder>, CoreError> {
+        validate_date(&today)?;
+        let mut connection = self.connection();
+        let ids = db::due_reminder_ids(&connection, &today)?;
+        let mut fired = Vec::new();
+        for id in ids {
+            if dry_run {
+                if let Some(reminder) = db::reminder_by_id(&connection, &id)? {
+                    fired.push(FiredReminder {
+                        task_id: reminder.task_id.clone(),
+                        task_key: reminder.task_key.clone(),
+                        action: effective_action(&reminder),
+                        new_task_id: None,
+                        error: None,
+                    });
+                }
+                continue;
+            }
+            let transaction = connection.transaction()?;
+            let Some(reminder) = db::reminder_by_id(&transaction, &id)? else { continue };
+            if !is_due(&reminder, &today) {
+                continue;
+            }
+            let action = effective_action(&reminder);
+            let task_key_before = reminder.task_key.clone();
+            match fire_one(&transaction, &reminder, &today) {
+                Ok(new_task_id) => {
+                    transaction.commit()?;
+                    fired.push(FiredReminder {
+                        task_id: reminder.task_id,
+                        task_key: task_key_before,
+                        action,
+                        new_task_id,
+                        error: None,
+                    });
+                }
+                Err(error) => {
+                    drop(transaction);
+                    let message = error.to_string();
+                    let transaction = connection.transaction()?;
+                    let Some(reminder) = db::reminder_by_id(&transaction, &id)? else { continue };
+                    if !is_due(&reminder, &today) {
+                        continue;
+                    }
+                    let state = fired_state(&transaction, &reminder, &today, Some(message.clone()), None)?;
+                    db::upsert_reminder(&transaction, &state)?;
+                    transaction.commit()?;
+                    fired.push(FiredReminder {
+                        task_id: reminder.task_id,
+                        task_key: task_key_before,
+                        action,
+                        new_task_id: None,
+                        error: Some(message),
+                    });
+                }
+            }
+        }
+        Ok(fired)
+    }
+
+    /// Dismisses a fired reminder from Home. `task_id` is the item's id, or the reminder's own id
+    /// when its item was deleted.
+    pub fn dismiss_reminder(&self, task_id: String) -> Result<TaskReminder, CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let reminder = find_reminder(&transaction, &task_id)?;
+        if reminder.last_fired_at.is_none() {
+            return Err(CoreError::invalid("This reminder hasn't come yet."));
+        }
+        if reminder.dismissed_at.is_some() {
+            return Ok(reminder);
+        }
+        let actor = self.current_actor();
+        let dismissed = TaskReminder { dismissed_at: Some(db::now_millis()), dismissed_by: actor.clone(), ..reminder };
+        db::upsert_reminder(&transaction, &dismissed)?;
+        if let Some(item) = &dismissed.task_id {
+            record(&transaction, item, "reminder dismissed", "", "", &actor)?;
+        }
+        transaction.commit()?;
+        Ok(dismissed)
+    }
+
+    /// Moves a fired reminder to `until`, when it fires again as a plain reminder. `task_id` is the
+    /// item's id, or the reminder's own id when its item was deleted.
+    pub fn snooze_reminder(&self, task_id: String, until: String) -> Result<TaskReminder, CoreError> {
+        validate_date(&until)?;
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let reminder = find_reminder(&transaction, &task_id)?;
+        let Some(came_on) = reminder.last_fired_on.clone().filter(|_| reminder.last_fired_at.is_some()) else {
+            return Err(CoreError::invalid("This reminder hasn't come yet."));
+        };
+        if until <= came_on {
+            return Err(CoreError::invalid("Snooze to a later date."));
+        }
+        let snoozed = TaskReminder {
+            snoozed_from: reminder.snoozed_from.clone().or_else(|| Some(reminder.remind_on.clone())),
+            remind_on: until.clone(),
+            fired_at: None,
+            last_error: None,
+            ..reminder
+        };
+        db::upsert_reminder(&transaction, &snoozed)?;
+        if let Some(item) = &snoozed.task_id {
+            record(&transaction, item, "reminder snoozed", "", &until, &self.current_actor())?;
+        }
+        transaction.commit()?;
+        Ok(snoozed)
     }
 
     /// The project's pins, in sidebar order.
@@ -1022,38 +1194,9 @@ impl ProjectStore {
                 let target_id = target_item
                     .filter(|id| !id.trim().is_empty())
                     .ok_or_else(|| CoreError::invalid("Choose the work item to link to."))?;
-                if target_id == source_item {
-                    return Err(CoreError::invalid("A work item can't link to itself."));
-                }
-                let target = db::task(&transaction, &target_id)?;
-                if db::item_link_exists(&transaction, &source_item, kind, Some(&target_id), None)? {
-                    return Err(CoreError::invalid("Those items are linked that way already."));
-                }
-                if kind == LinkKind::Blocks && creates_blocks_cycle(&transaction, &source_item, &target_id)? {
-                    return Err(CoreError::invalid(format!(
-                        "{} already waits on {}, so it can't block it.",
-                        task_key(&transaction, &source),
-                        task_key(&transaction, &target)
-                    )));
-                }
-                let (forward, back) = link_words(kind);
-                record(
-                    &transaction,
-                    &source.id,
-                    "links",
-                    "",
-                    &format!("{forward} {}", task_key(&transaction, &target)),
-                    &actor,
-                )?;
-                record(
-                    &transaction,
-                    &target.id,
-                    "links",
-                    "",
-                    &format!("{back} {}", task_key(&transaction, &source)),
-                    &actor,
-                )?;
-                (Some(target_id), None)
+                let link = link_items(&transaction, &source, kind, &target_id, &actor)?;
+                transaction.commit()?;
+                return Ok(link);
             }
             LinkKind::Evidence => {
                 if target_item.as_deref().is_some_and(|id| !id.trim().is_empty()) {
@@ -1296,6 +1439,241 @@ fn task_key(connection: &Connection, task: &TaskItem) -> String {
     db::project(connection, &task.project_id)
         .map(|project| format!("{}-{}", project.key, task.number))
         .unwrap_or_else(|_| task.title.clone())
+}
+
+/// Links `source` to the work item `target_id` (`blocks` or `relates`) and records it in both items'
+/// History: the checks and the insert behind `create_item_link`.
+fn link_items(
+    connection: &Connection,
+    source: &TaskItem,
+    kind: LinkKind,
+    target_id: &str,
+    actor: &str,
+) -> Result<ItemLink, CoreError> {
+    if target_id == source.id {
+        return Err(CoreError::invalid("A work item can't link to itself."));
+    }
+    let target = db::task(connection, target_id)?;
+    if db::item_link_exists(connection, &source.id, kind, Some(target_id), None)? {
+        return Err(CoreError::invalid("Those items are linked that way already."));
+    }
+    if kind == LinkKind::Blocks && creates_blocks_cycle(connection, &source.id, target_id)? {
+        return Err(CoreError::invalid(format!(
+            "{} already waits on {}, so it can't block it.",
+            task_key(connection, source),
+            task_key(connection, &target)
+        )));
+    }
+    let (forward, back) = link_words(kind);
+    record(connection, &source.id, "links", "", &format!("{forward} {}", task_key(connection, &target)), actor)?;
+    record(connection, &target.id, "links", "", &format!("{back} {}", task_key(connection, source)), actor)?;
+    let link = ItemLink {
+        id: db::new_id(),
+        source_item: source.id.clone(),
+        kind,
+        target_item: Some(target_id.to_string()),
+        target_ref: None,
+        created_at: db::now_millis(),
+    };
+    db::upsert_item_link(connection, &link)?;
+    Ok(link)
+}
+
+/// Adds a new task to the top or the bottom of `lane` with the project's next number, and records it.
+/// `fill` can set more fields on the new task before it is first saved.
+fn insert_task_in_lane(
+    connection: &Connection,
+    lane: &Lane,
+    title: String,
+    at_top: bool,
+    actor: &str,
+    fill: impl FnOnce(TaskItem) -> TaskItem,
+) -> Result<TaskItem, CoreError> {
+    let mut order = db::task_ids_in_lane(connection, &lane.id)?;
+    let task = TaskItem {
+        id: db::new_id(),
+        number: db::take_task_number(connection, &lane.project_id)?,
+        project_id: lane.project_id.clone(),
+        lane_id: lane.id.clone(),
+        title,
+        notes: String::new(),
+        status: TaskStatus::Todo,
+        priority: Priority::NoPriority,
+        due_date: None,
+        sort_order: 0,
+        created_at: db::now_millis(),
+        completed_at: None,
+        commit_id: None,
+        commit_date: None,
+        label_ids: Vec::new(),
+        kind: TaskKind::Task,
+        cycle_id: None,
+        module_id: None,
+        archived_at: None,
+        agent: String::new(),
+        agent_session: AgentSession::None,
+        agent_claim: String::new(),
+        assignee: String::new(),
+    }
+    .with_status(lane.status);
+    let task = fill(task);
+    if at_top {
+        order.insert(0, task.id.clone());
+    } else {
+        order.push(task.id.clone());
+    }
+    db::upsert_task(connection, &task)?;
+    db::set_task_order(connection, &order)?;
+    record(connection, &task.id, "created", "", &lane.name, actor)?;
+    Ok(task)
+}
+
+/// The reminder as History reads it.
+fn reminder_text(reminder: &TaskReminder) -> String {
+    reminder_summary(&reminder.remind_on, &reminder.person, &reminder.note, reminder.action, reminder.repeat_months)
+}
+
+/// The reminder for an item's id, else the one with that id (for an item that was deleted).
+fn find_reminder(connection: &Connection, key: &str) -> Result<TaskReminder, CoreError> {
+    match db::reminder_for_task(connection, key)? {
+        Some(reminder) => Ok(reminder),
+        None => db::reminder_by_id(connection, key)?.ok_or_else(|| CoreError::not_found(key)),
+    }
+}
+
+fn is_due(reminder: &TaskReminder, today: &str) -> bool {
+    reminder.remind_on.as_str() <= today
+        && reminder.fired_at.is_none()
+        && reminder.last_fired_on.as_deref().is_none_or(|on| on < today)
+}
+
+/// A snoozed reminder only reminds again, whatever it was set to do.
+fn effective_action(reminder: &TaskReminder) -> ReminderAction {
+    if reminder.snoozed_from.is_some() { ReminderAction::Remind } else { reminder.action }
+}
+
+/// Runs one due reminder's action inside `connection`'s transaction and saves its new state. Returns
+/// the id of the item a copy created. An error here means the caller rolls back and records it.
+fn fire_one(connection: &Connection, reminder: &TaskReminder, today: &str) -> Result<Option<String>, CoreError> {
+    let actor = REMINDER_ACTOR;
+    let summary = reminder_text(reminder);
+    let task = reminder.task_id.as_deref().map(|id| db::task(connection, id)).transpose()?;
+    let mut created: Option<TaskItem> = None;
+    match (effective_action(reminder), &task) {
+        (ReminderAction::Remind, Some(task)) => {
+            record(connection, &task.id, "reminder fired", "", &summary, actor)?;
+        }
+        (ReminderAction::Remind, None) => {}
+        (_, None) => return Err(CoreError::invalid("The item was deleted.")),
+        (ReminderAction::Reopen, Some(task)) => {
+            let mut task = task.clone();
+            if task.archived_at.is_some() {
+                task = TaskItem { archived_at: None, ..task };
+                db::upsert_task(connection, &task)?;
+                record(connection, &task.id, "restored", "", "", actor)?;
+            }
+            let name = task_name(connection, &task);
+            let result = if task.status == TaskStatus::Done {
+                let lane = db::first_lane_with_status(connection, &task.project_id, TaskStatus::Todo)?
+                    .ok_or_else(|| CoreError::invalid("This project has no To Do lane."))?;
+                move_task(connection, &task.id, &lane.id, 0, actor)?;
+                format!("Brought back to {}", lane.name)
+            } else {
+                let lane = db::lane(connection, &task.lane_id)?;
+                format!("{name} is open; it stays in {}", lane.name)
+            };
+            record(connection, &task.id, "reminder fired", "", &result, actor)?;
+        }
+        (ReminderAction::Copy, Some(task)) => {
+            let lane = db::first_lane_with_status(connection, &task.project_id, TaskStatus::Todo)?
+                .ok_or_else(|| CoreError::invalid("This project has no To Do lane."))?;
+            let copy = insert_task_in_lane(connection, &lane, task.title.clone(), true, actor, |copy| TaskItem {
+                notes: unticked(&task.notes),
+                kind: task.kind,
+                priority: task.priority,
+                module_id: task.module_id.clone(),
+                assignee: task.assignee.clone(),
+                ..copy
+            })?;
+            db::set_task_labels(connection, &copy.id, &task.label_ids)?;
+            let (old_name, new_name) = (task_name(connection, task), task_name(connection, &copy));
+            record(connection, &copy.id, "reminder fired", "", &format!("Created from {old_name}"), actor)?;
+            record(connection, &task.id, "reminder fired", "", &format!("Created {new_name}"), actor)?;
+            link_items(connection, task, LinkKind::Relates, &copy.id, actor)?;
+            created = Some(copy);
+        }
+    }
+    let state = fired_state(connection, reminder, today, None, created.as_ref())?;
+    db::upsert_reminder(connection, &state)?;
+    Ok(created.map(|copy| copy.id))
+}
+
+/// `notes` with every ticked checklist line (`- [x]`, `* [X]`, indented or not) unticked.
+fn unticked(notes: &str) -> String {
+    notes
+        .split('\n')
+        .map(|line| {
+            let body = line.trim_start();
+            let indent = line.len() - body.len();
+            let marker = body.strip_prefix("- ").or_else(|| body.strip_prefix("* "));
+            match marker {
+                Some(rest) if rest.starts_with("[x]") || rest.starts_with("[X]") => {
+                    format!("{}{} [ ]{}", &line[..indent], &body[..1], &rest[3..])
+                }
+                _ => line.to_string(),
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// The reminder as it stands right after firing on `today`: `error` is what went wrong (nothing moved),
+/// `created` the item a successful copy made.
+fn fired_state(
+    connection: &Connection,
+    reminder: &TaskReminder,
+    today: &str,
+    error: Option<String>,
+    created: Option<&TaskItem>,
+) -> Result<TaskReminder, CoreError> {
+    let now = db::now_millis();
+    let mut state = TaskReminder {
+        last_fired_at: Some(now),
+        last_fired_on: Some(today.to_string()),
+        dismissed_at: None,
+        dismissed_by: String::new(),
+        snoozed_from: None,
+        last_error: error,
+        ..reminder.clone()
+    };
+    let item = reminder.task_id.as_deref().and_then(|id| db::task(connection, id).ok());
+    let deleted = item.is_none();
+    if reminder.repeat_months == 0 || deleted {
+        state.fired_at = Some(now);
+    } else {
+        let next = match reminder.snoozed_from.as_deref() {
+            Some(from) if from > today => Some(from.to_string()),
+            Some(from) => add_months(from, reminder.repeat_months),
+            None => add_months(&reminder.remind_on, reminder.repeat_months),
+        };
+        match next {
+            Some(next) => state.remind_on = next,
+            None => state.fired_at = Some(now),
+        }
+    }
+    // A repeating copy hands the reminder on to the new item.
+    let shown = match (created, reminder.repeat_months > 0) {
+        (Some(copy), true) => {
+            state.task_id = Some(copy.id.clone());
+            Some(copy.clone())
+        }
+        _ => item,
+    };
+    if let Some(shown) = shown {
+        state.task_key = task_key(connection, &shown);
+        state.title = shown.title.clone();
+    }
+    Ok(state)
 }
 
 /// How History reads a link from each side: `blocks WEB-3` on one item, `blocked by WEB-1` on the other.
@@ -3309,5 +3687,254 @@ mod tests {
         assert!(store.set_checklist_item(task.id.clone(), 1, "- [ ] Restore".into(), true).is_err());
         store.archive_task(task.id.clone()).unwrap();
         assert!(store.set_checklist_item(task.id, 1, "- [ ] Backup".into(), true).is_err());
+    }
+
+    fn reminder_fixture() -> (Arc<ProjectStore>, Project, TaskItem) {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let task = store.create_task(lane(&store, &project, TaskStatus::Todo).id, "Renew cert".into(), false).unwrap();
+        (store, project, task)
+    }
+
+    fn remind(store: &ProjectStore, task: &TaskItem, on: &str, action: ReminderAction, repeat: u32) -> TaskReminder {
+        store.set_reminder(task.id.clone(), on.into(), "Sam Lee".into(), "Renew".into(), action, repeat).unwrap()
+    }
+
+    #[test]
+    fn sets_replaces_validates_and_clears_a_reminder() {
+        let (store, _, task) = reminder_fixture();
+        let first = store
+            .set_reminder(
+                task.id.clone(),
+                "2027-12-01".into(),
+                " Sam Lee ".into(),
+                "Renew the cert".into(),
+                ReminderAction::Copy,
+                12,
+            )
+            .unwrap();
+        let history = store.task_history(task.id.clone()).unwrap();
+        assert_eq!(history[0].field, "reminder");
+        assert_eq!(history[0].new_value, "2027-12-01 for Sam Lee: Renew the cert (create a new item, every 12 months)");
+        assert_eq!(store.reminders().unwrap(), vec![first.clone()]);
+
+        let second = remind(&store, &task, "2028-01-01", ReminderAction::Remind, 0);
+        assert_eq!((second.id.clone(), store.reminders().unwrap().len()), (first.id, 1));
+
+        let set = |on: &str, person: &str, note: &str, repeat: u32| {
+            store.set_reminder(task.id.clone(), on.into(), person.into(), note.into(), ReminderAction::Remind, repeat)
+        };
+        for result in [
+            set("2020-02-30", "Sam", "", 0),
+            set("2028-01-01", "  ", "", 0),
+            set("2028-01-01", "Sam", "a\nb", 0),
+            set("2028-01-01", "Sam", &"x".repeat(201), 0),
+            set("2028-01-01", "Sam", "", 121),
+        ] {
+            assert!(matches!(result, Err(CoreError::InvalidInput { .. })));
+        }
+        assert_eq!(store.reminders().unwrap(), vec![second]);
+
+        store.clear_reminder(task.id.clone()).unwrap();
+        assert!(store.reminders().unwrap().is_empty());
+        assert_eq!(store.task_history(task.id.clone()).unwrap()[0].new_value, "");
+        store.clear_reminder(task.id).unwrap();
+    }
+
+    #[test]
+    fn reopen_brings_back_a_done_item_and_leaves_an_open_one() {
+        let (store, project, task) = reminder_fixture();
+        let done = store.create_task(lane(&store, &project, TaskStatus::Done).id, "Old".into(), false).unwrap();
+        store.archive_task(done.id.clone()).unwrap();
+        remind(&store, &done, "2020-01-01", ReminderAction::Reopen, 0);
+        remind(&store, &task, "2020-01-01", ReminderAction::Reopen, 0);
+
+        let fired = store.fire_reminders("2020-03-01".into(), false).unwrap();
+
+        assert_eq!(fired.len(), 2);
+        let back = store.tasks(project.id.clone()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let in_todo: Vec<&str> = back.iter().filter(|t| t.lane_id == todo.id).map(|t| t.title.as_str()).collect();
+        assert_eq!(in_todo, ["Old", "Renew cert"]);
+        let notes: Vec<String> = store.task_history(task.id).unwrap().into_iter().map(|c| c.new_value).collect();
+        assert!(notes.iter().any(|note| note == "WEB-1 is open; it stays in To Do"), "{notes:?}");
+        let restored = store.task_history(done.id).unwrap().into_iter().find(|c| c.field == "restored").unwrap();
+        assert_eq!(restored.actor, "Reminder");
+    }
+
+    #[test]
+    fn copy_makes_a_linked_item_and_a_repeat_moves_the_reminder_to_it() {
+        let (store, project, task) = reminder_fixture();
+        let label = store.create_label(project.id.clone(), "Ops".into(), "red".into()).unwrap();
+        store.set_task_labels(task.id.clone(), vec![label.id.clone()]).unwrap();
+        let task = store.get_task_for_test(&task.id);
+        store.update_task(TaskItem { notes: "- [x] Ask\n  * [X] More".into(), ..task.clone() }).unwrap();
+        remind(&store, &task, "2020-01-31", ReminderAction::Copy, 1);
+
+        let fired = store.fire_reminders("2020-03-01".into(), false).unwrap();
+
+        let new_id = fired[0].new_task_id.clone().unwrap();
+        let copy = store.get_task_for_test(&new_id);
+        assert_eq!((copy.title.as_str(), copy.notes.as_str()), ("Renew cert", "- [ ] Ask\n  * [ ] More"));
+        assert_eq!(copy.label_ids, vec![label.id]);
+        assert_eq!(store.item_links(task.id.clone()).unwrap().len(), 1);
+        let reminder = store.reminders().unwrap().remove(0);
+        assert_eq!(reminder.task_id.as_deref(), Some(new_id.as_str()));
+        assert_eq!((reminder.remind_on.as_str(), reminder.fired_at), ("2020-02-29", None));
+        assert!(reminder.last_fired_at.is_some());
+        assert!(store.fire_reminders("2020-03-01".into(), false).unwrap().is_empty());
+        assert_eq!(store.tasks(project.id).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn a_new_reminder_after_a_firing_starts_clean_with_the_same_id() {
+        let (store, _, task) = reminder_fixture();
+        let first = remind(&store, &task, "2020-01-01", ReminderAction::Remind, 0);
+        store.fire_reminders("2020-03-01".into(), false).unwrap();
+        store.dismiss_reminder(task.id.clone()).unwrap();
+
+        let again = remind(&store, &task, "2030-01-01", ReminderAction::Remind, 0);
+
+        assert_eq!(again.id, first.id);
+        assert_eq!((again.fired_at, again.dismissed_at, again.last_fired_at), (None, None, None));
+        assert_eq!((again.last_error, again.dismissed_by.as_str()), (None, ""));
+        assert_eq!(store.reminders().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn reopen_puts_a_done_item_first_in_to_do_with_its_ticks_and_writes_as_reminder() {
+        let (store, project, task) = reminder_fixture();
+        let done = store.create_task(lane(&store, &project, TaskStatus::Done).id, "Old".into(), false).unwrap();
+        store.update_task(TaskItem { notes: "- [x] Ask".into(), ..done.clone() }).unwrap();
+        remind(&store, &done, "2020-01-01", ReminderAction::Reopen, 0);
+        store.set_actor("Sam");
+
+        store.fire_reminders("2020-03-01".into(), false).unwrap();
+
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let moved = store.get_task_for_test(&done.id);
+        assert_eq!(moved.status, TaskStatus::Todo);
+        assert_eq!(moved.lane_id, todo.id);
+        assert_eq!(moved.notes, "- [x] Ask");
+        assert_eq!(titles_in(&store, &todo), ["Old", "Renew cert"]);
+        assert_eq!(store.get_task_for_test(&task.id).lane_id, todo.id);
+        let history = store.task_history(done.id).unwrap();
+        for field in ["status", "reminder fired"] {
+            let entry = history.iter().find(|change| change.field == field).unwrap();
+            assert_eq!(entry.actor, "Reminder", "{field}");
+        }
+    }
+
+    #[test]
+    fn copy_keeps_the_details_drops_the_due_date_and_writes_as_reminder() {
+        let (store, project, task) = reminder_fixture();
+        let module = store.create_module(project.id.clone(), "Launch".into(), "".into()).unwrap();
+        let source = store.get_task_for_test(&task.id);
+        let due = Some("2026-12-01".to_string());
+        let edited = TaskItem {
+            module_id: Some(module.id.clone()),
+            priority: Priority::High,
+            kind: TaskKind::Bug,
+            due_date: due,
+            ..source
+        };
+        store.update_task(edited).unwrap();
+        store.set_task_assignee(task.id.clone(), "Alex Kim".into()).unwrap();
+        remind(&store, &task, "2020-01-01", ReminderAction::Copy, 0);
+        store.set_actor("Sam");
+
+        let fired = store.fire_reminders("2020-03-01".into(), false).unwrap();
+
+        let new_id = fired[0].new_task_id.clone().unwrap();
+        let copy = store.get_task_for_test(&new_id);
+        assert_eq!((copy.kind, copy.priority, copy.status), (TaskKind::Bug, Priority::High, TaskStatus::Todo));
+        assert_eq!(copy.module_id, Some(module.id));
+        assert_eq!((copy.assignee.as_str(), copy.due_date), ("Alex Kim", None));
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let first = store.tasks(project.id).unwrap().into_iter().find(|t| t.lane_id == todo.id).unwrap();
+        assert_eq!(first.id, new_id);
+        for id in [&task.id, &new_id] {
+            let history = store.task_history(id.clone()).unwrap();
+            assert_eq!(history.iter().filter(|change| change.field == "links").count(), 1);
+            for change in history.iter().filter(|c| c.field == "links" || c.field == "reminder fired") {
+                assert_eq!(change.actor, "Reminder", "{}", change.field);
+            }
+        }
+        let created = store.task_history(new_id).unwrap().into_iter().find(|c| c.field == "created").unwrap();
+        assert_eq!(created.actor, "Reminder");
+    }
+
+    #[test]
+    fn a_failed_firing_is_recorded_and_does_not_stop_the_others() {
+        let (store, _, task) = reminder_fixture();
+        let other = store.create_project("Other".into()).unwrap();
+        let broken = store.create_task(lane(&store, &other, TaskStatus::Todo).id, "Stuck".into(), false).unwrap();
+        let todo = lane(&store, &other, TaskStatus::Todo);
+        store.delete_lane(todo.id, lane(&store, &other, TaskStatus::Backlog).id).unwrap();
+        remind(&store, &broken, "2020-01-01", ReminderAction::Copy, 0);
+        remind(&store, &task, "2020-01-02", ReminderAction::Remind, 0);
+
+        let fired = store.fire_reminders("2020-03-01".into(), false).unwrap();
+
+        assert_eq!(fired[0].error.as_deref(), Some("This project has no To Do lane."));
+        assert!(fired[1].error.is_none());
+        let rows = store.reminders().unwrap();
+        assert!(rows.iter().all(|row| row.last_fired_at.is_some()));
+        assert_eq!(rows[0].last_error.as_deref(), Some("This project has no To Do lane."));
+    }
+
+    #[test]
+    fn dry_runs_change_nothing_and_future_reminders_wait() {
+        let (store, _, task) = reminder_fixture();
+        remind(&store, &task, "2030-01-01", ReminderAction::Remind, 0);
+        let before = store.reminders().unwrap();
+        assert!(store.fire_reminders("2020-03-01".into(), false).unwrap().is_empty());
+        assert_eq!(store.reminders().unwrap(), before);
+        assert_eq!(store.fire_reminders("2030-01-01".into(), true).unwrap().len(), 1);
+        assert_eq!(store.reminders().unwrap(), before);
+        assert!(store.fire_reminders("nope".into(), false).is_err());
+    }
+
+    #[test]
+    fn dismissing_and_snoozing_need_a_firing_and_a_snoozed_copy_only_reminds() {
+        let (store, project, task) = reminder_fixture();
+        remind(&store, &task, "2020-01-01", ReminderAction::Copy, 0);
+        assert!(store.dismiss_reminder(task.id.clone()).is_err());
+        store.fire_reminders("2020-03-01".into(), false).unwrap();
+        assert!(store.snooze_reminder(task.id.clone(), "2020-03-01".into()).is_err());
+        let snoozed = store.snooze_reminder(task.id.clone(), "2020-03-08".into()).unwrap();
+        assert_eq!((snoozed.remind_on.as_str(), snoozed.fired_at), ("2020-03-08", None));
+
+        let fired = store.fire_reminders("2020-03-08".into(), false).unwrap();
+
+        assert_eq!((fired[0].action, fired[0].new_task_id.clone()), (ReminderAction::Remind, None));
+        assert_eq!(store.tasks(project.id).unwrap().len(), 2);
+        store.set_actor("Alex Kim");
+        let dismissed = store.dismiss_reminder(task.id).unwrap();
+        assert_eq!(dismissed.dismissed_by, "Alex Kim");
+    }
+
+    #[test]
+    fn deleting_an_item_keeps_a_fired_reminder_and_drops_one_that_never_fired() {
+        let (store, project, task) = reminder_fixture();
+        let other = store.create_task(lane(&store, &project, TaskStatus::Todo).id, "Other".into(), false).unwrap();
+        remind(&store, &task, "2020-01-01", ReminderAction::Remind, 0);
+        remind(&store, &other, "2030-01-01", ReminderAction::Remind, 0);
+        store.fire_reminders("2020-03-01".into(), false).unwrap();
+
+        store.delete_task(task.id).unwrap();
+        store.delete_task(other.id).unwrap();
+
+        let rows = store.reminders().unwrap();
+        assert_eq!(rows.len(), 1);
+        assert_eq!(rows[0].task_id, None);
+        assert_eq!((rows[0].task_key.as_str(), rows[0].title.as_str()), ("WEB-1", "Renew cert"));
+        assert!(store.dismiss_reminder(rows[0].id.clone()).is_ok());
+    }
+
+    impl ProjectStore {
+        fn get_task_for_test(&self, id: &str) -> TaskItem {
+            db::task(&self.connection(), id).unwrap()
+        }
     }
 }

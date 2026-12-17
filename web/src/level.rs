@@ -58,6 +58,8 @@ pub enum Feature {
     Commands,
     /// Swiping and Alt+Shift+arrows between projects.
     Swipes,
+    /// Setting a reminder on an item (everyone still sees fired reminders on Home).
+    Reminders,
 }
 
 impl Feature {
@@ -89,7 +91,10 @@ pub fn announce(seen: Option<Level>, now: Level) -> bool {
 pub fn lines(level: Level) -> &'static [(&'static str, &'static str)] {
     match level {
         Level::Basics => &[
-            ("Home", "What's overdue, due this week and in progress, and each project's progress."),
+            (
+                "Home",
+                "Reminders that came, what's overdue, due this week and in progress, and each project's progress.",
+            ),
             ("My work", "Everything assigned to you."),
             ("Team", "Everyone's open work, by person. Drag an item to someone to give it to them."),
             ("Boards", "Each project's board. Click an item to change its status, assignee, priority or due date."),
@@ -103,6 +108,7 @@ pub fn lines(level: Level) -> &'static [(&'static str, &'static str)] {
             ("Filters, Mine and List", "Narrow a board, show only your items, or see it as a list."),
             ("History", "Every change to an item, and who made it."),
             ("Linked items and Archived Items", "Create an item linked to another, and find archived ones."),
+            ("Reminders", "Set a reminder on an item, to bring it back or create a new one on a date."),
         ],
     }
 }
@@ -129,6 +135,16 @@ mod tests {
         assert!(everyday.shows(Feature::History) && everyday.shows(Feature::Archived));
         assert!(!everyday.shows(Feature::Shortcuts));
         assert!(power.shows(Feature::Commands) && !power.shows(Feature::Filters));
+    }
+
+    #[test]
+    fn should_show_reminders_from_everyday_whatever_the_power_tools() {
+        let basics = View { level: Level::Basics, power_tools: true };
+        let everyday = View { level: Level::Everyday, power_tools: false };
+
+        assert!(!Feature::Reminders.is_power_tool());
+        assert!(!basics.shows(Feature::Reminders));
+        assert!(everyday.shows(Feature::Reminders));
     }
 
     #[test]

@@ -9,6 +9,8 @@
 //! - `OPENBOARD_LISTEN`: the address to listen on (default `0.0.0.0:8080`).
 //! - `OPENBOARD_BACKUPS`: a folder for nightly `export_json` backups (default unset: no backups).
 //! - `OPENBOARD_BACKUP_KEEP`: how many backups to keep, 1 or more (default `14`).
+//! - `OPENBOARD_TZ_OFFSET_MINUTES`: the server's time zone as minutes east of UTC, -840 to 840, for the
+//!   date reminders fire on (default: read from `TZ` when it is `UTC` or `Etc/GMT±N`, else UTC).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
@@ -16,6 +18,7 @@ use std::process::ExitCode;
 use openboard_server::app::{Server, router};
 use openboard_server::backup;
 use openboard_server::people::People;
+use openboard_server::reminders;
 use openboard_server::team::{Team, new_token};
 
 fn setting(name: &str, default: &str) -> String {
@@ -54,6 +57,9 @@ async fn serve() -> Result<(), String> {
         std::env::var("OPENBOARD_BACKUPS").ok().as_deref(),
         std::env::var("OPENBOARD_BACKUP_KEEP").ok().as_deref(),
     )?;
+    let tz = std::env::var("OPENBOARD_TZ_OFFSET_MINUTES").ok();
+    let zone = std::env::var("TZ").ok();
+    let offset = reminders::offset_minutes(tz.as_deref(), zone.as_deref())?;
 
     let team = Team::load(&team_path).map_err(|error| error.to_string())?;
     let people_path = match std::env::var("OPENBOARD_PEOPLE") {
@@ -70,6 +76,12 @@ async fn serve() -> Result<(), String> {
         // Not awaited: shutting down drops the task.
         backup::spawn(&store, settings)?;
         println!("{line}");
+    }
+    // Not awaited: shutting down drops the task.
+    reminders::spawn(&store, offset)?;
+    println!("Reminders: checked every 15 min (UTC{offset:+} minutes)");
+    if tz.as_deref().is_none_or(|value| value.trim().is_empty()) && reminders::tz_needs_hint(zone.as_deref()) {
+        println!("Reminders use UTC dates; set OPENBOARD_TZ_OFFSET_MINUTES (minutes east of UTC) for your time zone.");
     }
     axum::serve(listener, router(server))
         .with_graceful_shutdown(stopped())

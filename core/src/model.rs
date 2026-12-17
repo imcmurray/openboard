@@ -377,6 +377,148 @@ pub struct ItemLink {
     pub created_at: i64,
 }
 
+/// What a reminder does when its date comes, besides showing on Home.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ReminderAction {
+    Remind,
+    Reopen,
+    Copy,
+}
+
+impl ReminderAction {
+    pub(crate) fn as_str(self) -> &'static str {
+        match self {
+            Self::Remind => "remind",
+            Self::Reopen => "reopen",
+            Self::Copy => "copy",
+        }
+    }
+
+    pub(crate) fn parse(value: &str) -> Option<Self> {
+        match value {
+            "remind" => Some(Self::Remind),
+            "reopen" => Some(Self::Reopen),
+            "copy" => Some(Self::Copy),
+            _ => None,
+        }
+    }
+}
+
+impl ToSql for ReminderAction {
+    fn to_sql(&self) -> rusqlite::Result<ToSqlOutput<'_>> {
+        Ok(self.as_str().into())
+    }
+}
+
+impl FromSql for ReminderAction {
+    fn column_result(value: ValueRef<'_>) -> FromSqlResult<Self> {
+        let text = value.as_str()?;
+        Self::parse(text).ok_or_else(|| FromSqlError::Other(format!("unknown reminder action '{text}'").into()))
+    }
+}
+
+/// One reminder on a work item: on `remind_on` the server fires it, and it shows on Home until
+/// someone dismisses or snoozes it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TaskReminder {
+    pub id: String,
+    /// None once the item is deleted.
+    #[serde(default)]
+    pub task_id: Option<String>,
+    /// Snapshot of the item's key, e.g. "WEB-12".
+    #[serde(default)]
+    pub task_key: String,
+    /// Snapshot of the item's title.
+    #[serde(default)]
+    pub title: String,
+    pub remind_on: String,
+    pub person: String,
+    #[serde(default)]
+    pub note: String,
+    pub action: ReminderAction,
+    /// 0 = no repeat, else 1..=120.
+    #[serde(default)]
+    pub repeat_months: u32,
+    #[serde(default)]
+    pub fired_at: Option<i64>,
+    #[serde(default)]
+    pub dismissed_at: Option<i64>,
+    #[serde(default)]
+    pub dismissed_by: String,
+    #[serde(default)]
+    pub last_error: Option<String>,
+    #[serde(default)]
+    pub created_by: String,
+    pub created_at: i64,
+    #[serde(default)]
+    pub last_fired_at: Option<i64>,
+    #[serde(default)]
+    pub last_fired_on: Option<String>,
+    #[serde(default)]
+    pub snoozed_from: Option<String>,
+}
+
+/// What one firing did, as `fire_reminders` reports it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct FiredReminder {
+    pub task_id: Option<String>,
+    pub task_key: String,
+    pub action: ReminderAction,
+    pub new_task_id: Option<String>,
+    pub error: Option<String>,
+}
+
+/// The actor on every History entry a firing writes.
+pub const REMINDER_ACTOR: &str = "Reminder";
+/// The longest reminder note, in characters.
+pub const MAX_REMINDER_NOTE: usize = 200;
+/// The longest repeat interval, in months.
+pub const MAX_REPEAT_MONTHS: u32 = 120;
+
+/// `date` plus `months` calendar months; a day past the end of the month moves to its last day.
+pub(crate) fn add_months(date: &str, months: u32) -> Option<String> {
+    validate_date(date).ok()?;
+    let year: u32 = date[0..4].parse().ok()?;
+    let month: u32 = date[5..7].parse().ok()?;
+    let day: u32 = date[8..10].parse().ok()?;
+    let index = year.checked_mul(12)?.checked_add(month - 1)?.checked_add(months)?;
+    let (year, month) = (index / 12, index % 12 + 1);
+    if year > 9999 {
+        return None;
+    }
+    let day = day.min(days_in_month(year, month));
+    Some(format!("{year:04}-{month:02}-{day:02}"))
+}
+
+/// The History text for a reminder: `2027-12-01 for Sam Lee: Renew the cert (create a new item, every 12 months)`.
+pub(crate) fn reminder_summary(
+    remind_on: &str,
+    person: &str,
+    note: &str,
+    action: ReminderAction,
+    repeat_months: u32,
+) -> String {
+    let mut text = format!("{remind_on} for {person}");
+    if !note.is_empty() {
+        text.push_str(": ");
+        text.push_str(note);
+    }
+    text.push_str(" (");
+    text.push_str(match action {
+        ReminderAction::Remind => "just remind",
+        ReminderAction::Reopen => "bring the item back",
+        ReminderAction::Copy => "create a new item",
+    });
+    match repeat_months {
+        0 => {}
+        1 => text.push_str(", every month"),
+        n => text.push_str(&format!(", every {n} months")),
+    }
+    text.push(')');
+    text
+}
+
 /// Everything a project starts with, from the New Project form in the sidebar.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct NewProject {
@@ -791,6 +933,32 @@ mod tests {
         for bad in ["", "TOOLONG", "2WEB", "WE-B"] {
             assert!(normalized_key(bad).is_err(), "{bad}");
         }
+    }
+
+    #[test]
+    fn adds_months_with_month_end_clamp() {
+        assert_eq!(add_months("2020-01-31", 1).unwrap(), "2020-02-29");
+        assert_eq!(add_months("2021-01-31", 1).unwrap(), "2021-02-28");
+        assert_eq!(add_months("2020-12-15", 1).unwrap(), "2021-01-15");
+        assert_eq!(add_months("2024-02-29", 12).unwrap(), "2025-02-28");
+        assert_eq!(add_months("2026-12-17", 24).unwrap(), "2028-12-17");
+        assert!(add_months("2020-02-30", 1).is_none());
+    }
+
+    #[test]
+    fn summarizes_reminders() {
+        assert_eq!(
+            reminder_summary("2027-12-01", "Sam Lee", "Renew the cert", ReminderAction::Copy, 12),
+            "2027-12-01 for Sam Lee: Renew the cert (create a new item, every 12 months)"
+        );
+        assert_eq!(
+            reminder_summary("2027-12-01", "Sam Lee", "", ReminderAction::Remind, 1),
+            "2027-12-01 for Sam Lee (just remind, every month)"
+        );
+        assert_eq!(
+            reminder_summary("2027-12-01", "Alex Kim", "", ReminderAction::Reopen, 0),
+            "2027-12-01 for Alex Kim (bring the item back)"
+        );
     }
 
     #[test]

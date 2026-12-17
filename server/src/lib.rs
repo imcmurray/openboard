@@ -8,4 +8,5 @@ pub mod access;
 pub mod app;
 pub mod backup;
 pub mod people;
+pub mod reminders;
 pub mod team;

@@ -163,7 +163,10 @@ fn should_say_nothing_about_backups_when_they_are_off() {
         running.wait_for("OpenBoard is serving ");
         let output = running.all_output();
 
-        assert_eq!(output.len(), 1, "{output:?}");
+        // The reminders line may follow; nothing else may.
+        let others: Vec<_> = output.iter().filter(|(_, line)| !line.starts_with("Reminders")).collect();
+        assert_eq!(others.len(), 1, "{output:?}");
+        assert!(output.iter().all(|(_, line)| !line.to_lowercase().contains("backup")), "{output:?}");
     }
 }
 

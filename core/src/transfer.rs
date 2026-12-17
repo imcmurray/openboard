@@ -6,9 +6,10 @@ use serde::{Deserialize, Serialize};
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, PROJECT_COLORS, Pin, Project,
-    ProjectPerson, ProjectRole, TaskChange, TaskItem, TaskLabel, TaskStatus, normalize_agent, normalize_assignee,
-    normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
+    AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, MAX_REMINDER_NOTE, MAX_REPEAT_MONTHS, Module,
+    PROJECT_COLORS, Pin, Project, ProjectPerson, ProjectRole, TaskChange, TaskItem, TaskLabel, TaskReminder,
+    TaskStatus, normalize_agent, normalize_assignee, normalized_key, normalized_theme_colors, required_text,
+    suggested_key, validate_cycle_dates, validate_date,
 };
 
 const FORMAT: &str = "openboard";
@@ -16,11 +17,11 @@ const FORMAT: &str = "openboard";
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
 /// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor,
 /// version 12 task assignees, version 13 the people on each project (lead and members), version 14
-/// links between work items.
+/// links between work items, version 15 reminders.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 14;
+const VERSION: u32 = 15;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -60,6 +61,8 @@ struct ExportFile {
     project_people: Vec<ProjectPerson>,
     #[serde(default)]
     links: Vec<ItemLink>,
+    #[serde(default)]
+    reminders: Vec<TaskReminder>,
 }
 
 pub(crate) fn export(connection: &Connection) -> Result<String, CoreError> {
@@ -97,6 +100,11 @@ fn export_projects(connection: &Connection, only: Option<&str>) -> Result<String
                     && link.target_item.as_ref().is_none_or(|target| tasks.contains(target))
             })
             .collect(),
+        // A project's own file keeps only the reminders of its own items.
+        reminders: db::reminders(connection)?
+            .into_iter()
+            .filter(|reminder| only.is_none() || reminder.task_id.as_ref().is_some_and(|id| tasks.contains(id)))
+            .collect(),
     };
     serde_json::to_string_pretty(&file).map_err(|error| CoreError::Storage { message: error.to_string() })
 }
@@ -109,7 +117,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     let transaction = connection.transaction()?;
     if mode == ImportMode::Replace {
         transaction.execute_batch(
-            "DELETE FROM item_link; DELETE FROM task_change; DELETE FROM pin; DELETE FROM project_person; DELETE FROM task; DELETE FROM label; DELETE FROM cycle; DELETE FROM module; \
+            "DELETE FROM task_reminder; DELETE FROM item_link; DELETE FROM task_change; DELETE FROM pin; DELETE FROM project_person; DELETE FROM task; DELETE FROM label; DELETE FROM cycle; DELETE FROM module; \
              DELETE FROM lane; DELETE FROM project;",
         )?;
     }
@@ -238,6 +246,34 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
             db::upsert_item_link(&transaction, link)?;
         }
     }
+    // Files before version 15 don't know reminders, so the store keeps its own. A reminder that doesn't
+    // hold together is dropped, not an error. One item has one reminder: when the store already has a
+    // different one for it, the one that has fired wins, then the later date, then the stored one.
+    if file.version >= 15 {
+        for reminder in &file.reminders {
+            let Some(reminder) = valid_reminder(reminder) else { continue };
+            if let Some(task_id) = &reminder.task_id {
+                if db::task(&transaction, task_id).is_err() {
+                    continue;
+                }
+                if let Some(holder) = db::reminder_for_task(&transaction, task_id)?
+                    && holder.id != reminder.id
+                {
+                    let has_fired = |r: &TaskReminder| r.fired_at.is_some() || r.last_fired_at.is_some();
+                    let incoming_wins = match (has_fired(&reminder), has_fired(&holder)) {
+                        (true, false) => true,
+                        (false, true) => false,
+                        _ => reminder.remind_on > holder.remind_on,
+                    };
+                    if !incoming_wins {
+                        continue;
+                    }
+                    db::delete_reminder(&transaction, &holder.id)?;
+                }
+            }
+            db::upsert_reminder(&transaction, &reminder)?;
+        }
+    }
     // Files before version 13 don't know who is on a project, so the store keeps its people. From 13
     // on, each project in the file brings its people, nobody included.
     if file.version >= 13 {
@@ -262,6 +298,21 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     transaction.commit()?;
 
     Ok(ImportSummary { projects: file.projects.len() as u32, tasks: file.tasks.len() as u32 })
+}
+
+/// The reminder as the store keeps it (person and note trimmed), or None when it can't be stored.
+fn valid_reminder(reminder: &TaskReminder) -> Option<TaskReminder> {
+    let person = normalize_assignee(&reminder.person).ok().filter(|person| !person.is_empty())?;
+    let note = reminder.note.trim();
+    let dates_hold = validate_date(&reminder.remind_on).is_ok()
+        && reminder.last_fired_on.as_deref().is_none_or(|date| validate_date(date).is_ok())
+        && reminder.snoozed_from.as_deref().is_none_or(|date| validate_date(date).is_ok());
+    let valid = dates_hold
+        && reminder.repeat_months <= MAX_REPEAT_MONTHS
+        && !reminder.id.trim().is_empty()
+        && !note.chars().any(char::is_control)
+        && note.chars().count() <= MAX_REMINDER_NOTE;
+    valid.then(|| TaskReminder { person, note: note.to_string(), ..reminder.clone() })
 }
 
 fn place_task(connection: &Connection, task: &TaskItem, number: i64, version: u32) -> Result<(), CoreError> {
@@ -406,7 +457,7 @@ fn as_import_error(error: CoreError) -> CoreError {
 
 #[cfg(test)]
 mod tests {
-    use crate::model::{Priority, TaskStatus};
+    use crate::model::{Priority, ReminderAction, TaskStatus};
     use crate::store::{IN_MEMORY, ProjectStore};
 
     use super::*;
@@ -478,6 +529,39 @@ mod tests {
         only.import_json(source.export_project_json(website.id.clone()).unwrap(), ImportMode::Replace).unwrap();
         assert_eq!(only.item_links(pricing.id).unwrap().len(), 1);
         assert_eq!(only.item_links(homepage.id).unwrap().len(), 2);
+    }
+
+    #[test]
+    fn reminders_travel_with_the_file_and_older_files_bring_none() {
+        let source = seeded_store();
+        let website = source.projects(false).unwrap().remove(0);
+        let homepage = source.tasks(website.id.clone()).unwrap().remove(0);
+        let other = source.create_project("Other".into()).unwrap();
+        let elsewhere = source.create_task(lane(&source, &other.id, TaskStatus::Todo).id, "Far".into(), false).unwrap();
+        let set = |task: &TaskItem| {
+            let (on, person, note) = ("2020-01-31".to_string(), "Sam Lee".to_string(), String::new());
+            source.set_reminder(task.id.clone(), on, person, note, ReminderAction::Remind, 0).unwrap()
+        };
+        set(&homepage);
+        set(&elsewhere);
+        source.fire_reminders("2020-03-01".into(), false).unwrap();
+        let exported = source.export_json().unwrap();
+        assert!(exported.contains(&format!("\"version\": {VERSION}")) && VERSION == 15);
+
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        target.import_json(exported.clone(), ImportMode::Replace).unwrap();
+        assert_eq!(target.reminders().unwrap(), source.reminders().unwrap());
+        target.import_json(exported.clone(), ImportMode::Merge).unwrap();
+        assert_eq!(target.reminders().unwrap().len(), 2);
+
+        let only = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        only.import_json(source.export_project_json(website.id).unwrap(), ImportMode::Replace).unwrap();
+        assert_eq!(only.reminders().unwrap().len(), 1);
+
+        let older = exported.replace(&format!("\"version\": {VERSION}"), "\"version\": 14");
+        let fresh = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        fresh.import_json(older, ImportMode::Replace).unwrap();
+        assert!(fresh.reminders().unwrap().is_empty());
     }
 
     #[test]

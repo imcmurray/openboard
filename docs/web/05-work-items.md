@@ -246,6 +246,36 @@ An item that an open item blocks shows an orange **Blocked** chip on its card un
 
 Everyone sees the links. Adding and removing them comes with the Everyday view, like **Create Linked Item in** (see [Roles and permissions](09-roles-and-permissions.md#views-basics-everyday-and-power-tools)).
 
+## Reminders
+
+The **Reminder** section of the task panel, right after Links, sets one reminder on an item: "remind Sam Lee on 2027-12-01 to renew the cert". It is separate from the item's lane, so it can be a year or more ahead. The server checks every 15 minutes and fires the reminders whose date has come.
+
+In the Everyday view (and for admins) the section has:
+
+- quick dates **1 month**, **6 months**, **1 year** and **2 years**, which fill in the date counted from today;
+- **Date**, and **For**, the teammate who gets it (it starts as you);
+- **Note**, one line of up to 200 characters;
+- what happens when the date comes: **Just remind me**, **Bring this item back (keeps checklist ticks)** or **Create a new item (checklists unticked)**;
+- **Repeat every**: no repeat, 1, 3 or 6 months, 1 or 2 years;
+- **Save**, and **Clear** once the item has a reminder. Setting a reminder again replaces the old one: an item has one.
+
+An item with a reminder that hasn't come yet shows a bell chip with the date on its card, whatever Display says. In the Basics view the panel shows the reminder as one line of text, with nothing to change.
+
+When the date comes:
+
+- **Just remind me** only shows the reminder on Home.
+- **Bring this item back** restores an archived item, then moves a Done item to the top of the project's first To Do lane. An item that is already open stays where it is. Ticked checklist lines stay ticked.
+- **Create a new item** makes a copy at the top of the first To Do lane with the same title, type, priority, labels, module and assignee. Checklist lines are unticked, and the due date, cycle, commit, agent and pins aren't copied. The two items get a **Related to** link.
+- A repeating reminder is set again for the next date, counted in months from the last one (a 31st becomes the month's last day). With **Create a new item** the reminder moves to the new item, so the old one has none.
+- A project with no To Do lane can't bring an item back or copy it: the reminder still comes, with the error shown on Home.
+- A reminder for an item that was deleted only reminds.
+
+Everything a firing writes to History is by **Reminder**: "Reminder fired: Created OB-14" on the old item, "Reminder fired: Created from OB-12" on the new one. History also records "Reminder: 2027-12-01 for Sam Lee (just remind)" when one is set, "Reminder cleared", "Reminder dismissed" and "Reminder snoozed until 2027-12-08". None of these can be undone.
+
+A reminder fires on the server's date. The server uses UTC unless `OPENBOARD_TZ_OFFSET_MINUTES` (minutes east of UTC, -840 to 840) is set; see the [Admin guide](10-admin-guide.md). Deleting an item deletes a reminder that never came; one that came stays on Home, under the item's old key and title, until someone dismisses it.
+
+Home lists the reminders that came and what is coming: see [Home](02-home-my-work-team.md#reminders-and-coming-up).
+
 ## Archive, restore and delete
 
 ### Archive

@@ -781,6 +781,14 @@ pub fn ModuleGlyph() -> impl IntoView {
     }
 }
 
+/// A bell, for an item with a reminder coming.
+#[component]
+pub fn BellGlyph() -> impl IntoView {
+    view! {
+        <svg class="bell-glyph" viewBox="0 0 16 16" aria-hidden="true"><path d=glyphs::BELL_PATH /></svg>
+    }
+}
+
 /// A task's labels: each as a chip, or one chip for many.
 fn label_chips(labels: Vec<Label>) -> AnyView {
     match label_display(labels.len()) {
@@ -843,6 +851,19 @@ pub fn TaskSummary(
             view! { <span class="chip blocked" title="Waiting on an open item that blocks it (see Links)">"Blocked"</span> }
         })
     };
+    // A reminder that hasn't come yet, whatever Display and the level say.
+    let reminder_task_id = data.id.clone();
+    let reminder = move || {
+        let pending =
+            state.reminders.with(|reminders| crate::reminders::pending_for(reminders, &reminder_task_id).cloned())?;
+        let title = format!("Reminder on {} for {}", pending.remind_on, pending.person);
+        Some(view! {
+            <span class="chip reminder" title=title>
+                <BellGlyph />
+                <span class="chip-text">{pending.remind_on}</span>
+            </span>
+        })
+    };
     // Only the current project's modules are loaded; another project's task shows none.
     let module_id = data.module_id.clone();
     let module = move || {
@@ -874,6 +895,7 @@ pub fn TaskSummary(
             {module}
             {shown.show_labels.then(|| label_chips(labels))}
             {blocked}
+            {reminder}
             {due}
             {stale}
             {(!data.agent.is_empty() && !data.agent_session.is_empty()).then(|| view! {

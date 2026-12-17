@@ -34,6 +34,17 @@ Home has four cards. Every row shows the item's ID (such as `OB-12`) and title. 
 - The cards show at most the number of rows above, with no "more" link. To see everything, use a project's board with the **Filters** menu, or search. See [Board and List](04-board-and-list.md).
 - Which lanes count as In Progress or Done is set per lane with **Counts As** (see [Board and List](04-board-and-list.md)).
 
+### Reminders and Coming up
+
+Above Overdue, a **Reminders** card lists every reminder that came and hasn't been dismissed or snoozed. Everyone sees it, Basics included, and it shows for everyone on the team, not only the person it is for. Each row has the item's ID and title (click it to open the item; for a deleted item it is plain text), the note, **For** *name*, **Came** *date*, and any error in red. Rows for you are marked with an accent bar.
+
+- **Dismiss** removes the row.
+- **Snooze** opens a small menu: **1 week** or **1 month**. The reminder comes back as a plain reminder on that date, whatever it was set to do. Press `Esc` to close the menu.
+
+A repeating reminder stays on Home after it is set for its next date, until someone dismisses it or it comes again.
+
+Below it, **Coming up** lists the reminders due from today through the next 30 days: date, item and who for. It shows only when there are some. Setting reminders is described in [Work items](05-work-items.md#reminders).
+
 ### Project tiles
 
 Each tile in **Projects** shows the project's icon, name and key, its lead (**Lead: Sam Lee**) when it has one, a progress bar in the project's color, the number of open items (**12 open**) and the share that's done (**40% done**).

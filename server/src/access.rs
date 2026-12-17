@@ -38,6 +38,11 @@ const MEMBER_METHODS: &[&str] = &[
     "create_item_link",
     "delete_item_link",
     "blocked_task_ids",
+    "set_reminder",
+    "clear_reminder",
+    "reminders",
+    "dismiss_reminder",
+    "snooze_reminder",
     "archive_task",
     "restore_task",
 ];
@@ -73,6 +78,11 @@ mod tests {
             "delete_item_link",
             "blocked_task_ids",
             "project_people",
+            "set_reminder",
+            "clear_reminder",
+            "reminders",
+            "dismiss_reminder",
+            "snooze_reminder",
         ] {
             assert!(allows(Role::Member, method), "{method}");
         }
@@ -93,6 +103,7 @@ mod tests {
             "claim_task",
             "move_task_to_project",
             "set_project_people",
+            "fire_reminders",
         ] {
             assert!(!allows(Role::Member, method), "{method}");
         }

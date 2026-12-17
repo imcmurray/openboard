@@ -385,6 +385,11 @@ impl Change {
             _ if self.field == "unchecked" => format!("Unchecked: {}", self.new_value),
             _ if self.field == "links" && self.old_value.is_empty() => format!("Linked: {}", self.new_value),
             _ if self.field == "links" => format!("Unlinked: {}", self.old_value),
+            _ if self.field == "reminder" && self.new_value.is_empty() => "Reminder cleared".to_string(),
+            _ if self.field == "reminder" => format!("Reminder: {}", self.new_value),
+            _ if self.field == "reminder fired" => format!("Reminder fired: {}", self.new_value),
+            _ if self.field == "reminder dismissed" => "Reminder dismissed".to_string(),
+            _ if self.field == "reminder snoozed" => format!("Reminder snoozed until {}", self.new_value),
             (true, true) => field,
             (true, false) => format!("{field}: {}", self.new_value),
             (false, true) => format!("{field}: {} → none", self.old_value),
@@ -849,6 +854,24 @@ pub(crate) mod tests {
             change("links", "evidence https://example.com", "", "Sam").describe(),
             "Unlinked: evidence https://example.com"
         );
+    }
+
+    #[test]
+    fn should_describe_reminder_entries_and_never_offer_undo_for_them() {
+        let set = "2027-12-01 for Sam Lee (just remind)";
+        assert_eq!(change("reminder", "", set, "Sam").describe(), format!("Reminder: {set}"));
+        assert_eq!(change("reminder", set, "", "Sam").describe(), "Reminder cleared");
+        assert_eq!(
+            change("reminder fired", "", "Created WEB-13", "Reminder").describe(),
+            "Reminder fired: Created WEB-13"
+        );
+        assert_eq!(change("reminder dismissed", "", "", "Sam").describe(), "Reminder dismissed");
+        assert_eq!(change("reminder snoozed", "", "2027-12-08", "Sam").describe(), "Reminder snoozed until 2027-12-08");
+        let history: Vec<Change> = ["reminder", "reminder fired", "reminder dismissed", "reminder snoozed"]
+            .into_iter()
+            .map(|field| Change { seq: 1, ..change(field, "", "x", "Sam") })
+            .collect();
+        assert_eq!(undoable(&history), [false; 4]);
     }
 
     #[test]

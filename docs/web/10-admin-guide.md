@@ -162,6 +162,10 @@ The browser keeps only personal display choices (see [Look, themes, and project 
 
 `GET /healthz` answers `ok` when the server is running. Docker uses it for its health check every 30 seconds.
 
+## Reminders and the server's date
+
+The server fires due [reminders](05-work-items.md#reminders) when it starts and every 15 minutes, as the actor **Reminder**. "Today" is the date in the server's time zone: UTC unless you set `OPENBOARD_TZ_OFFSET_MINUTES` (minutes east of UTC, from -840 to 840, for example `120` for UTC+2) under `environment` in `compose.yaml`. A `TZ` of `UTC` or `Etc/GMT-2` style is also read. The server refuses to start if `OPENBOARD_TZ_OFFSET_MINUTES` isn't a whole number in that range, and prints a hint at start when it is using UTC for a zone it can't read. The log says "Reminders fired: N" when some fired and "Reminders failed: …" on an error.
+
 ## Backups
 
 ### Built-in nightly backups

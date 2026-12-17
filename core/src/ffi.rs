@@ -12,7 +12,9 @@ use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 
 use crate::error::CoreError;
-use crate::model::{AgentSession, Cycle, Module, NewProject, PinKind, Project, TaskItem, TaskLabel, TaskStatus};
+use crate::model::{
+    AgentSession, Cycle, Module, NewProject, PinKind, Project, ReminderAction, TaskItem, TaskLabel, TaskStatus,
+};
 use crate::store::ProjectStore;
 use crate::transfer::ImportMode;
 
@@ -108,6 +110,19 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
             a.optional("target_ref")?,
         )),
         "delete_item_link" => to_json(store.delete_item_link(a.get("id")?)),
+        "set_reminder" => to_json(store.set_reminder(
+            a.get("task_id")?,
+            a.get("remind_on")?,
+            a.get("person")?,
+            a.get("note")?,
+            a.get::<ReminderAction>("action")?,
+            a.get("repeat_months")?,
+        )),
+        "clear_reminder" => to_json(store.clear_reminder(a.get("task_id")?)),
+        "reminders" => to_json(store.reminders()),
+        "fire_reminders" => to_json(store.fire_reminders(a.get("today")?, a.get("dry_run")?)),
+        "dismiss_reminder" => to_json(store.dismiss_reminder(a.get("task_id")?)),
+        "snooze_reminder" => to_json(store.snooze_reminder(a.get("task_id")?, a.get("until")?)),
         "blocked_task_ids" => to_json(store.blocked_task_ids(a.get("project_id")?)),
         "revert_change" => to_json(store.revert_change(a.get("task_id")?, a.get("seq")?)),
         "task_assignments" => to_json(store.task_assignments(a.get("project_id")?, a.get("since")?)),
@@ -351,6 +366,40 @@ mod tests {
         assert_eq!(project["key"], "AM");
         assert_eq!(project["theme_colors"], json!(["#F2A65A"]));
         assert_eq!(project["theme_mode"], "dark");
+    }
+
+    #[test]
+    fn sets_fires_snoozes_dismisses_and_clears_reminders() {
+        let store = store();
+        let project = ok(call(&store, "create_project", &json!({ "name": "Website" })));
+        let lanes = ok(call(&store, "lanes", &json!({ "project_id": project["id"] })));
+        let task =
+            ok(call(&store, "create_task", &json!({ "lane_id": lanes[1]["id"], "title": "Ship", "at_top": false })));
+        let set = json!({
+            "task_id": task["id"], "remind_on": "2020-01-31", "person": "Sam Lee", "note": "Renew",
+            "action": "copy", "repeat_months": 1
+        });
+        let reminder = ok(call(&store, "set_reminder", &set));
+        assert_eq!((reminder["action"].clone(), reminder["task_key"].clone()), (json!("copy"), json!("WEB-1")));
+        assert_eq!(ok(call(&store, "reminders", &json!({}))).as_array().unwrap().len(), 1);
+        let bad = json!({
+            "task_id": task["id"], "remind_on": "2020-01-31", "person": "Sam Lee", "note": "",
+            "action": "later", "repeat_months": 0
+        });
+        assert_eq!(call(&store, "set_reminder", &bad)["error"]["kind"], "bad_call");
+
+        let dry = ok(call(&store, "fire_reminders", &json!({ "today": "2020-03-01", "dry_run": true })));
+        assert_eq!(dry.as_array().unwrap().len(), 1);
+        let fired = ok(call(&store, "fire_reminders", &json!({ "today": "2020-03-01", "dry_run": false })));
+        assert!(fired[0]["new_task_id"].is_string(), "{fired}");
+        let new_id = fired[0]["new_task_id"].clone();
+
+        let snoozed = ok(call(&store, "snooze_reminder", &json!({ "task_id": new_id, "until": "2020-03-08" })));
+        assert_eq!(snoozed["remind_on"], "2020-03-08");
+        let dismissed = ok(call(&store, "dismiss_reminder", &json!({ "task_id": new_id })));
+        assert!(dismissed["dismissed_at"].is_i64());
+        assert!(ok(call(&store, "clear_reminder", &json!({ "task_id": new_id }))).is_null());
+        assert!(ok(call(&store, "reminders", &json!({}))).as_array().unwrap().is_empty());
     }
 
     #[test]

@@ -6,7 +6,7 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, PROJECT_COLORS, Pin, PinKind, Project,
-    ProjectPerson, ProjectRole, TaskArrival, TaskAssignment, TaskChange, TaskItem, TaskLabel, TaskStatus,
+    ProjectPerson, ProjectRole, TaskArrival, TaskAssignment, TaskChange, TaskItem, TaskLabel, TaskReminder, TaskStatus,
     suggested_key,
 };
 
@@ -29,6 +29,7 @@ const MIGRATIONS: &[Migration] = &[
     add_task_assignee,
     add_project_people,
     add_item_links,
+    add_task_reminders,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -372,6 +373,139 @@ fn add_item_links(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// One reminder per work item. It outlives a fired item's deletion (the item column goes NULL).
+fn add_task_reminders(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        r"
+        CREATE TABLE task_reminder (
+            id            TEXT PRIMARY KEY,
+            task_id       TEXT UNIQUE REFERENCES task(id) ON DELETE SET NULL,
+            task_key      TEXT NOT NULL DEFAULT '',
+            title         TEXT NOT NULL DEFAULT '',
+            remind_on     TEXT NOT NULL,
+            person        TEXT NOT NULL,
+            note          TEXT NOT NULL DEFAULT '',
+            action        TEXT NOT NULL CHECK (action IN ('remind', 'reopen', 'copy')),
+            repeat_months INTEGER NOT NULL DEFAULT 0,
+            fired_at      INTEGER,
+            dismissed_at  INTEGER,
+            dismissed_by  TEXT NOT NULL DEFAULT '',
+            last_error    TEXT,
+            created_by    TEXT NOT NULL DEFAULT '',
+            created_at    INTEGER NOT NULL,
+            last_fired_at INTEGER,
+            last_fired_on TEXT,
+            snoozed_from  TEXT
+        );
+        CREATE INDEX task_reminder_by_date ON task_reminder (remind_on);
+        ",
+    )?;
+    Ok(())
+}
+
+const REMINDER_COLUMNS: &str = "id, task_id, task_key, title, remind_on, person, note, action, repeat_months, \
+     fired_at, dismissed_at, dismissed_by, last_error, created_by, created_at, last_fired_at, last_fired_on, \
+     snoozed_from";
+
+fn reminder_from_row(row: &Row<'_>) -> rusqlite::Result<TaskReminder> {
+    Ok(TaskReminder {
+        id: row.get(0)?,
+        task_id: row.get(1)?,
+        task_key: row.get(2)?,
+        title: row.get(3)?,
+        remind_on: row.get(4)?,
+        person: row.get(5)?,
+        note: row.get(6)?,
+        action: row.get(7)?,
+        repeat_months: row.get(8)?,
+        fired_at: row.get(9)?,
+        dismissed_at: row.get(10)?,
+        dismissed_by: row.get(11)?,
+        last_error: row.get(12)?,
+        created_by: row.get(13)?,
+        created_at: row.get(14)?,
+        last_fired_at: row.get(15)?,
+        last_fired_on: row.get(16)?,
+        snoozed_from: row.get(17)?,
+    })
+}
+
+/// Every reminder, the newest date last.
+pub(crate) fn reminders(conn: &Connection) -> Result<Vec<TaskReminder>, CoreError> {
+    let mut statement = conn
+        .prepare_cached(&format!("SELECT {REMINDER_COLUMNS} FROM task_reminder ORDER BY remind_on, created_at, id"))?;
+    let rows = statement.query_map([], reminder_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+pub(crate) fn reminder_for_task(conn: &Connection, task_id: &str) -> Result<Option<TaskReminder>, CoreError> {
+    Ok(conn
+        .prepare_cached(&format!("SELECT {REMINDER_COLUMNS} FROM task_reminder WHERE task_id = ?1"))?
+        .query_row([task_id], reminder_from_row)
+        .optional()?)
+}
+
+pub(crate) fn reminder_by_id(conn: &Connection, id: &str) -> Result<Option<TaskReminder>, CoreError> {
+    Ok(conn
+        .prepare_cached(&format!("SELECT {REMINDER_COLUMNS} FROM task_reminder WHERE id = ?1"))?
+        .query_row([id], reminder_from_row)
+        .optional()?)
+}
+
+pub(crate) fn upsert_reminder(conn: &Connection, reminder: &TaskReminder) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "INSERT INTO task_reminder (id, task_id, task_key, title, remind_on, person, note, action, repeat_months,
+             fired_at, dismissed_at, dismissed_by, last_error, created_by, created_at, last_fired_at,
+             last_fired_on, snoozed_from)
+         VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12, ?13, ?14, ?15, ?16, ?17, ?18)
+         ON CONFLICT (id) DO UPDATE SET
+             task_id = excluded.task_id, task_key = excluded.task_key, title = excluded.title,
+             remind_on = excluded.remind_on, person = excluded.person, note = excluded.note,
+             action = excluded.action, repeat_months = excluded.repeat_months, fired_at = excluded.fired_at,
+             dismissed_at = excluded.dismissed_at, dismissed_by = excluded.dismissed_by,
+             last_error = excluded.last_error, created_by = excluded.created_by, created_at = excluded.created_at,
+             last_fired_at = excluded.last_fired_at, last_fired_on = excluded.last_fired_on,
+             snoozed_from = excluded.snoozed_from",
+    )?
+    .execute(params![
+        reminder.id,
+        reminder.task_id,
+        reminder.task_key,
+        reminder.title,
+        reminder.remind_on,
+        reminder.person,
+        reminder.note,
+        reminder.action,
+        reminder.repeat_months,
+        reminder.fired_at,
+        reminder.dismissed_at,
+        reminder.dismissed_by,
+        reminder.last_error,
+        reminder.created_by,
+        reminder.created_at,
+        reminder.last_fired_at,
+        reminder.last_fired_on,
+        reminder.snoozed_from,
+    ])?;
+    Ok(())
+}
+
+pub(crate) fn delete_reminder(conn: &Connection, id: &str) -> Result<(), CoreError> {
+    conn.prepare_cached("DELETE FROM task_reminder WHERE id = ?1")?.execute([id])?;
+    Ok(())
+}
+
+/// Ids of the reminders that are due on `today`, in `reminders` order.
+pub(crate) fn due_reminder_ids(conn: &Connection, today: &str) -> Result<Vec<String>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT id FROM task_reminder
+         WHERE remind_on <= ?1 AND fired_at IS NULL AND (last_fired_on IS NULL OR last_fired_on < ?1)
+         ORDER BY remind_on, created_at, id",
+    )?;
+    let rows = statement.query_map([today], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 fn item_link_from_row(row: &Row<'_>) -> rusqlite::Result<ItemLink> {
     Ok(ItemLink {
         id: row.get(0)?,
@@ -506,6 +640,9 @@ pub(crate) fn rename_person(conn: &Connection, old: &str, new: &str) -> Result<u
         [old, new],
     )?;
     conn.execute("UPDATE project_person SET name = ?2 WHERE name = ?1", [old, new])?;
+    conn.execute("UPDATE task_reminder SET person = ?2 WHERE person = ?1", [old, new])?;
+    conn.execute("UPDATE task_reminder SET created_by = ?2 WHERE created_by = ?1", [old, new])?;
+    conn.execute("UPDATE task_reminder SET dismissed_by = ?2 WHERE dismissed_by = ?1", [old, new])?;
     conn.execute("UPDATE task_change SET actor = ?2 WHERE actor = ?1", [old, new])?;
     conn.execute("UPDATE task_change SET old_value = ?2 WHERE field = 'assignee' AND old_value = ?1", [old, new])?;
     conn.execute("UPDATE task_change SET new_value = ?2 WHERE field = 'assignee' AND new_value = ?1", [old, new])?;

@@ -88,6 +88,10 @@ pub fn kind_color(kind: Kind) -> &'static str {
     }
 }
 
+/// A stroked bell: the dome and its clapper.
+pub const BELL_PATH: &str =
+    "M8 2.5A3.5 3.5 0 0 0 4.5 6c0 3-1.5 4-1.5 5h10c0-1-1.5-2-1.5-5A3.5 3.5 0 0 0 8 2.5ZM6.5 13.5a1.5 1.5 0 0 0 3 0";
+
 /// Four filled squares.
 pub const MODULE_PATH: &str = "M3 3h4v4H3zM9 3h4v4H9zM3 9h4v4H3zM9 9h4v4H9z";
 

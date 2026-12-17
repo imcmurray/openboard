@@ -33,6 +33,7 @@ use crate::display::{DISPLAY_KEY, Display};
 use crate::filters::{self, Filters};
 use crate::level::{Feature, Level, View};
 use crate::model::{Label, Lane, Me, Module, Pin, Project, ProjectPerson, Role, Task, Teammate};
+use crate::reminders;
 use crate::shortcuts::{self, Press, SIDEBAR_KEY, Sequence, Situation};
 use crate::spaces::{self, Direction, Scope};
 use crate::theme::{self, SpaceTheme, ThemeDraft};
@@ -160,6 +161,8 @@ pub struct State {
     pub assignments: RwSignal<HashMap<String, cues::Assignment>>,
     /// Open items held up by an open item that blocks them (`blocked_task_ids`), every project's.
     pub blocked: RwSignal<HashSet<String>>,
+    /// Every reminder (`reminders`), fired or not, for cards, the panel and Home.
+    pub reminders: RwSignal<Vec<reminders::Reminder>>,
     /// The minute (ms since 1970, whole minutes), so new-item highlights fade as time passes.
     pub minute: RwSignal<i64>,
     pub only_mine: RwSignal<bool>,
@@ -255,6 +258,7 @@ impl State {
             arrivals: RwSignal::new(HashMap::new()),
             assignments: RwSignal::new(HashMap::new()),
             blocked: RwSignal::new(HashSet::new()),
+            reminders: RwSignal::new(Vec::new()),
             minute: RwSignal::new(this_minute()),
             only_mine: RwSignal::new(false),
             wanted_key: RwSignal::new(None),
@@ -882,7 +886,8 @@ impl State {
     /// Puts a project's board (fresh, or kept from earlier) on the page.
     fn show_board(&self, project_id: String, board: BoardData) {
         let state = *self;
-        let BoardData { lanes, tasks, labels, modules, pins, activity, arrivals, assignments, blocked } = board;
+        let BoardData { lanes, tasks, labels, modules, pins, activity, arrivals, assignments, blocked, reminders } =
+            board;
         let scope_gone = state.scope.with_untracked(|scope| match scope {
             Some(Scope::Module(id)) => !modules.iter().any(|module| &module.id == id),
             Some(Scope::Label(id)) => !labels.iter().any(|label| &label.id == id),
@@ -900,6 +905,7 @@ impl State {
         state.merge_arrivals(&ids, arrivals);
         state.merge_assignments(&ids, assignments);
         state.merge_blocked(&ids, blocked);
+        replace(state.reminders, reminders);
         replace(state.pins, pins);
         replace(state.lanes, lanes);
         replace(state.tasks, tasks);
@@ -965,6 +971,7 @@ impl State {
                 let mut arrivals = HashMap::new();
                 let mut assignments = HashMap::new();
                 let mut blocked = Vec::new();
+                let reminders = api::call::<Vec<reminders::Reminder>>("reminders", json!({})).await?;
                 for project_id in project_ids {
                     let arguments = json!({ "project_id": project_id });
                     tasks.extend(api::call::<Vec<Task>>("tasks", arguments.clone()).await?);
@@ -985,10 +992,11 @@ impl State {
                         api::call::<Vec<String>>("blocked_task_ids", json!({ "project_id": project_id })).await?,
                     );
                 }
-                Ok::<_, ApiError>((tasks, labels, activity, arrivals, assignments, blocked))
+                Ok::<_, ApiError>((tasks, labels, activity, arrivals, assignments, blocked, reminders))
             };
             match loaded.await {
-                Ok((tasks, labels, activity, arrivals, assignments, blocked)) => {
+                Ok((tasks, labels, activity, arrivals, assignments, blocked, reminders)) => {
+                    replace(state.reminders, reminders);
                     state.merge_activity(activity);
                     let ids: Vec<String> = tasks.iter().map(|task| task.data.id.clone()).collect();
                     state.merge_arrivals(&ids, arrivals);
@@ -1089,12 +1097,13 @@ struct BoardData {
     arrivals: HashMap<String, cues::Arrival>,
     assignments: HashMap<String, cues::Assignment>,
     blocked: Vec<String>,
+    reminders: Vec<reminders::Reminder>,
 }
 
 /// Fetches a project's board, its calls all at once.
 async fn fetch_board(project_id: &str) -> Result<BoardData, ApiError> {
     let arguments = json!({ "project_id": project_id });
-    let (lanes, tasks, labels, modules, pins, activity, arrivals, assignments, blocked) = futures::try_join!(
+    let (lanes, tasks, labels, modules, pins, activity, arrivals, assignments, blocked, reminders) = futures::try_join!(
         api::call::<Vec<Lane>>("lanes", arguments.clone()),
         api::call::<Vec<Task>>("tasks", arguments.clone()),
         api::call::<Vec<Label>>("labels", arguments.clone()),
@@ -1104,8 +1113,9 @@ async fn fetch_board(project_id: &str) -> Result<BoardData, ApiError> {
         api::call::<HashMap<String, cues::Arrival>>("task_arrivals", arrivals_arguments(project_id)),
         api::call::<HashMap<String, cues::Assignment>>("task_assignments", arrivals_arguments(project_id)),
         api::call::<Vec<String>>("blocked_task_ids", arguments.clone()),
+        api::call::<Vec<reminders::Reminder>>("reminders", json!({})),
     )?;
-    Ok(BoardData { lanes, tasks, labels, modules, pins, activity, arrivals, assignments, blocked })
+    Ok(BoardData { lanes, tasks, labels, modules, pins, activity, arrivals, assignments, blocked, reminders })
 }
 
 /// Now, rounded down to the minute (ms since 1970).
