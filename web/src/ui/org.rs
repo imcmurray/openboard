@@ -2,6 +2,8 @@
 //! click a cell to change it (not on it → member → lead); everyone else sees it read-only. For
 //! organizing only: nobody sees more or less for it.
 
+use std::collections::BTreeSet;
+
 use leptos::html;
 use leptos::prelude::*;
 use leptos::task::spawn_local;
@@ -9,14 +11,76 @@ use serde_json::{Value, json};
 
 use super::sidebar::ProjectIconView;
 use super::{Dialog, State};
+use crate::address::OrgTab;
 use crate::api;
 use crate::level::{self, Level};
 use crate::model::{Project, Role};
 use crate::org::{Place, place, with_place};
+use crate::reminders::{self, Action, Column, Reminder, Sort, Status, StatusChoice, TableFilter};
 use crate::team::initials;
 
 #[component]
 pub fn OrganizationPage() -> impl IntoView {
+    let state = expect_context::<State>();
+    view! {
+        <div class="org">
+            <Show when=move || state.shows_org_tabs()>
+                <OrgTabs />
+            </Show>
+            // A member at `#org/reminders` sees People: the Reminders tab is for admins.
+            {move || {
+                if state.shows_org_tabs() && state.org_tab.get() == OrgTab::Reminders {
+                    view! { <RemindersTable /> }.into_any()
+                } else {
+                    view! { <PeopleTab /> }.into_any()
+                }
+            }}
+        </div>
+    }
+}
+
+/// The tab list: People and Reminders, with the arrow keys moving between them.
+#[component]
+fn OrgTabs() -> impl IntoView {
+    let state = expect_context::<State>();
+    let tabs = [OrgTab::People, OrgTab::Reminders];
+    let nodes = [NodeRef::<html::Button>::new(), NodeRef::<html::Button>::new()];
+    view! {
+        <div class="org-tabs" role="tablist" aria-label="Organization">
+            {tabs.into_iter().enumerate().map(|(index, tab)| {
+                let selected = move || state.org_tab.get() == tab;
+                view! {
+                    <button
+                        type="button"
+                        role="tab"
+                        class="org-tab"
+                        node_ref=nodes[index]
+                        aria-selected=move || selected().to_string()
+                        tabindex=move || if selected() { "0" } else { "-1" }
+                        on:click=move |_| state.open_org_tab(tab)
+                        on:keydown=move |event: web_sys::KeyboardEvent| {
+                            let step = match event.key().as_str() {
+                                "ArrowRight" => 1,
+                                "ArrowLeft" => tabs.len() - 1,
+                                _ => return,
+                            };
+                            event.prevent_default();
+                            let next = (index + step) % tabs.len();
+                            state.open_org_tab(tabs[next]);
+                            if let Some(button) = nodes[next].get_untracked() {
+                                let _ = button.focus();
+                            }
+                        }
+                    >{tab.title()}</button>
+                }
+            }).collect_view()}
+        </div>
+    }
+}
+
+/// The People grid: who leads and works on each project.
+#[component]
+fn PeopleTab() -> impl IntoView {
     let state = expect_context::<State>();
     let note = move || {
         if state.is_admin() {
@@ -29,7 +93,6 @@ pub fn OrganizationPage() -> impl IntoView {
         }
     };
     view! {
-        <div class="org">
             <p class="muted org-note">{note}</p>
             {move || {
                 if state.projects.with(Vec::is_empty) {
@@ -90,6 +153,229 @@ pub fn OrganizationPage() -> impl IntoView {
                 }
                 .into_any()
             }}
+    }
+}
+
+/// Every reminder across projects, for admins: filter, sort, Dismiss and Clear.
+#[component]
+fn RemindersTable() -> impl IntoView {
+    let state = expect_context::<State>();
+    // "" is All for the two text filters.
+    let project = RwSignal::new(String::new());
+    let person = RwSignal::new(String::new());
+    let status_choice = RwSignal::new(StatusChoice::default());
+    let action = RwSignal::new(None::<Action>);
+    let sort = RwSignal::new(Sort::default());
+    let filter = Memo::new(move |_| TableFilter {
+        project: Some(project.get()).filter(|key| !key.is_empty()),
+        person: Some(person.get()).filter(|name| !name.is_empty()),
+        status: status_choice.get(),
+        action: action.get(),
+    });
+    let rows = Memo::new(move |_| state.reminders.with(|all| reminders::table(all, &filter.get(), sort.get())));
+    let project_keys = move || {
+        let keys: BTreeSet<String> = state.reminders.with(|all| {
+            all.iter().map(|r| reminders::project_key(&r.task_key).to_string()).filter(|key| !key.is_empty()).collect()
+        });
+        keys
+    };
+    let people = move || {
+        let names: BTreeSet<String> = state.reminders.with(|all| all.iter().map(|r| r.person.clone()).collect());
+        names
+    };
+    let project_name = move |key: &str| {
+        state.projects.with(|projects| {
+            projects.iter().find(|project| project.key.eq_ignore_ascii_case(key)).map(|project| project.name.clone())
+        })
+    };
+    view! {
+        <p class="muted org-note">"Every reminder across projects. Dismiss one that has come, or clear it from its item."</p>
+        {move || {
+            if state.reminders.with(Vec::is_empty) {
+                return view! { <p class="muted">"No reminders yet."</p> }.into_any();
+            }
+            view! {
+                <div class="reminders-filters">
+                    <label>"Project"
+                        <select on:change=move |event| project.set(event_target_value(&event))>
+                            <option value="" selected=move || project.get().is_empty()>"All"</option>
+                            {move || project_keys().into_iter().map(|key| {
+                                let shown = project_name(&key).unwrap_or_else(|| key.clone());
+                                let chosen = project.get_untracked().eq_ignore_ascii_case(&key);
+                                view! { <option value=key.clone() selected=chosen>{shown}</option> }
+                            }).collect_view()}
+                        </select>
+                    </label>
+                    <label>"Person"
+                        <select on:change=move |event| person.set(event_target_value(&event))>
+                            <option value="" selected=move || person.get().is_empty()>"All"</option>
+                            {move || people().into_iter().map(|name| {
+                                let chosen = person.get_untracked() == name;
+                                view! { <option value=name.clone() selected=chosen>{name.clone()}</option> }
+                            }).collect_view()}
+                        </select>
+                    </label>
+                    <label>"Status"
+                        <select on:change=move |event| {
+                            let index: usize = event_target_value(&event).parse().unwrap_or(0);
+                            status_choice.set(STATUS_CHOICES.get(index).map_or_else(StatusChoice::default, |(_, choice)| *choice));
+                        }>
+                            {STATUS_CHOICES.iter().enumerate().map(|(index, (title, _))| view! {
+                                <option value=index.to_string() selected=index == 0>{*title}</option>
+                            }).collect_view()}
+                        </select>
+                    </label>
+                    <label>"Action"
+                        <select on:change=move |event| {
+                            let index: usize = event_target_value(&event).parse().unwrap_or(0);
+                            action.set(ACTION_CHOICES.get(index).and_then(|(_, choice)| *choice));
+                        }>
+                            {ACTION_CHOICES.iter().enumerate().map(|(index, (title, _))| view! {
+                                <option value=index.to_string() selected=index == 0>{*title}</option>
+                            }).collect_view()}
+                        </select>
+                    </label>
+                </div>
+                {move || {
+                    if rows.with(Vec::is_empty) {
+                        return view! { <p class="muted">"No reminders match these filters."</p> }.into_any();
+                    }
+                    view! {
+                        <div class="reminders-scroll">
+                            <table class="reminders-table">
+                                <thead>
+                                    <tr>
+                                        {Column::ALL.into_iter().map(|column| view! {
+                                            <th
+                                                scope="col"
+                                                aria-sort=move || {
+                                                    let now = sort.get();
+                                                    (now.column == column).then_some(if now.descending { "descending" } else { "ascending" })
+                                                }
+                                            >
+                                                <button type="button" class="sort-button" on:click=move |_| sort.update(|now| *now = now.clicked(column))>
+                                                    {column.title()}
+                                                </button>
+                                            </th>
+                                        }).collect_view()}
+                                        <th aria-label="Actions"></th>
+                                    </tr>
+                                </thead>
+                                <tbody>
+                                    {move || rows.get().into_iter().map(|reminder| view! { <ReminderRow reminder=reminder /> }).collect_view()}
+                                </tbody>
+                            </table>
+                        </div>
+                    }
+                    .into_any()
+                }}
+            }
+            .into_any()
+        }}
+    }
+}
+
+/// The Status select's choices, the default first.
+const STATUS_CHOICES: [(&str, StatusChoice); 6] = [
+    ("Not dismissed", StatusChoice::NotDismissed),
+    ("All", StatusChoice::All),
+    ("Scheduled", StatusChoice::Only(Status::Scheduled)),
+    ("Due", StatusChoice::Only(Status::Due)),
+    ("Dismissed", StatusChoice::Only(Status::Dismissed)),
+    ("Error", StatusChoice::Only(Status::Error)),
+];
+
+/// The Action select's choices.
+const ACTION_CHOICES: [(&str, Option<Action>); 4] = [
+    ("All", None),
+    ("Just remind", Some(Action::Remind)),
+    ("Bring back", Some(Action::Reopen)),
+    ("Create new", Some(Action::Copy)),
+];
+
+#[component]
+fn ReminderRow(reminder: Reminder) -> impl IntoView {
+    let state = expect_context::<State>();
+    let key = reminder.task_key.clone();
+    let project = {
+        let short = reminders::project_key(&key).to_string();
+        state
+            .projects
+            .with_untracked(|projects| {
+                projects
+                    .iter()
+                    .find(|project| project.key.eq_ignore_ascii_case(&short))
+                    .map(|project| project.name.clone())
+            })
+            .unwrap_or(short)
+    };
+    let item = match &reminder.task_id {
+        Some(_) => {
+            let open = key.clone();
+            view! {
+                <button type="button" class="reminder-item-link" on:click=move |_| state.open_reference(open.clone())>
+                    {key.clone()}
+                </button>
+                " "{reminder.title.clone()}
+            }
+            .into_any()
+        }
+        None => view! { {format!("{key} {}", reminder.title)} }.into_any(),
+    };
+    let dismiss = reminders::is_due(&reminder).then(|| {
+        let id = reminder.id.clone();
+        view! {
+            <button type="button" class="button subtle" on:click=move |_| {
+                state.change("dismiss_reminder", json!({ "task_id": id }), |_| {});
+            }>"Dismiss"</button>
+        }
+    });
+    let clear = reminder.task_id.clone().map(|task_id| {
+        let name = format!("{key} {}", reminder.title);
+        view! {
+            <button type="button" class="button subtle" on:click=move |_| {
+                state.dialog.set(Some(Dialog::ClearReminder { task_id: task_id.clone(), name: name.clone() }));
+            }>"Clear"</button>
+        }
+    });
+    view! {
+        <tr>
+            <td class="reminder-date">{reminder.remind_on.clone()}</td>
+            <td>{reminders::status(&reminder).title()}</td>
+            <td>{item}</td>
+            <td>{project}</td>
+            <td>{reminder.person.clone()}</td>
+            <td>{reminders::action_phrase(reminder.action)}</td>
+            <td>{reminders::repeat_label(reminder.repeat_months)}</td>
+            <td>{reminder.note.clone()}</td>
+            <td>{reminder.notes.len()}</td>
+            <td class="reminder-actions-cell">{dismiss}{clear}</td>
+        </tr>
+    }
+}
+
+/// Clears an item's reminder (and its notes) after asking, from the Reminders tab.
+#[component]
+pub fn ClearReminder(task_id: String, name: String) -> impl IntoView {
+    let state = expect_context::<State>();
+    let cancel = NodeRef::<html::Button>::new();
+    Effect::new(move |_| {
+        if let Some(cancel) = cancel.get() {
+            let _ = cancel.focus();
+        }
+    });
+    view! {
+        <div class="overlay" on:click=move |_| state.dialog.set(None)>
+            <div class="dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" on:click=|event| event.stop_propagation()>
+                <p id="dialog-title">{format!("Clear the reminder on {name}? Its notes go too.")}</p>
+                <div class="dialog-actions">
+                    <button type="button" class="button" node_ref=cancel on:click=move |_| state.dialog.set(None)>"Cancel"</button>
+                    <button type="button" class="button danger" on:click=move |_| {
+                        state.dialog.set(None);
+                        state.change("clear_reminder", json!({ "task_id": task_id }), |_| {});
+                    }>"Clear"</button>
+                </div>
+            </div>
         </div>
     }
 }

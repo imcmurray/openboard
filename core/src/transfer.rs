@@ -6,10 +6,10 @@ use serde::{Deserialize, Serialize};
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, MAX_REMINDER_NOTE, MAX_REPEAT_MONTHS, Module,
-    PROJECT_COLORS, Pin, Project, ProjectPerson, ProjectRole, TaskChange, TaskItem, TaskLabel, TaskReminder,
-    TaskStatus, normalize_agent, normalize_assignee, normalized_key, normalized_theme_colors, required_text,
-    suggested_key, validate_cycle_dates, validate_date,
+    AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, MAX_REMINDER_NOTE, MAX_REMINDER_NOTE_BODY,
+    MAX_REPEAT_MONTHS, Module, PROJECT_COLORS, Pin, Project, ProjectPerson, ProjectRole, ReminderNote, TaskChange,
+    TaskItem, TaskLabel, TaskReminder, TaskStatus, normalize_agent, normalize_assignee, normalized_key,
+    normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 
 const FORMAT: &str = "openboard";
@@ -17,11 +17,11 @@ const FORMAT: &str = "openboard";
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
 /// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor,
 /// version 12 task assignees, version 13 the people on each project (lead and members), version 14
-/// links between work items, version 15 reminders.
+/// links between work items, version 15 reminders, version 16 reminder notes.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 15;
+const VERSION: u32 = 16;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -117,7 +117,7 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
     let transaction = connection.transaction()?;
     if mode == ImportMode::Replace {
         transaction.execute_batch(
-            "DELETE FROM task_reminder; DELETE FROM item_link; DELETE FROM task_change; DELETE FROM pin; DELETE FROM project_person; DELETE FROM task; DELETE FROM label; DELETE FROM cycle; DELETE FROM module; \
+            "DELETE FROM task_reminder_note; DELETE FROM task_reminder; DELETE FROM item_link; DELETE FROM task_change; DELETE FROM pin; DELETE FROM project_person; DELETE FROM task; DELETE FROM label; DELETE FROM cycle; DELETE FROM module; \
              DELETE FROM lane; DELETE FROM project;",
         )?;
     }
@@ -272,6 +272,14 @@ pub(crate) fn import(connection: &mut Connection, json: &str, mode: ImportMode) 
                 }
             }
             db::upsert_reminder(&transaction, &reminder)?;
+            // Notes arrive from version 16 on; each is kept by id, so a second import adds none.
+            if file.version >= 16 {
+                for note in &reminder.notes {
+                    if let Some(note) = valid_reminder_note(note) {
+                        db::upsert_reminder_note(&transaction, &reminder.id, &note)?;
+                    }
+                }
+            }
         }
     }
     // Files before version 13 don't know who is on a project, so the store keeps its people. From 13
@@ -313,6 +321,16 @@ fn valid_reminder(reminder: &TaskReminder) -> Option<TaskReminder> {
         && !note.chars().any(char::is_control)
         && note.chars().count() <= MAX_REMINDER_NOTE;
     valid.then(|| TaskReminder { person, note: note.to_string(), ..reminder.clone() })
+}
+
+/// The note as the store keeps it (body trimmed), or None when it can't be stored.
+fn valid_reminder_note(note: &ReminderNote) -> Option<ReminderNote> {
+    let body = note.body.trim();
+    let valid = !note.id.trim().is_empty()
+        && !body.is_empty()
+        && !body.chars().any(char::is_control)
+        && body.chars().count() <= MAX_REMINDER_NOTE_BODY;
+    valid.then(|| ReminderNote { body: body.to_string(), ..note.clone() })
 }
 
 fn place_task(connection: &Connection, task: &TaskItem, number: i64, version: u32) -> Result<(), CoreError> {
@@ -546,7 +564,7 @@ mod tests {
         set(&elsewhere);
         source.fire_reminders("2020-03-01".into(), false).unwrap();
         let exported = source.export_json().unwrap();
-        assert!(exported.contains(&format!("\"version\": {VERSION}")) && VERSION == 15);
+        assert!(exported.contains(&format!("\"version\": {VERSION}")) && VERSION == 16);
 
         let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
         target.import_json(exported.clone(), ImportMode::Replace).unwrap();
@@ -562,6 +580,43 @@ mod tests {
         let fresh = ProjectStore::open(IN_MEMORY.into()).unwrap();
         fresh.import_json(older, ImportMode::Replace).unwrap();
         assert!(fresh.reminders().unwrap().is_empty());
+    }
+
+    #[test]
+    fn reminder_notes_travel_without_duplicates_and_older_files_keep_the_stores_notes() {
+        let source = seeded_store();
+        let website = source.projects(false).unwrap().remove(0);
+        let homepage = source.tasks(website.id).unwrap().remove(0);
+        let on = "2030-01-31".to_string();
+        source
+            .set_reminder(homepage.id.clone(), on, "Sam Lee".into(), String::new(), ReminderAction::Remind, 0)
+            .unwrap();
+        source.set_actor("Sam Lee");
+        source.add_reminder_note(homepage.id.clone(), "First".into()).unwrap();
+        source.add_reminder_note(homepage.id, "Second".into()).unwrap();
+        let exported = source.export_json().unwrap();
+        assert!(exported.contains("\"version\": 16"));
+
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        target.import_json(exported.clone(), ImportMode::Replace).unwrap();
+        assert_eq!(target.reminders().unwrap(), source.reminders().unwrap());
+        target.import_json(exported.clone(), ImportMode::Merge).unwrap();
+        assert_eq!(target.reminders().unwrap()[0].notes.len(), 2);
+        assert_eq!(target.reminders().unwrap(), source.reminders().unwrap());
+
+        let older = exported.replace("\"version\": 16", "\"version\": 15");
+        target.import_json(older, ImportMode::Merge).unwrap();
+        assert_eq!(target.reminders().unwrap()[0].notes.len(), 2);
+
+        // Invalid notes are dropped without failing the import.
+        let mut file: serde_json::Value = serde_json::from_str(&exported).unwrap();
+        let note = file["reminders"][0]["notes"][0].clone();
+        let bad = |id: &str, body: &str| serde_json::json!({ "id": id, "author": "", "created_at": 1, "body": body });
+        file["reminders"][0]["notes"] =
+            serde_json::json!([note, bad("b1", "  "), bad("b2", "a\nb"), bad("", "ok"), bad("b3", &"x".repeat(501))]);
+        let fresh = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        fresh.import_json(file.to_string(), ImportMode::Replace).unwrap();
+        assert_eq!(fresh.reminders().unwrap()[0].notes.len(), 1);
     }
 
     #[test]

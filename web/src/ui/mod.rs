@@ -25,7 +25,7 @@ use serde_json::{Value, json};
 use wasm_bindgen::{JsCast, JsValue};
 
 pub use crate::address::Tab;
-use crate::address::{self, Address};
+use crate::address::{self, Address, OrgTab};
 use crate::api::{self, ApiError};
 use crate::appearance::{Appearance, SCHEME_KEY, SURFACE_KEY, Scheme, Surface, html_class};
 use crate::cues;
@@ -139,6 +139,11 @@ pub enum Dialog {
     YourView {
         raised: bool,
     },
+    /// Clear an item's reminder from the Organization table: the item's id, and its key and title.
+    ClearReminder {
+        task_id: String,
+        name: String,
+    },
 }
 
 #[derive(Clone, Copy)]
@@ -148,6 +153,8 @@ pub struct State {
     /// Who is on each project (`project_people`), loaded with the projects.
     pub people: RwSignal<Vec<ProjectPerson>>,
     pub page: RwSignal<Page>,
+    /// The Organization tab shown while the page is Organization (admins see the tab list).
+    pub org_tab: RwSignal<OrgTab>,
     /// The project tab shown while the page is a project, and returned to from My work and Team.
     pub tab: RwSignal<Tab>,
     /// Open items in every project, for My work and Team.
@@ -251,6 +258,7 @@ impl State {
             team: RwSignal::new(Vec::new()),
             people: RwSignal::new(Vec::new()),
             page: RwSignal::new(Page::Home),
+            org_tab: RwSignal::new(OrgTab::People),
             tab: RwSignal::new(Tab::Board),
             all_tasks: RwSignal::new(Vec::new()),
             all_labels: RwSignal::new(Vec::new()),
@@ -414,6 +422,11 @@ impl State {
 
     pub fn is_admin(&self) -> bool {
         self.me.with(|me| me.as_ref().is_some_and(|me| me.role == Role::Admin))
+    }
+
+    /// Whether the Organization page shows its tab list (tracked): admins, not in Preview As.
+    pub fn shows_org_tabs(&self) -> bool {
+        self.is_admin() && self.preview.get().is_none()
     }
 
     pub fn report(&self, error: ApiError) {
@@ -628,8 +641,25 @@ impl State {
             None => {}
         }
         self.selected.set(None);
+        if page == Page::Organization {
+            // The sidebar and palette open People; only the address picks Reminders.
+            self.org_tab.set(OrgTab::People);
+        }
         self.page.set(page);
         self.reload_all_tasks();
+    }
+
+    /// Opens a tab of the Organization page, from any page, and puts it in the address.
+    pub fn open_org_tab(&self, tab: OrgTab) {
+        self.close_popups();
+        let from_other_page = self.page.get_untracked() != Page::Organization;
+        set_address(tab.hash());
+        self.selected.set(None);
+        self.org_tab.set(tab);
+        self.page.set(Page::Organization);
+        if from_other_page {
+            self.reload_all_tasks();
+        }
     }
 
     /// Makes `project_id` the project the board and the task panel read lanes, labels, and modules
@@ -718,7 +748,14 @@ impl State {
         match address::parse(&hash) {
             Address::MyWork => self.page.set(Page::MyWork),
             Address::Team => self.page.set(Page::Team),
-            Address::Organization => self.page.set(Page::Organization),
+            Address::Organization => {
+                self.org_tab.set(OrgTab::People);
+                self.page.set(Page::Organization);
+            }
+            Address::OrganizationReminders => {
+                self.org_tab.set(OrgTab::Reminders);
+                self.page.set(Page::Organization);
+            }
             Address::Home => self.page.set(Page::Home),
             Address::Project { key, tab } => {
                 self.page.set(Page::Project);
@@ -735,11 +772,10 @@ impl State {
         match address::parse(&hash) {
             Address::MyWork if self.page.get_untracked() != Page::MyWork => self.open_page(Page::MyWork),
             Address::Team if self.page.get_untracked() != Page::Team => self.open_page(Page::Team),
-            Address::Organization if self.page.get_untracked() != Page::Organization => {
-                self.open_page(Page::Organization)
-            }
+            Address::Organization => self.follow_org_tab(OrgTab::People),
+            Address::OrganizationReminders => self.follow_org_tab(OrgTab::Reminders),
             Address::Home if self.page.get_untracked() != Page::Home => self.open_page(Page::Home),
-            Address::MyWork | Address::Team | Address::Organization | Address::Home => {}
+            Address::MyWork | Address::Team | Address::Home => {}
             Address::Project { key, tab } => {
                 let found = self.projects.with_untracked(|projects| {
                     projects.iter().find(|project| project.key == key).map(|project| project.id.clone())
@@ -756,6 +792,13 @@ impl State {
         }
     }
 
+    /// The address names an Organization tab: show it when the page or the tab differs.
+    fn follow_org_tab(&self, tab: OrgTab) {
+        if self.page.get_untracked() != Page::Organization || self.org_tab.get_untracked() != tab {
+            self.open_org_tab(tab);
+        }
+    }
+
     /// An address names a project key nobody has (an old bookmark, or a key an admin changed):
     /// say so, and put the address of what the page shows in its place, adding no history entry.
     fn unknown_key(&self, key: &str) {
@@ -766,6 +809,7 @@ impl State {
             return;
         };
         let hash = match self.page.get_untracked().hash() {
+            Some("org") => self.org_tab.get_untracked().hash().to_string(),
             Some(page) => page.to_string(),
             None => match self.project_id.get_untracked() {
                 Some(id) => address::format(&self.project_key(&id), self.tab.get_untracked()),

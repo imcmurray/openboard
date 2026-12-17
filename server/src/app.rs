@@ -373,7 +373,7 @@ async fn team(State(server): State<Server>, UrlPath(token): UrlPath<String>) -> 
 async fn call(
     State(server): State<Server>,
     UrlPath((token, method)): UrlPath<(String, String)>,
-    Json(arguments): Json<Value>,
+    Json(mut arguments): Json<Value>,
 ) -> Response {
     let member = match server.member(&token) {
         Ok(member) => member,
@@ -381,6 +381,12 @@ async fn call(
     };
     if !access::allows(member.role, &method) {
         return error(StatusCode::FORBIDDEN, "forbidden", &format!("Only an admin can use '{method}'."));
+    }
+    // Only an admin may delete another person's note; whatever the client sent is replaced.
+    if method == "delete_reminder_note"
+        && let Some(object) = arguments.as_object_mut()
+    {
+        object.insert("any_author".into(), json!(member.role == Role::Admin));
     }
     let checked = match method.as_str() {
         "set_task_assignee" => server.check_assignee(&arguments),

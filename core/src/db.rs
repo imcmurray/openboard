@@ -6,8 +6,8 @@ use rusqlite::{Connection, OptionalExtension, Row, params};
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, Module, PROJECT_COLORS, Pin, PinKind, Project,
-    ProjectPerson, ProjectRole, TaskArrival, TaskAssignment, TaskChange, TaskItem, TaskLabel, TaskReminder, TaskStatus,
-    suggested_key,
+    ProjectPerson, ProjectRole, ReminderNote, TaskArrival, TaskAssignment, TaskChange, TaskItem, TaskLabel,
+    TaskReminder, TaskStatus, suggested_key,
 };
 
 type Migration = fn(&Connection) -> Result<(), CoreError>;
@@ -30,6 +30,7 @@ const MIGRATIONS: &[Migration] = &[
     add_project_people,
     add_item_links,
     add_task_reminders,
+    add_reminder_notes,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -403,6 +404,23 @@ fn add_task_reminders(conn: &Connection) -> Result<(), CoreError> {
     Ok(())
 }
 
+/// A dated note log per reminder; the notes go when the reminder row does.
+fn add_reminder_notes(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        r"
+        CREATE TABLE task_reminder_note (
+            id          TEXT PRIMARY KEY,
+            reminder_id TEXT NOT NULL REFERENCES task_reminder(id) ON DELETE CASCADE,
+            author      TEXT NOT NULL DEFAULT '',
+            created_at  INTEGER NOT NULL,
+            body        TEXT NOT NULL
+        );
+        CREATE INDEX task_reminder_note_by_reminder ON task_reminder_note (reminder_id, created_at);
+        ",
+    )?;
+    Ok(())
+}
+
 const REMINDER_COLUMNS: &str = "id, task_id, task_key, title, remind_on, person, note, action, repeat_months, \
      fired_at, dismissed_at, dismissed_by, last_error, created_by, created_at, last_fired_at, last_fired_on, \
      snoozed_from";
@@ -427,29 +445,100 @@ fn reminder_from_row(row: &Row<'_>) -> rusqlite::Result<TaskReminder> {
         last_fired_at: row.get(15)?,
         last_fired_on: row.get(16)?,
         snoozed_from: row.get(17)?,
+        notes: Vec::new(),
     })
 }
 
-/// Every reminder, the newest date last.
+fn reminder_note_from_row(row: &Row<'_>) -> rusqlite::Result<ReminderNote> {
+    Ok(ReminderNote { id: row.get(0)?, author: row.get(1)?, created_at: row.get(2)?, body: row.get(3)? })
+}
+
+/// Every reminder, the newest date last, each with its notes (newest first).
 pub(crate) fn reminders(conn: &Connection) -> Result<Vec<TaskReminder>, CoreError> {
     let mut statement = conn
         .prepare_cached(&format!("SELECT {REMINDER_COLUMNS} FROM task_reminder ORDER BY remind_on, created_at, id"))?;
     let rows = statement.query_map([], reminder_from_row)?;
+    let mut reminders: Vec<TaskReminder> = rows.collect::<Result<_, _>>()?;
+    let mut notes: HashMap<String, Vec<ReminderNote>> = HashMap::new();
+    let mut statement = conn.prepare_cached(
+        "SELECT id, author, created_at, body, reminder_id FROM task_reminder_note ORDER BY created_at DESC, id DESC",
+    )?;
+    let rows = statement.query_map([], |row| Ok((row.get::<_, String>(4)?, reminder_note_from_row(row)?)))?;
+    for row in rows {
+        let (reminder_id, note) = row?;
+        notes.entry(reminder_id).or_default().push(note);
+    }
+    for reminder in &mut reminders {
+        reminder.notes = notes.remove(&reminder.id).unwrap_or_default();
+    }
+    Ok(reminders)
+}
+
+/// The reminder's notes, newest first.
+pub(crate) fn reminder_notes(conn: &Connection, reminder_id: &str) -> Result<Vec<ReminderNote>, CoreError> {
+    let mut statement = conn.prepare_cached(
+        "SELECT id, author, created_at, body FROM task_reminder_note WHERE reminder_id = ?1
+         ORDER BY created_at DESC, id DESC",
+    )?;
+    let rows = statement.query_map([reminder_id], reminder_note_from_row)?;
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+fn with_notes(conn: &Connection, reminder: Option<TaskReminder>) -> Result<Option<TaskReminder>, CoreError> {
+    match reminder {
+        Some(mut reminder) => {
+            reminder.notes = reminder_notes(conn, &reminder.id)?;
+            Ok(Some(reminder))
+        }
+        None => Ok(None),
+    }
+}
+
 pub(crate) fn reminder_for_task(conn: &Connection, task_id: &str) -> Result<Option<TaskReminder>, CoreError> {
-    Ok(conn
+    let reminder = conn
         .prepare_cached(&format!("SELECT {REMINDER_COLUMNS} FROM task_reminder WHERE task_id = ?1"))?
         .query_row([task_id], reminder_from_row)
-        .optional()?)
+        .optional()?;
+    with_notes(conn, reminder)
 }
 
 pub(crate) fn reminder_by_id(conn: &Connection, id: &str) -> Result<Option<TaskReminder>, CoreError> {
-    Ok(conn
+    let reminder = conn
         .prepare_cached(&format!("SELECT {REMINDER_COLUMNS} FROM task_reminder WHERE id = ?1"))?
         .query_row([id], reminder_from_row)
+        .optional()?;
+    with_notes(conn, reminder)
+}
+
+/// Adds or replaces (by id) one note on a reminder.
+pub(crate) fn upsert_reminder_note(conn: &Connection, reminder_id: &str, note: &ReminderNote) -> Result<(), CoreError> {
+    conn.prepare_cached(
+        "INSERT INTO task_reminder_note (id, reminder_id, author, created_at, body) VALUES (?1, ?2, ?3, ?4, ?5)
+         ON CONFLICT (id) DO UPDATE SET reminder_id = excluded.reminder_id, author = excluded.author,
+             created_at = excluded.created_at, body = excluded.body",
+    )?
+    .execute(params![note.id, reminder_id, note.author, note.created_at, note.body])?;
+    Ok(())
+}
+
+/// The note with `id` and the id of the reminder it is on.
+pub(crate) fn reminder_note(conn: &Connection, id: &str) -> Result<Option<(String, ReminderNote)>, CoreError> {
+    Ok(conn
+        .prepare_cached("SELECT id, author, created_at, body, reminder_id FROM task_reminder_note WHERE id = ?1")?
+        .query_row([id], |row| Ok((row.get::<_, String>(4)?, reminder_note_from_row(row)?)))
         .optional()?)
+}
+
+pub(crate) fn delete_reminder_note(conn: &Connection, id: &str) -> Result<(), CoreError> {
+    conn.prepare_cached("DELETE FROM task_reminder_note WHERE id = ?1")?.execute([id])?;
+    Ok(())
+}
+
+/// The newest `created_at` among a reminder's notes.
+pub(crate) fn newest_reminder_note_time(conn: &Connection, reminder_id: &str) -> Result<Option<i64>, CoreError> {
+    Ok(conn
+        .prepare_cached("SELECT MAX(created_at) FROM task_reminder_note WHERE reminder_id = ?1")?
+        .query_row([reminder_id], |row| row.get(0))?)
 }
 
 pub(crate) fn upsert_reminder(conn: &Connection, reminder: &TaskReminder) -> Result<(), CoreError> {
@@ -643,6 +732,7 @@ pub(crate) fn rename_person(conn: &Connection, old: &str, new: &str) -> Result<u
     conn.execute("UPDATE task_reminder SET person = ?2 WHERE person = ?1", [old, new])?;
     conn.execute("UPDATE task_reminder SET created_by = ?2 WHERE created_by = ?1", [old, new])?;
     conn.execute("UPDATE task_reminder SET dismissed_by = ?2 WHERE dismissed_by = ?1", [old, new])?;
+    conn.execute("UPDATE task_reminder_note SET author = ?2 WHERE author = ?1", [old, new])?;
     conn.execute("UPDATE task_change SET actor = ?2 WHERE actor = ?1", [old, new])?;
     conn.execute("UPDATE task_change SET old_value = ?2 WHERE field = 'assignee' AND old_value = ?1", [old, new])?;
     conn.execute("UPDATE task_change SET new_value = ?2 WHERE field = 'assignee' AND new_value = ?1", [old, new])?;

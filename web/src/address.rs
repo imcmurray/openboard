@@ -60,6 +60,8 @@ pub enum Address {
     Team,
     /// Who is on each project (`#org`).
     Organization,
+    /// Every reminder, for admins (`#org/reminders`).
+    OrganizationReminders,
     /// `key` is upper-cased.
     Project {
         key: String,
@@ -74,6 +76,13 @@ pub fn parse(hash: &str) -> Address {
         "me" => Address::MyWork,
         "team" => Address::Team,
         "org" => Address::Organization,
+        rest if rest.starts_with("org/") => {
+            if rest["org/".len()..].trim_end_matches('/').eq_ignore_ascii_case("reminders") {
+                Address::OrganizationReminders
+            } else {
+                Address::Organization
+            }
+        }
         rest => {
             let (key, slug) = rest.split_once('/').unwrap_or((rest, ""));
             if key.is_empty() {
@@ -81,6 +90,31 @@ pub fn parse(hash: &str) -> Address {
             }
             let tab = Tab::from_slug(slug.trim_end_matches('/')).unwrap_or(Tab::Board);
             Address::Project { key: key.to_uppercase(), tab }
+        }
+    }
+}
+
+/// A tab of the Organization page.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub enum OrgTab {
+    #[default]
+    People,
+    Reminders,
+}
+
+impl OrgTab {
+    /// The hash (without '#'): "org", "org/reminders".
+    pub fn hash(self) -> &'static str {
+        match self {
+            OrgTab::People => "org",
+            OrgTab::Reminders => "org/reminders",
+        }
+    }
+
+    pub fn title(self) -> &'static str {
+        match self {
+            OrgTab::People => "People",
+            OrgTab::Reminders => "Reminders",
         }
     }
 }
@@ -107,4 +141,25 @@ pub fn tab_key(current: Option<Tab>, key: &str) -> Option<Tab> {
         _ => return None,
     };
     Some(shown[index])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn should_read_the_organization_tabs() {
+        assert_eq!(parse("#org"), Address::Organization);
+        assert_eq!(parse("#org/reminders"), Address::OrganizationReminders);
+        assert_eq!(parse("#org/Reminders/"), Address::OrganizationReminders);
+        assert_eq!(parse("#org/other"), Address::Organization);
+        assert_eq!(parse("#org/"), Address::Organization);
+        assert_eq!(parse("#ORG"), Address::Project { key: "ORG".into(), tab: Tab::Board });
+        assert_eq!(OrgTab::Reminders.hash(), "org/reminders");
+        assert_eq!(
+            (OrgTab::People.hash(), OrgTab::People.title(), OrgTab::Reminders.title()),
+            ("org", "People", "Reminders")
+        );
+        assert_eq!(OrgTab::default(), OrgTab::People);
+    }
 }

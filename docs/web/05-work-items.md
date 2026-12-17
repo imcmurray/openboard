@@ -250,16 +250,20 @@ Everyone sees the links. Adding and removing them comes with the Everyday view, 
 
 The **Reminder** section of the task panel, right after Links, sets one reminder on an item: "remind Sam Lee on 2027-12-01 to renew the cert". It is separate from the item's lane, so it can be a year or more ahead. The server checks every 15 minutes and fires the reminders whose date has come.
 
-In the Everyday view (and for admins) the section has:
+The section starts as one line, a button that summarizes the reminder: "Reminder · None", or "Reminder · 2027-12-01 · just remind · Sam Lee · every year", with the label after it (cut at 40 characters) and a **Due** or **Error** chip when the reminder has come or failed. Click it to open the section; every item opens it closed again.
+
+In the Everyday view (and for admins) the open section has:
 
 - quick dates **1 month**, **6 months**, **1 year** and **2 years**, which fill in the date counted from today;
 - **Date**, and **For**, the teammate who gets it (it starts as you);
-- **Note**, one line of up to 200 characters;
+- **Label**, one line of up to 200 characters;
 - what happens when the date comes: **Just remind me**, **Bring this item back (keeps checklist ticks)** or **Create a new item (checklists unticked)**;
 - **Repeat every**: no repeat, 1, 3 or 6 months, 1 or 2 years;
 - **Save**, and **Clear** once the item has a reminder. Setting a reminder again replaces the old one: an item has one.
 
-An item with a reminder that hasn't come yet shows a bell chip with the date on its card, whatever Display says. In the Basics view the panel shows the reminder as one line of text, with nothing to change.
+Below the form is the reminder's **notes**: a log of one-line notes, newest first, each with who wrote it and the date. Type in **New note** and press `Enter` or **Add note** (up to 500 characters; not saved with the reminder form). Only the person who wrote a note, or an admin, sees **×** to delete it. Notes stay with the reminder: they carry over when a repeating reminder creates a new item, go when the reminder is cleared, and travel in export files. History records "Reminder note added: …" and "Reminder note removed: …".
+
+An item with a reminder that hasn't come yet shows a bell chip with the date on its card, whatever Display says. In the Basics view the opened section shows the reminder as one line of text and its notes, with nothing to change ("No reminder." when there is none).
 
 When the date comes:
 

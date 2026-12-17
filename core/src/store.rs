@@ -7,11 +7,12 @@ use crate::checklist;
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, FiredReminder, ItemLink, Lane, LinkKind, MAX_REMINDER_NOTE, MAX_REPEAT_MONTHS, Module,
-    NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, ProjectPerson, ProjectRole, REMINDER_ACTOR,
-    ReminderAction, TaskArrival, TaskAssignment, TaskChange, TaskItem, TaskKind, TaskLabel, TaskReminder, TaskStatus,
-    add_months, normalize_agent, normalize_assignee, normalize_claim_key, normalized_key, normalized_theme_colors,
-    reminder_summary, required_text, suggested_key, validate_cycle_dates, validate_date,
+    AgentSession, Cycle, FiredReminder, ItemLink, Lane, LinkKind, MAX_REMINDER_NOTE, MAX_REMINDER_NOTE_BODY,
+    MAX_REPEAT_MONTHS, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, ProjectPerson, ProjectRole,
+    REMINDER_ACTOR, ReminderAction, ReminderNote, TaskArrival, TaskAssignment, TaskChange, TaskItem, TaskKind,
+    TaskLabel, TaskReminder, TaskStatus, add_months, normalize_agent, normalize_assignee, normalize_claim_key,
+    normalized_key, normalized_theme_colors, reminder_summary, required_text, suggested_key, validate_cycle_dates,
+    validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
 use crate::transfer::{self, ImportMode, ImportSummary};
@@ -628,6 +629,7 @@ impl ProjectStore {
             last_fired_at: None,
             last_fired_on: None,
             snoozed_from: None,
+            notes: existing.as_ref().map(|existing| existing.notes.clone()).unwrap_or_default(),
         };
         db::upsert_reminder(&transaction, &reminder)?;
         let before = existing.as_ref().map(reminder_text).unwrap_or_default();
@@ -637,6 +639,54 @@ impl ProjectStore {
         }
         transaction.commit()?;
         Ok(reminder)
+    }
+
+    /// Adds a one-line note to the item's reminder, written by the current actor.
+    pub fn add_reminder_note(&self, task_id: String, body: String) -> Result<ReminderNote, CoreError> {
+        let body = body.trim().to_string();
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        db::task(&transaction, &task_id)?;
+        let Some(reminder) = db::reminder_for_task(&transaction, &task_id)? else {
+            return Err(CoreError::invalid("This item has no reminder."));
+        };
+        if body.is_empty() {
+            return Err(CoreError::invalid("Write the note first."));
+        }
+        if body.chars().any(char::is_control) {
+            return Err(CoreError::invalid("A reminder note is one line."));
+        }
+        if body.chars().count() > MAX_REMINDER_NOTE_BODY {
+            return Err(CoreError::invalid(format!("A reminder note is at most {MAX_REMINDER_NOTE_BODY} characters.")));
+        }
+        let actor = self.current_actor();
+        // Strictly later than the newest note, so newest-first is deterministic within a millisecond.
+        let newest = db::newest_reminder_note_time(&transaction, &reminder.id)?;
+        let created_at = newest.map_or_else(db::now_millis, |newest| db::now_millis().max(newest + 1));
+        let note = ReminderNote { id: db::new_id(), author: actor.clone(), created_at, body };
+        db::upsert_reminder_note(&transaction, &reminder.id, &note)?;
+        record(&transaction, &task_id, "reminder", "", &format!("note added: {}", note.body), &actor)?;
+        transaction.commit()?;
+        Ok(note)
+    }
+
+    /// Deletes a reminder note. Only its author may, unless `any_author` (the server passes it for admins).
+    pub fn delete_reminder_note(&self, id: String, any_author: bool) -> Result<(), CoreError> {
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let Some((reminder_id, note)) = db::reminder_note(&transaction, &id)? else {
+            return Err(CoreError::not_found(&id));
+        };
+        let actor = self.current_actor();
+        if !any_author && note.author != actor {
+            return Err(CoreError::invalid("Only the person who wrote a note can delete it."));
+        }
+        db::delete_reminder_note(&transaction, &id)?;
+        if let Some(item) = db::reminder_by_id(&transaction, &reminder_id)?.and_then(|reminder| reminder.task_id) {
+            record(&transaction, &item, "reminder", "", &format!("note removed: {}", note.body), &actor)?;
+        }
+        transaction.commit()?;
+        Ok(())
     }
 
     /// Removes the item's reminder. An item with none is left as it is.
@@ -3930,6 +3980,118 @@ mod tests {
         assert_eq!(rows[0].task_id, None);
         assert_eq!((rows[0].task_key.as_str(), rows[0].title.as_str()), ("WEB-1", "Renew cert"));
         assert!(store.dismiss_reminder(rows[0].id.clone()).is_ok());
+    }
+
+    fn note_history(store: &ProjectStore, task: &TaskItem) -> Vec<String> {
+        let history = store.task_history(task.id.clone()).unwrap();
+        history.into_iter().filter(|c| c.field == "reminder").map(|c| c.new_value).collect()
+    }
+
+    #[test]
+    fn adds_reminder_notes_newest_first_with_history_and_refuses_bad_ones() {
+        let (store, _, task) = reminder_fixture();
+        assert!(store.add_reminder_note(task.id.clone(), "Early".into()).is_err());
+        assert!(matches!(store.add_reminder_note("missing".into(), "x".into()), Err(CoreError::NotFound { .. })));
+        remind(&store, &task, "2030-01-01", ReminderAction::Remind, 0);
+        store.set_actor("Sam Lee");
+        let first = store.add_reminder_note(task.id.clone(), "  Called the vendor  ".into()).unwrap();
+        assert!(!first.id.is_empty() && first.created_at > 0);
+        assert_eq!((first.author.as_str(), first.body.as_str()), ("Sam Lee", "Called the vendor"));
+        let second = store.add_reminder_note(task.id.clone(), "Second".into()).unwrap();
+        let third = store.add_reminder_note(task.id.clone(), "Third".into()).unwrap();
+        assert!(first.created_at < second.created_at && second.created_at < third.created_at);
+        let notes = store.reminders().unwrap().remove(0).notes;
+        assert_eq!(notes, vec![third, second, first]);
+        assert!(note_history(&store, &task).contains(&"note added: Called the vendor".to_string()));
+
+        let before = note_history(&store, &task).len();
+        let long = "x".repeat(MAX_REMINDER_NOTE_BODY);
+        let too_long = "x".repeat(MAX_REMINDER_NOTE_BODY + 1);
+        for bad in ["", "   ", "a\nb", "a\rb", "a\tb", too_long.as_str()] {
+            let refused = store.add_reminder_note(task.id.clone(), bad.into());
+            assert!(matches!(refused, Err(CoreError::InvalidInput { .. })), "{bad:?}");
+        }
+        assert_eq!(note_history(&store, &task).len(), before);
+        assert_eq!(store.reminders().unwrap()[0].notes.len(), 3);
+        assert!(store.add_reminder_note(task.id.clone(), long).is_ok());
+    }
+
+    #[test]
+    fn only_the_author_deletes_a_note_unless_any_author() {
+        let (store, _, task) = reminder_fixture();
+        remind(&store, &task, "2030-01-01", ReminderAction::Remind, 0);
+        store.set_actor("Sam Lee");
+        let mine = store.add_reminder_note(task.id.clone(), "Mine".into()).unwrap();
+        store.set_actor("Alex Kim");
+        assert!(matches!(store.delete_reminder_note(mine.id.clone(), false), Err(CoreError::InvalidInput { .. })));
+        assert_eq!(store.reminders().unwrap()[0].notes.len(), 1);
+        store.delete_reminder_note(mine.id.clone(), true).unwrap();
+        assert!(store.reminders().unwrap()[0].notes.is_empty());
+        assert!(note_history(&store, &task).contains(&"note removed: Mine".to_string()));
+        assert!(matches!(store.delete_reminder_note(mine.id, true), Err(CoreError::NotFound { .. })));
+        let own = store.add_reminder_note(task.id.clone(), "Own".into()).unwrap();
+        store.delete_reminder_note(own.id, false).unwrap();
+    }
+
+    #[test]
+    fn notes_survive_set_reminder_and_go_with_clear_reminder() {
+        let (store, _, task) = reminder_fixture();
+        remind(&store, &task, "2030-01-01", ReminderAction::Remind, 0);
+        let note = store.add_reminder_note(task.id.clone(), "Keep".into()).unwrap();
+        let again = remind(&store, &task, "2031-01-01", ReminderAction::Remind, 0);
+        assert_eq!(again.notes, vec![note]);
+        assert_eq!(store.reminders().unwrap()[0].notes, again.notes);
+        store.clear_reminder(task.id.clone()).unwrap();
+        assert!(remind(&store, &task, "2031-01-01", ReminderAction::Remind, 0).notes.is_empty());
+    }
+
+    #[test]
+    fn notes_follow_a_repeating_copy_and_stay_after_a_plain_copy() {
+        let (store, project, task) = reminder_fixture();
+        remind(&store, &task, "2020-01-31", ReminderAction::Copy, 1);
+        let note = store.add_reminder_note(task.id.clone(), "Carry".into()).unwrap();
+        let fired = store.fire_reminders("2020-03-01".into(), false).unwrap();
+        let new_id = fired[0].new_task_id.clone().unwrap();
+        let moved = store.reminders().unwrap().remove(0);
+        assert_eq!((moved.task_id.as_deref(), moved.notes), (Some(new_id.as_str()), vec![note]));
+
+        let other = store.create_task(lane(&store, &project, TaskStatus::Todo).id, "Other".into(), false).unwrap();
+        remind(&store, &other, "2020-01-01", ReminderAction::Copy, 0);
+        let kept = store.add_reminder_note(other.id.clone(), "Stay".into()).unwrap();
+        let fired = store.fire_reminders("2020-03-02".into(), false).unwrap();
+        assert!(fired.iter().any(|f| f.new_task_id.is_some()));
+        let all = store.reminders().unwrap();
+        let stayed = all.into_iter().find(|r| r.task_id.as_deref() == Some(other.id.as_str())).unwrap();
+        assert_eq!(stayed.notes, vec![kept]);
+    }
+
+    #[test]
+    fn deleting_an_item_drops_notes_of_an_unfired_reminder_and_keeps_a_fired_ones() {
+        let (store, project, task) = reminder_fixture();
+        let other = store.create_task(lane(&store, &project, TaskStatus::Todo).id, "Other".into(), false).unwrap();
+        remind(&store, &task, "2020-01-01", ReminderAction::Remind, 0);
+        remind(&store, &other, "2030-01-01", ReminderAction::Remind, 0);
+        store.add_reminder_note(task.id.clone(), "Fired".into()).unwrap();
+        store.add_reminder_note(other.id.clone(), "Unfired".into()).unwrap();
+        store.fire_reminders("2020-03-01".into(), false).unwrap();
+        store.delete_task(task.id).unwrap();
+        store.delete_task(other.id).unwrap();
+        let rows = store.reminders().unwrap();
+        assert_eq!(rows.len(), 1);
+        let bodies: Vec<_> = rows[0].notes.iter().map(|n| n.body.as_str()).collect();
+        assert_eq!(bodies, ["Fired"]);
+        store.delete_reminder_note(rows[0].notes[0].id.clone(), true).unwrap();
+        assert!(store.reminders().unwrap()[0].notes.is_empty());
+    }
+
+    #[test]
+    fn rename_person_renames_note_authors() {
+        let (store, _, task) = reminder_fixture();
+        remind(&store, &task, "2030-01-01", ReminderAction::Remind, 0);
+        store.set_actor("Sam Lee");
+        store.add_reminder_note(task.id, "Hi".into()).unwrap();
+        store.rename_person("Sam Lee".into(), "Sam Lee-Kim".into()).unwrap();
+        assert_eq!(store.reminders().unwrap()[0].notes[0].author, "Sam Lee-Kim");
     }
 
     impl ProjectStore {

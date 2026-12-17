@@ -119,6 +119,10 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
             a.get("repeat_months")?,
         )),
         "clear_reminder" => to_json(store.clear_reminder(a.get("task_id")?)),
+        "add_reminder_note" => to_json(store.add_reminder_note(a.get("task_id")?, a.get("body")?)),
+        "delete_reminder_note" => {
+            to_json(store.delete_reminder_note(a.get("id")?, a.optional("any_author")?.unwrap_or(false)))
+        }
         "reminders" => to_json(store.reminders()),
         "fire_reminders" => to_json(store.fire_reminders(a.get("today")?, a.get("dry_run")?)),
         "dismiss_reminder" => to_json(store.dismiss_reminder(a.get("task_id")?)),
@@ -400,6 +404,30 @@ mod tests {
         assert!(dismissed["dismissed_at"].is_i64());
         assert!(ok(call(&store, "clear_reminder", &json!({ "task_id": new_id }))).is_null());
         assert!(ok(call(&store, "reminders", &json!({}))).as_array().unwrap().is_empty());
+    }
+
+    #[test]
+    fn adds_and_deletes_reminder_notes() {
+        let store = store();
+        let project = ok(call(&store, "create_project", &json!({ "name": "Website" })));
+        let lanes = ok(call(&store, "lanes", &json!({ "project_id": project["id"] })));
+        let task =
+            ok(call(&store, "create_task", &json!({ "lane_id": lanes[1]["id"], "title": "Ship", "at_top": false })));
+        let set = json!({
+            "task_id": task["id"], "remind_on": "2030-01-31", "person": "Sam Lee", "note": "",
+            "action": "remind", "repeat_months": 0
+        });
+        ok(call(&store, "set_reminder", &set));
+        let note = ok(call(&store, "add_reminder_note", &json!({ "task_id": task["id"], "body": " Called " })));
+        assert_eq!(note["body"], "Called");
+        let listed = ok(call(&store, "reminders", &json!({})));
+        assert_eq!(listed[0]["notes"][0]["id"], note["id"]);
+        let refused = call(&store, "add_reminder_note", &json!({ "task_id": task["id"], "body": "a\nb" }));
+        assert_eq!(refused["error"]["kind"], "invalid_input");
+        assert!(ok(call(&store, "delete_reminder_note", &json!({ "id": note["id"] }))).is_null());
+        let listed = ok(call(&store, "reminders", &json!({})));
+        assert_eq!(listed[0]["notes"], json!([]));
+        assert_eq!(call(&store, "delete_reminder_note", &json!({ "id": "nope" }))["error"]["kind"], "not_found");
     }
 
     #[test]

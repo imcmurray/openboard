@@ -36,7 +36,7 @@ Home has four cards. Every row shows the item's ID (such as `OB-12`) and title. 
 
 ### Reminders and Coming up
 
-Above Overdue, a **Reminders** card lists every reminder that came and hasn't been dismissed or snoozed. Everyone sees it, Basics included, and it shows for everyone on the team, not only the person it is for. Each row has the item's ID and title (click it to open the item; for a deleted item it is plain text), the note, **For** *name*, **Came** *date*, and any error in red. Rows for you are marked with an accent bar.
+Above Overdue, a **Reminders** card lists every reminder that came and hasn't been dismissed or snoozed. Everyone sees it, Basics included, and it shows for everyone on the team, not only the person it is for. Each row has the item's ID and title (click it to open the item; for a deleted item it is plain text), the label, "· 3 notes" when it has notes, **For** *name*, **Came** *date*, and any error in red. Rows for you are marked with an accent bar.
 
 - **Dismiss** removes the row.
 - **Snooze** opens a small menu: **1 week** or **1 month**. The reminder comes back as a plain reminder on that date, whatever it was set to do. Press `Esc` to close the menu.
@@ -171,6 +171,15 @@ The Organization page (`#org`) shows who leads and works on each project: one ro
 - Admins can also set a project's lead and members in **Project Settings…**. See [Look, themes, and project settings](08-look-and-themes.md#project-settings).
 - Members don't see the sidebar entry. Opening `#org` shows them the grid read-only.
 - Admins also get a **View** row under the names: **Basics** or **Everyday** for each member. See [Views: Basics, Everyday and power tools](09-roles-and-permissions.md#views-basics-everyday-and-power-tools).
+
+### The Reminders tab (admins)
+
+Admins see two tabs at the top of the page, **People** and **Reminders** (`#org/reminders`). Reminders lists every reminder across projects in one table with the columns Date, Status, Item, Project, For, Action, Repeat, Label and Notes. Click a column title to sort by it; click again to reverse.
+
+- Filter by **Project**, **Person**, **Status** (Not dismissed, the default, All, Scheduled, Due, Dismissed or Error) and **Action**.
+- Click an item's key to open it.
+- **Dismiss** shows on a reminder that has come; **Clear** removes an item's reminder and its notes after asking. You can't edit a reminder here: open the item.
+- Members and an admin using Preview As see no tabs, only People.
 
 ### Rename someone (admins)
 

@@ -587,6 +587,131 @@ async fn should_let_a_member_set_snooze_dismiss_and_clear_a_reminder_but_not_fir
     assert_eq!([snoozed, fired_again, dismissed, cleared], [StatusCode::OK; 4]);
 }
 
+async fn task_with_reminder(fixture: &Fixture) -> Value {
+    let task = todo_task(&fixture.app).await;
+    let set = json!({
+        "task_id": task["id"], "remind_on": "2030-01-31", "person": "Grace", "note": "",
+        "action": "remind", "repeat_months": 0
+    });
+    let (status, answer) = call(&fixture.app, MEMBER_TOKEN, "set_reminder", set).await;
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    task
+}
+
+#[tokio::test]
+async fn should_let_a_member_add_and_delete_their_own_reminder_note() {
+    let fixture = fixture();
+    let task = task_with_reminder(&fixture).await;
+
+    let (added, note) =
+        call(&fixture.app, MEMBER_TOKEN, "add_reminder_note", json!({ "task_id": task["id"], "body": " Called " }))
+            .await;
+    let (deleted, _) =
+        call(&fixture.app, MEMBER_TOKEN, "delete_reminder_note", json!({ "id": note["ok"]["id"] })).await;
+
+    assert_eq!(added, StatusCode::OK, "{note}");
+    assert_eq!((note["ok"]["author"].clone(), note["ok"]["body"].clone()), (json!("Grace"), json!("Called")));
+    assert_eq!(deleted, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn should_not_let_a_member_delete_an_admins_reminder_note_whatever_the_client_says() {
+    let fixture = fixture();
+    let task = task_with_reminder(&fixture).await;
+    let (_, note) =
+        call(&fixture.app, ADMIN_TOKEN, "add_reminder_note", json!({ "task_id": task["id"], "body": "Mine" })).await;
+
+    let (status, answer) =
+        call(&fixture.app, MEMBER_TOKEN, "delete_reminder_note", json!({ "id": note["ok"]["id"], "any_author": true }))
+            .await;
+    let (_, all) = call(&fixture.app, MEMBER_TOKEN, "reminders", json!({})).await;
+
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    assert_eq!(answer["error"]["kind"], "invalid_input");
+    assert_eq!(all["ok"][0]["notes"].as_array().unwrap().len(), 1);
+}
+
+#[tokio::test]
+async fn should_let_an_admin_delete_a_members_reminder_note_whatever_the_client_says() {
+    let fixture = fixture();
+    let task = task_with_reminder(&fixture).await;
+    let (_, note) =
+        call(&fixture.app, MEMBER_TOKEN, "add_reminder_note", json!({ "task_id": task["id"], "body": "Theirs" })).await;
+
+    let (status, answer) =
+        call(&fixture.app, ADMIN_TOKEN, "delete_reminder_note", json!({ "id": note["ok"]["id"], "any_author": false }))
+            .await;
+    let (_, all) = call(&fixture.app, ADMIN_TOKEN, "reminders", json!({})).await;
+
+    assert_eq!(status, StatusCode::OK, "{answer}");
+    assert!(all["ok"][0]["notes"].as_array().unwrap().is_empty());
+}
+
+#[tokio::test]
+async fn should_carry_every_note_to_the_new_item_when_a_repeating_copy_fires_among_others() {
+    let fixture = fixture();
+    let first = todo_task(&fixture.app).await;
+    let lane = first_lane(&fixture.app, first["project_id"].as_str().unwrap()).await;
+    let (_, created) = call(
+        &fixture.app,
+        ADMIN_TOKEN,
+        "create_task",
+        json!({ "lane_id": lane, "title": "Renew cert", "at_top": false }),
+    )
+    .await;
+    let second = created["ok"].clone();
+    // Two copy reminders that repeat and are due in the same call; the earlier one fires first.
+    for (task, on) in [(&first, "2020-01-15"), (&second, "2020-01-31")] {
+        let set = json!({
+            "task_id": task["id"], "remind_on": on, "person": "Grace", "note": "",
+            "action": "copy", "repeat_months": 12
+        });
+        let (status, answer) = call(&fixture.app, MEMBER_TOKEN, "set_reminder", set).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    for (token, body) in [(MEMBER_TOKEN, "One"), (ADMIN_TOKEN, "Two")] {
+        let arguments = json!({ "task_id": second["id"], "body": body });
+        let (status, answer) = call(&fixture.app, token, "add_reminder_note", arguments).await;
+        assert_eq!(status, StatusCode::OK, "{answer}");
+    }
+    let (_, before) = call(&fixture.app, ADMIN_TOKEN, "reminders", json!({})).await;
+    let notes_before = before["ok"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|r| r["task_id"] == second["id"])
+        .map(|r| r["notes"].clone())
+        .unwrap();
+    assert_eq!(notes_before.as_array().unwrap().len(), 2);
+
+    let (status, fired) =
+        call(&fixture.app, ADMIN_TOKEN, "fire_reminders", json!({ "today": "2020-03-01", "dry_run": false })).await;
+    assert_eq!(status, StatusCode::OK, "{fired}");
+    let entries = fired["ok"].as_array().unwrap();
+    assert_eq!(entries.len(), 2, "{fired}");
+    let mine = entries.iter().find(|entry| entry["task_id"] == second["id"]).unwrap();
+    let new_id = mine["new_task_id"].clone();
+    assert!(new_id.is_string(), "{fired}");
+
+    let (_, after) = call(&fixture.app, ADMIN_TOKEN, "reminders", json!({})).await;
+    let all = after["ok"].as_array().unwrap();
+    let moved = all.iter().find(|r| r["task_id"] == new_id).expect("the copy has the reminder");
+    assert_eq!(moved["notes"], notes_before);
+    assert!(all.iter().all(|r| r["task_id"] != second["id"]), "the old item has no reminder");
+}
+
+#[tokio::test]
+async fn should_refuse_a_multi_line_or_overlong_reminder_note() {
+    let fixture = fixture();
+    let task = task_with_reminder(&fixture).await;
+
+    for body in ["one\ntwo".to_string(), "x".repeat(501)] {
+        let (status, answer) =
+            call(&fixture.app, MEMBER_TOKEN, "add_reminder_note", json!({ "task_id": task["id"], "body": body })).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
+    }
+}
+
 #[tokio::test]
 async fn should_refuse_a_reminder_for_someone_who_is_not_on_the_team() {
     let fixture = fixture();

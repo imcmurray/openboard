@@ -494,7 +494,7 @@ fn Reminder(task: Memo<Option<Task>>) -> impl IntoView {
                     </select>
                 </label>
                 <label class="reminder-field">
-                    <span>"Note"</span>
+                    <span>"Label"</span>
                     <input
                         type="text"
                         maxlength="200"
@@ -544,28 +544,133 @@ fn Reminder(task: Memo<Option<Task>>) -> impl IntoView {
             <p class="reminder-came">{format!("The reminder came on {}.", time::local_date(at, super::timezone_offset(at)))}</p>
         })
     };
+    // Every item opens with the section closed; nothing is saved or sent by opening it.
+    let open = RwSignal::new(false);
+    let typed = RwSignal::new(String::new());
+    let item_id = Memo::new(move |_| task_id());
+    Effect::new(move |_| {
+        item_id.track();
+        open.set(false);
+        typed.set(String::new());
+    });
+    let add_note = move || {
+        let Some(id) = task_id() else { return };
+        let body = typed.get_untracked();
+        if body.trim().is_empty() {
+            return;
+        }
+        if !has.get_untracked() {
+            state.notify("Save a reminder first, then add notes.".to_string());
+            return;
+        }
+        state.change("add_reminder_note", json!({ "task_id": id, "body": body }), move |_| typed.set(String::new()));
+    };
+    let due = move || existing.with(|reminder| reminder.as_ref().is_some_and(reminders::is_due));
+    let errored = move || existing.with(|reminder| reminder.as_ref().is_some_and(|r| r.last_error.is_some()));
     view! {
-        {move || {
-            if state.shows(Feature::Reminders) {
-                view! {
-                    <section class="reminder-section">
-                        <h3>"Reminder"</h3>
-                        {came}
-                        {form()}
-                    </section>
-                }.into_any()
-            } else if has.get() {
-                view! {
-                    <section class="reminder-section">
-                        <h3>"Reminder"</h3>
-                        <p class="reminder-summary">{move || existing.get().map(|reminder| reminders::summary(&reminder))}</p>
-                        {came}
-                    </section>
-                }.into_any()
-            } else {
-                ().into_any()
-            }
-        }}
+        <section class="reminder-section">
+            <h3 class="reminder-heading">
+                <button
+                    type="button"
+                    class="reminder-toggle"
+                    aria-expanded=move || open.get().to_string()
+                    aria-controls="reminder-body"
+                    on:click=move |_| open.update(|open| *open = !*open)
+                >
+                    <span class="reminder-toggle-text">{move || existing.with(|reminder| reminders::summary(reminder.as_ref()))}</span>
+                    <Show when=due><span class="chip reminder-due">"Due"</span></Show>
+                    <Show when=errored><span class="chip reminder-error">"Error"</span></Show>
+                </button>
+            </h3>
+            <div id="reminder-body" class="reminder-body" hidden=move || !open.get()>
+                {move || {
+                    if state.shows(Feature::Reminders) {
+                        view! {
+                            {came}
+                            {form()}
+                            <ReminderNotes existing=existing deletable=true />
+                            <div class="reminder-note-add">
+                                <input
+                                    type="text"
+                                    aria-label="New note"
+                                    maxlength="500"
+                                    placeholder="Add a note"
+                                    prop:value=move || typed.get()
+                                    on:input=move |event| typed.set(event_target_value(&event))
+                                    on:keydown=move |event: web_sys::KeyboardEvent| {
+                                        if event.key() == "Enter" {
+                                            event.prevent_default();
+                                            add_note();
+                                        }
+                                    }
+                                />
+                                <button type="button" class="button" on:click=move |_| add_note()>"Add note"</button>
+                            </div>
+                        }.into_any()
+                    } else {
+                        view! {
+                            {move || if has.get() {
+                                view! {
+                                    <p class="reminder-summary">{move || existing.get().map(|reminder| reminders::description(&reminder))}</p>
+                                    {came}
+                                    <ReminderNotes existing=existing deletable=false />
+                                }.into_any()
+                            } else {
+                                view! { <p class="muted">"No reminder."</p> }.into_any()
+                            }}
+                        }.into_any()
+                    }
+                }}
+            </div>
+        </section>
+    }
+}
+
+/// A reminder's notes, newest first: the note, who wrote it and when. Only the author (or an admin)
+/// gets a delete button, and only where the view can change reminders.
+#[component]
+fn ReminderNotes(existing: Memo<Option<reminders::Reminder>>, deletable: bool) -> impl IntoView {
+    let state = expect_context::<State>();
+    move || {
+        let notes = existing.with(|reminder| reminder.as_ref().map(|reminder| reminder.notes.clone()));
+        let notes = notes.unwrap_or_default();
+        if notes.is_empty() {
+            return match existing.with(Option::is_some) {
+                true => view! { <p class="muted reminder-no-notes">"No notes yet."</p> }.into_any(),
+                false => ().into_any(),
+            };
+        }
+        let me = state.my_name();
+        let admin = state.is_admin();
+        view! {
+            <ul class="reminder-notes">
+                {notes.into_iter().map(|note| {
+                    let delete = (deletable && reminders::can_delete_note(&note, &me, admin)).then(|| {
+                        let id = note.id.clone();
+                        view! {
+                            <button
+                                type="button"
+                                class="reminder-note-delete"
+                                aria-label="Delete note"
+                                title="Delete note"
+                                on:click=move |_| state.change("delete_reminder_note", json!({ "id": id }), |_| {})
+                            >"×"</button>
+                        }
+                    });
+                    let at = note.created_at;
+                    view! {
+                        <li>
+                            <span class="reminder-note-body">{note.body.clone()}</span>
+                            <span class="reminder-note-meta muted">
+                                {note.author.clone()}" · "{time::local_date(at, super::timezone_offset(at))}
+                            </span>
+                            {delete}
+                        </li>
+                    }
+                }).collect_view()}
+            </ul>
+        }
+        .into_any()
     }
 }
 

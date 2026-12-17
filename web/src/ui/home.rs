@@ -77,6 +77,7 @@ fn Reminders() -> impl IntoView {
                             reminder.last_fired_at,
                             reminder.note.clone(),
                             reminder.last_error.clone(),
+                            reminder.notes.len(),
                         )
                     }
                     children=move |reminder: Reminder| view! { <ReminderRow reminder=reminder /> }
@@ -121,6 +122,8 @@ fn ReminderRow(reminder: Reminder) -> impl IntoView {
             <div class="reminder-main">
                 {title}
                 {(!reminder.note.is_empty()).then(|| view! { <span class="reminder-note">{reminder.note.clone()}</span> })}
+                {reminders::notes_count_text(reminder.notes.len())
+                    .map(|text| view! { <span class="reminder-notes-count muted">{text}</span> })}
             </div>
             <div class="reminder-meta muted">
                 <span>{format!("For {}", reminder.person)}</span>

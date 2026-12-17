@@ -457,6 +457,19 @@ pub struct TaskReminder {
     pub last_fired_on: Option<String>,
     #[serde(default)]
     pub snoozed_from: Option<String>,
+    /// The reminder's dated notes, newest first.
+    #[serde(default)]
+    pub notes: Vec<ReminderNote>,
+}
+
+/// One dated line in a reminder's note log.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ReminderNote {
+    pub id: String,
+    pub author: String,
+    /// Epoch milliseconds.
+    pub created_at: i64,
+    pub body: String,
 }
 
 /// What one firing did, as `fire_reminders` reports it.
@@ -473,6 +486,8 @@ pub struct FiredReminder {
 pub const REMINDER_ACTOR: &str = "Reminder";
 /// The longest reminder note, in characters.
 pub const MAX_REMINDER_NOTE: usize = 200;
+/// The longest line in a reminder's note log, in characters.
+pub const MAX_REMINDER_NOTE_BODY: usize = 500;
 /// The longest repeat interval, in months.
 pub const MAX_REPEAT_MONTHS: u32 = 120;
 

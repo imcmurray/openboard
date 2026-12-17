@@ -87,6 +87,7 @@ The part of the address after `#` says which page is open. Reload, Back and Forw
 | `#me` | My work |
 | `#team` | Team |
 | `#org` | Organization (admins; read-only for members) |
+| `#org/reminders` | Organization, Reminders tab (admins; members see People) |
 | `#OB` | Project OB, Board tab |
 | `#OB/overview`, `#OB/modules`, `#OB/labels` | That project's Overview, Modules or Labels tab |
 | `#OB/archived` | That project's Archived Items |

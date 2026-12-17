@@ -385,6 +385,12 @@ impl Change {
             _ if self.field == "unchecked" => format!("Unchecked: {}", self.new_value),
             _ if self.field == "links" && self.old_value.is_empty() => format!("Linked: {}", self.new_value),
             _ if self.field == "links" => format!("Unlinked: {}", self.old_value),
+            _ if self.field == "reminder" && self.new_value.starts_with("note added: ") => {
+                format!("Reminder note added: {}", &self.new_value["note added: ".len()..])
+            }
+            _ if self.field == "reminder" && self.new_value.starts_with("note removed: ") => {
+                format!("Reminder note removed: {}", &self.new_value["note removed: ".len()..])
+            }
             _ if self.field == "reminder" && self.new_value.is_empty() => "Reminder cleared".to_string(),
             _ if self.field == "reminder" => format!("Reminder: {}", self.new_value),
             _ if self.field == "reminder fired" => format!("Reminder fired: {}", self.new_value),
@@ -872,6 +878,14 @@ pub(crate) mod tests {
             .map(|field| Change { seq: 1, ..change(field, "", "x", "Sam") })
             .collect();
         assert_eq!(undoable(&history), [false; 4]);
+    }
+
+    #[test]
+    fn should_describe_reminder_note_entries() {
+        let added = change("reminder", "", "note added: Called the vendor", "Sam");
+        let removed = change("reminder", "", "note removed: Called the vendor", "Sam");
+        assert_eq!(added.describe(), "Reminder note added: Called the vendor");
+        assert_eq!(removed.describe(), "Reminder note removed: Called the vendor");
     }
 
     #[test]

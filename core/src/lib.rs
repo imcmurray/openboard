@@ -15,7 +15,7 @@ pub use error::CoreError;
 pub use git::{CommitDetails, GitCommit};
 pub use model::{
     AgentSession, Cycle, FiredReminder, Lane, Module, NewProject, Pin, PinKind, Priority, Project, ReminderAction,
-    TaskChange, TaskItem, TaskKind, TaskLabel, TaskReminder, TaskStatus, ThemeMode,
+    ReminderNote, TaskChange, TaskItem, TaskKind, TaskLabel, TaskReminder, TaskStatus, ThemeMode,
 };
 pub use search::SearchResults;
 pub use store::ProjectStore;

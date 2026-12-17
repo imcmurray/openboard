@@ -684,7 +684,7 @@ pub fn DialogHost() -> impl IntoView {
             Some(Dialog::ProjectSettings(id) | Dialog::ThemeEditor(id)) => {
                 !state.projects.with(|projects| projects.iter().any(|project| &project.id == id))
             }
-            Some(Dialog::YourView { .. }) => false,
+            Some(Dialog::YourView { .. } | Dialog::ClearReminder { .. }) => false,
             Some(Dialog::RenamePerson(name)) => {
                 !state.team.with(|team| team.iter().any(|teammate| &teammate.name == name))
             }
@@ -715,6 +715,9 @@ pub fn DialogHost() -> impl IntoView {
             Dialog::YourView { raised } => view! { <super::org::YourView raised=raised /> }.into_any(),
             Dialog::RenamePerson(name) => {
                 state.is_admin().then(|| view! { <super::org::RenamePerson name=name /> }).into_any()
+            }
+            Dialog::ClearReminder { task_id, name } => {
+                view! { <super::org::ClearReminder task_id=task_id name=name /> }.into_any()
             }
         })}
     }
