@@ -116,6 +116,10 @@ The light or dark mode, Glass or Solid, card fields, density, and the Backlog an
 
 Open **Appearance** (the sliders icon at the bottom of the sidebar) and choose **Solid**. Solid also applies by itself when your system asks for reduced transparency.
 
+### Is Glass slow on older or office computers?
+
+It shouldn't be. When nothing moves, Glass does no work: in a test it ran for over a minute with no animation frames, no long tasks and no redrawing of its lenses. Opening a menu took about 24 ms in Glass, about 25 ms with the graphics card turned off, and about 16 ms in Solid. If the page still feels slow, open **Appearance** and choose **Solid**. See [Glass](08-look-and-themes.md#glass) for what Glass draws.
+
 ### The sidebar is gone.
 
 You hid it with <kbd>\\</kbd> or **Hide Sidebar**. Press <kbd>\\</kbd> again, or click the **Show sidebar** button (three lines) at the top left of the page. The choice is saved in this browser. See [Projects and the sidebar](03-projects-and-sidebar.md).
