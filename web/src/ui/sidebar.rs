@@ -163,6 +163,7 @@ pub fn ProjectTabs() -> impl IntoView {
     view! {
         <Show when=move || has_project.get()>
             <div class="project-tabs" role="tablist" aria-label="Project" on:keydown=keydown>
+                <super::liquid::LiquidLayer items="button" selected="[aria-selected=\"true\"]" />
                 {Tab::SHOWN.into_iter().map(|tab| {
                     let selected = move || current.get() == Some(tab);
                     // One tab takes the Tab key: the selected one, or Board when none is.
@@ -617,6 +618,7 @@ pub fn SpaceBar() -> impl IntoView {
                 on:dragleave=move |event| leave_list(state, &event)
                 on:drop=move |event| finish_drag(state, &event)
             >
+                <super::liquid::LiquidLayer items=".space" selected="[aria-current=\"true\"]" />
                 <For
                     each=move || state.projects.get()
                     key=|project| {
