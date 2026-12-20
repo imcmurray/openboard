@@ -5,6 +5,7 @@ mod board;
 mod board_menus;
 mod home;
 mod keys;
+mod lens;
 mod menu;
 mod new_item;
 mod org;
@@ -1331,6 +1332,7 @@ pub fn App() -> impl IntoView {
 
     // Before the first render, so the page never flashes the wrong surfaces.
     apply_appearance(state.appearance.get_untracked());
+    let lens_on = lens::enable_if_supported();
     Effect::new(move |previous: Option<Appearance>| {
         let appearance = state.appearance.get();
         apply_appearance(appearance);
@@ -1447,6 +1449,7 @@ pub fn App() -> impl IntoView {
             class:sidebar-hidden=move || state.sidebar_hidden.get()
             style=move || theme.with(theme::css_variables)
         >
+            {lens_on.then(|| view! { <lens::LensFilters /> })}
             <Sidebar />
             // The palette acts as a modal: hide what is behind it from focus and assistive technology.
             <main class="page" aria-hidden=move || state.searching.get().then_some("true") inert=move || state.searching.get()>

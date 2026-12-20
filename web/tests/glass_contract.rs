@@ -1,7 +1,7 @@
 //! Checks of the Liquid Glass material that can be read from style.css, and that style.css and
 //! `glass.rs` agree. Run it with `cargo test --test glass_contract`.
 
-use openboard_web::{glass, theme};
+use openboard_web::{glass, lens, theme};
 
 const CSS: &str = include_str!("../style.css");
 
@@ -104,6 +104,11 @@ fn declared_names(body: &str, prefix: &str) -> Vec<String> {
 const LIGHT_PATH: &str = ":root, .sidebar[data-space-mode=\"light\"]";
 const DARK_MEDIA_PATH: &str = "@media (prefers-color-scheme: dark) >> :root:not([data-theme=\"light\"])";
 const DARK_PATH: &str = ":root[data-theme=\"dark\"], .sidebar[data-space-mode=\"dark\"]";
+
+/// The one rule that applies the lens to the floating glass surfaces.
+fn lens_apply_path() -> String {
+    format!("html.lens:not(.solid) :where({})[data-lens]", lens::SELECTOR)
+}
 
 fn neutral_blocks() -> Vec<(&'static str, String)> {
     vec![
@@ -295,10 +300,104 @@ fn should_trap_no_popup_with_the_material() {
         for declaration in body.split(';') {
             let Some((name, value)) = declaration.split_once(':') else { continue };
             if name.trim().ends_with("backdrop-filter") {
-                assert_eq!(value.trim(), "var(--glass-filter)", "{path}");
+                let apply = path == lens_apply_path();
+                let expected = if apply { "var(--lens) var(--glass-filter)" } else { "var(--glass-filter)" };
+                assert_eq!(value.trim(), expected, "{path}");
             }
         }
     }
+}
+
+// The lens (stage 2)
+
+const LENS_PREFIX: &str = "html.lens:not(.solid) ";
+const LENS_MEDIA: [&str; 3] =
+    ["@media (prefers-reduced-transparency: reduce)", "@media (prefers-contrast: more)", "@media (forced-colors: active)"];
+
+#[test]
+fn should_have_one_top_level_lens_rule_per_slot() {
+    let blocks: Vec<_> = rules(CSS).into_iter().filter(|(_, body)| body.contains("url(#lens")).collect();
+    assert_eq!(blocks.len(), lens::SLOTS);
+    for (path, _) in &blocks {
+        assert!(!path.contains(" >> "), "nested: {path}");
+        assert!(path.starts_with(LENS_PREFIX), "{path}");
+    }
+    for k in 0..lens::SLOTS {
+        let path = format!("{LENS_PREFIX}[data-lens=\"{k}\"]");
+        let found: Vec<_> = blocks.iter().filter(|(found, _)| *found == path).collect();
+        assert_eq!(found.len(), 1, "slot {k}");
+        assert_eq!(value(&found[0].1, "--lens"), Some(format!("url(#{})", lens::filter_id(k))), "slot {k}");
+    }
+}
+
+#[test]
+fn should_apply_the_lens_in_exactly_one_rule() {
+    let path = lens_apply_path();
+    let found: Vec<_> = rules(CSS).into_iter().filter(|(found, _)| *found == path).collect();
+    assert_eq!(found.len(), 1, "apply rule `{path}`");
+    for name in ["backdrop-filter", "-webkit-backdrop-filter"] {
+        assert_eq!(value(&found[0].1, name).as_deref(), Some("var(--lens) var(--glass-filter)"), "{name}");
+    }
+    for banned in [".panel", ".sidebar", ".space-bar", ".space-row", ".project"] {
+        assert!(!lens::SELECTOR.contains(banned), "SELECTOR contains {banned}");
+    }
+}
+
+#[test]
+fn should_gate_everything_lens_under_html_lens_not_solid() {
+    let mentions = |text: &str| text.contains("data-lens") || text.contains("--lens") || text.contains("url(#lens");
+    let mut seen = 0;
+    for (path, body) in rules(CSS) {
+        if mentions(&path) || mentions(&body) {
+            seen += 1;
+            let last = path.rsplit(" >> ").next().unwrap_or_default();
+            assert!(last.starts_with(LENS_PREFIX), "ungated: {path}");
+        }
+    }
+    assert!(seen >= lens::SLOTS + 1 + LENS_MEDIA.len(), "only {seen} lens blocks");
+}
+
+#[test]
+fn should_switch_the_lens_off_for_reduced_transparency_contrast_and_forced_colours() {
+    let needle = format!(":where({})[data-lens]", lens::SELECTOR);
+    let apply_at = CSS.find(&format!("{LENS_PREFIX}{needle}")).expect("the apply rule");
+    for media in LENS_MEDIA {
+        let path = format!("{media} >> {}", lens_apply_path());
+        let found: Vec<_> = rules(CSS).into_iter().filter(|(found, _)| *found == path).collect();
+        assert_eq!(found.len(), 1, "{path}");
+        for name in ["backdrop-filter", "-webkit-backdrop-filter"] {
+            assert_eq!(value(&found[0].1, name).as_deref(), Some("var(--glass-filter)"), "{media} {name}");
+        }
+        // This media block's own rule: the first one after its header that is past the apply rule.
+        let header_at = CSS[apply_at..].find(media).map(|at| at + apply_at).unwrap_or_else(|| panic!("{media} after"));
+        let rule_at = CSS[header_at..].find(&needle).map(|at| at + header_at).expect("its lens rule");
+        assert!(rule_at > apply_at, "{media}");
+    }
+}
+
+#[test]
+fn should_keep_the_lens_glue_free_of_frame_and_timer_loops() {
+    let glue = include_str!("../src/ui/lens.rs");
+    assert!(glue.contains("ResizeObserver"));
+    for banned in ["request_animation_frame", "set_interval", "set_timeout"] {
+        assert!(!glue.contains(banned), "ui/lens.rs mentions {banned}");
+    }
+}
+
+#[test]
+fn should_keep_the_lens_maths_pure_and_credited() {
+    let maths = include_str!("../src/lens.rs");
+    for needed in ["rust-glass", "MIT", "Apache-2.0"] {
+        assert!(maths.contains(needed), "missing {needed}");
+    }
+    for banned in ["web_sys", "js_sys", "leptos"] {
+        assert!(!maths.contains(banned), "lens.rs mentions {banned}");
+    }
+}
+
+#[test]
+fn should_mention_chromium_in_the_docs() {
+    assert!(include_str!("../../docs/web/08-look-and-themes.md").contains("Chromium"));
 }
 
 // style.css against glass.rs
