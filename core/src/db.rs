@@ -958,6 +958,17 @@ pub(crate) fn pins(conn: &Connection, project_id: Option<&str>) -> Result<Vec<Pi
     Ok(pins)
 }
 
+/// A project's pins in sidebar order, leaving out pins of archived tasks.
+pub(crate) fn listed_pins(conn: &Connection, project_id: &str) -> Result<Vec<Pin>, CoreError> {
+    let sql = format!(
+        "SELECT {PIN_COLUMNS} FROM pin WHERE project_id = ?1
+         AND (task_id IS NULL OR task_id NOT IN (SELECT id FROM task WHERE archived_at IS NOT NULL))
+         ORDER BY sort_order, id"
+    );
+    let pins = conn.prepare_cached(&sql)?.query_map([project_id], pin_from_row)?.collect::<Result<_, _>>()?;
+    Ok(pins)
+}
+
 pub(crate) fn pin_for_item(conn: &Connection, kind: PinKind, item_id: &str) -> Result<Option<Pin>, CoreError> {
     let column = pin_column(kind);
     let sql = format!("SELECT {PIN_COLUMNS} FROM pin WHERE {column} = ?1");

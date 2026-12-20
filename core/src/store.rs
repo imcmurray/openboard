@@ -819,7 +819,6 @@ impl ProjectStore {
         Ok(snoozed)
     }
 
-    /// The project's pins, in sidebar order.
     /// Renames a person everywhere the board keeps their name: items assigned to them, the projects
     /// they lead or are on, and History (who made each change, and assignee changes). For a team
     /// member whose name changed; the server checks the new name isn't someone else's. A name with
@@ -891,8 +890,9 @@ impl ProjectStore {
         Ok(saved)
     }
 
+    /// The project's pins, in sidebar order. Pins of archived tasks are left out.
     pub fn pins(&self, project_id: String) -> Result<Vec<Pin>, CoreError> {
-        db::pins(&self.connection(), Some(&project_id))
+        db::listed_pins(&self.connection(), &project_id)
     }
 
     /// Pins a task, cycle, or module to the end of its project's pins. Pinning twice keeps one pin.
@@ -916,26 +916,33 @@ impl ProjectStore {
         Ok(())
     }
 
-    /// Moves a pin to `index` among its project's pins and returns them in the new order.
+    /// Moves a pin to `index` among its project's listed pins (those of archived tasks are hidden and
+    /// don't count) and returns the listed pins in the new order. Hidden pins keep their relative order.
     pub fn move_pin(&self, id: String, index: u32) -> Result<Vec<Pin>, CoreError> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
         let all = db::pins(&transaction, None)?;
         let pin = all.iter().find(|pin| pin.id == id).cloned().ok_or_else(|| CoreError::not_found(&id))?;
+        let listed: Vec<String> = db::listed_pins(&transaction, &pin.project_id)?.into_iter().map(|p| p.id).collect();
         let mut order: Vec<String> = all
             .iter()
             .filter(|other| other.project_id == pin.project_id && other.id != id)
             .map(|other| other.id.clone())
             .collect();
-        order.insert((index as usize).min(order.len()), id);
+        let visible_rest: Vec<&String> = order.iter().filter(|other| listed.contains(other)).collect();
+        let at = match visible_rest.get(index as usize) {
+            Some(target) => order.iter().position(|other| other == *target).unwrap_or(order.len()),
+            None => order.len(),
+        };
+        order.insert(at, id);
         db::set_pin_order(&transaction, &order)?;
-        let pins = db::pins(&transaction, Some(&pin.project_id))?;
+        let pins = db::listed_pins(&transaction, &pin.project_id)?;
         transaction.commit()?;
         Ok(pins)
     }
 
-    /// Hides a task from the board, lists, and search without deleting it. Its pins go; its history
-    /// stays and notes the archive.
+    /// Hides a task from the board, lists, and search without deleting it. Its pin stays but is
+    /// hidden until the task is restored; its history stays and notes the archive.
     pub fn archive_task(&self, id: String) -> Result<TaskItem, CoreError> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
@@ -948,13 +955,13 @@ impl ProjectStore {
         let actor = self.current_actor();
         end_claim_if_finished(&transaction, &archived, &actor)?;
         let archived = db::task(&transaction, &id)?;
-        db::delete_pin_for_item(&transaction, PinKind::Task, &id)?;
         record(&transaction, &id, "archived", "", "", &actor)?;
         transaction.commit()?;
         Ok(archived)
     }
 
-    /// Puts an archived task back on the board, in the lane it left.
+    /// Puts an archived task back on the board, in the lane it left. Its pin, if it has one, shows
+    /// again where it was.
     pub fn restore_task(&self, id: String) -> Result<TaskItem, CoreError> {
         let mut connection = self.connection();
         let transaction = connection.transaction()?;
@@ -2899,6 +2906,139 @@ mod tests {
     }
 
     #[test]
+    fn archiving_hides_a_pin_and_restoring_brings_it_back() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let a = store.create_task(todo.id.clone(), "A".into(), false).unwrap();
+        let t = store.create_task(todo.id.clone(), "T".into(), false).unwrap();
+        let cycle = store
+            .create_cycle(project.id.clone(), "Sprint 1".into(), "2026-12-01".into(), "2026-12-14".into())
+            .unwrap();
+        let module = store.create_module(project.id.clone(), "Launch".into(), String::new()).unwrap();
+        store.pin_item(PinKind::Task, a.id.clone()).unwrap();
+        let t_pin = store.pin_item(PinKind::Task, t.id.clone()).unwrap();
+        store.pin_item(PinKind::Cycle, cycle.id.clone()).unwrap();
+        store.pin_item(PinKind::Module, module.id.clone()).unwrap();
+        let before = store.pins(project.id.clone()).unwrap();
+        assert_eq!(before.len(), 4);
+        let history_before = store.task_history(t.id.clone()).unwrap().len();
+
+        store.archive_task(t.id.clone()).unwrap();
+        let hidden = store.pins(project.id.clone()).unwrap();
+        let kinds: Vec<PinKind> = hidden.iter().map(|pin| pin.kind).collect();
+        assert_eq!(kinds, [PinKind::Task, PinKind::Cycle, PinKind::Module]);
+        assert!(hidden.iter().all(|pin| pin.id != t_pin.id));
+        assert_eq!(store.pin_item(PinKind::Task, t.id.clone()).unwrap().id, t_pin.id);
+        assert_eq!(store.pins(project.id.clone()).unwrap(), hidden);
+
+        store.restore_task(t.id.clone()).unwrap();
+        let after = store.pins(project.id.clone()).unwrap();
+        assert_eq!(after, before);
+        let restored = after.iter().find(|pin| pin.id == t_pin.id).unwrap();
+        assert_eq!(restored.sort_order, t_pin.sort_order);
+
+        let fields: Vec<String> = store.task_history(t.id.clone()).unwrap().into_iter().map(|c| c.field).collect();
+        assert_eq!(fields.len(), history_before + 2);
+        assert_eq!(&fields[..2], ["restored", "archived"]);
+    }
+
+    #[test]
+    fn unpin_and_delete_still_remove_a_pin() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let live = store.create_task(todo.id.clone(), "Live".into(), false).unwrap();
+        let shelved = store.create_task(todo.id.clone(), "Shelved".into(), false).unwrap();
+        let gone = store.create_task(todo.id.clone(), "Gone".into(), false).unwrap();
+        let gone_archived = store.create_task(todo.id.clone(), "Gone archived".into(), false).unwrap();
+        let pins: Vec<Pin> = [&live, &shelved, &gone, &gone_archived]
+            .iter()
+            .map(|task| store.pin_item(PinKind::Task, task.id.clone()).unwrap())
+            .collect();
+
+        store.unpin_item(PinKind::Task, live.id.clone()).unwrap();
+        assert!(store.pins(project.id.clone()).unwrap().iter().all(|pin| pin.id != pins[0].id));
+
+        store.archive_task(shelved.id.clone()).unwrap();
+        store.unpin_item(PinKind::Task, shelved.id.clone()).unwrap();
+        store.restore_task(shelved.id.clone()).unwrap();
+        assert!(store.pins(project.id.clone()).unwrap().iter().all(|pin| pin.id != pins[1].id));
+        store.unpin_item(PinKind::Task, shelved.id.clone()).unwrap();
+
+        store.archive_task(gone_archived.id.clone()).unwrap();
+        store.delete_task(gone.id.clone()).unwrap();
+        store.delete_task(gone_archived.id.clone()).unwrap();
+        assert!(store.pins(project.id.clone()).unwrap().is_empty());
+        let json = store.export_json().unwrap();
+        for pin in &pins {
+            assert!(!json.contains(&pin.id));
+        }
+    }
+
+    #[test]
+    fn a_new_pin_goes_after_a_hidden_one() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let t = store.create_task(todo.id.clone(), "T".into(), false).unwrap();
+        let n = store.create_task(todo.id.clone(), "New".into(), false).unwrap();
+        let t_pin = store.pin_item(PinKind::Task, t.id.clone()).unwrap();
+        store.archive_task(t.id.clone()).unwrap();
+
+        let new_pin = store.pin_item(PinKind::Task, n.id.clone()).unwrap();
+        assert!(new_pin.sort_order > t_pin.sort_order);
+        assert_eq!(store.pins(project.id.clone()).unwrap(), [new_pin.clone()]);
+        store.restore_task(t.id.clone()).unwrap();
+        assert_eq!(store.pins(project.id.clone()).unwrap(), [t_pin, new_pin]);
+    }
+
+    #[test]
+    fn moving_a_pin_with_a_hidden_pin_present_keeps_orders_distinct() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let [a, t, b] = ["A", "T", "B"].map(|title| store.create_task(todo.id.clone(), title.into(), false).unwrap());
+        let a_pin = store.pin_item(PinKind::Task, a.id.clone()).unwrap();
+        let t_pin = store.pin_item(PinKind::Task, t.id.clone()).unwrap();
+        let b_pin = store.pin_item(PinKind::Task, b.id.clone()).unwrap();
+        store.archive_task(t.id.clone()).unwrap();
+
+        let moved = store.move_pin(b_pin.id.clone(), 0).unwrap();
+        assert_eq!(moved.iter().map(|pin| pin.id.clone()).collect::<Vec<_>>(), [b_pin.id.clone(), a_pin.id.clone()]);
+
+        store.restore_task(t.id.clone()).unwrap();
+        let all = store.pins(project.id.clone()).unwrap();
+        assert_eq!(all.len(), 3);
+        assert_eq!(all[0].id, b_pin.id);
+        assert!(all.iter().any(|pin| pin.id == t_pin.id));
+        let mut orders: Vec<i64> = all.iter().map(|pin| pin.sort_order).collect();
+        orders.dedup();
+        assert_eq!(orders.len(), 3);
+    }
+
+    #[test]
+    fn export_keeps_a_hidden_pin_and_import_restores_it_hidden() {
+        let store = store();
+        let project = store.create_project("Website".into()).unwrap();
+        let todo = lane(&store, &project, TaskStatus::Todo);
+        let [a, t, b] = ["A", "T", "B"].map(|title| store.create_task(todo.id.clone(), title.into(), false).unwrap());
+        for task in [&a, &t, &b] {
+            store.pin_item(PinKind::Task, task.id.clone()).unwrap();
+        }
+        let before = store.pins(project.id.clone()).unwrap();
+        store.archive_task(t.id.clone()).unwrap();
+
+        let json = store.export_json().unwrap();
+        assert!(json.contains(&before[1].id));
+        let copy = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        copy.import_json(json, ImportMode::Replace).unwrap();
+        assert_eq!(copy.pins(project.id.clone()).unwrap().len(), 2);
+        copy.restore_task(t.id.clone()).unwrap();
+        assert_eq!(copy.pins(project.id.clone()).unwrap(), before);
+    }
+
+    #[test]
     fn task_history_lists_each_change_newest_first() {
         let store = store();
         let project = store.create_project("Website".into()).unwrap();
@@ -2948,7 +3088,7 @@ mod tests {
         let todo = lane(&store, &project, TaskStatus::Todo);
         let task = store.create_task(todo.id.clone(), "Old idea".into(), false).unwrap();
         store.create_task(todo.id.clone(), "Keep".into(), false).unwrap();
-        store.pin_item(PinKind::Task, task.id.clone()).unwrap();
+        let pin = store.pin_item(PinKind::Task, task.id.clone()).unwrap();
 
         let archived = store.archive_task(task.id.clone()).unwrap();
         assert!(archived.archived_at.is_some());
@@ -2969,6 +3109,7 @@ mod tests {
         assert_eq!(titles(store.tasks(project.id.clone()).unwrap()), ["Old idea", "Keep"]);
         let fields: Vec<String> = store.task_history(task.id.clone()).unwrap().into_iter().map(|c| c.field).collect();
         assert_eq!(&fields[..2], ["restored", "archived"]);
+        assert_eq!(store.pins(project.id.clone()).unwrap(), [pin]);
     }
 
     #[test]

@@ -180,7 +180,7 @@ The page title reads **Archived in** *project name*. While the list loads, the p
 
 Click **Restore**. The row leaves the list at once, and the item goes back to the lane it was in. If the server refuses, a message says why and the row comes back. Its History records the restore, with your name.
 
-Archiving also removes the item's pin from the sidebar. Restoring doesn't put the pin back. An admin can pin it again.
+Archiving hides the item's pin from the sidebar, and restoring brings it back in the same place.
 
 ### Delete an item for good (admins)
 

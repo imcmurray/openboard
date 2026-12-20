@@ -292,7 +292,7 @@ Archiving hides an item from the board, List, search, Home, My work, and Team wi
 
 There is no confirmation. The panel closes. Archiving also:
 
-- removes the item's pin from the sidebar, if it had one;
+- hides the item's pin from the sidebar until the item is restored, and the pin then comes back in the same place;
 - ends any [agent claim](#agent-claims) on it;
 - adds an **Archived** entry to its History.
 

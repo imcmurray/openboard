@@ -82,7 +82,7 @@ The **Pinned** section lists items pinned to the current project, in the order t
 - A pinned **module** shows the module icon and name. Click it to narrow the board to that module (see [Module and label rows](#module-and-label-rows)).
 - Focus a pin and press **Enter** or **Space** to do the same.
 
-The section shows only pins whose item is loaded on the board. A pinned item that's archived disappears from the section until it's restored. Pins of cycles, a feature of the desktop apps, aren't shown.
+The section shows only pins whose item is loaded on the board. A pinned item that's archived disappears from the section until it's restored, and then it comes back in the same place. Pins of cycles, a feature of the desktop apps, aren't shown.
 
 ### Managing pins (admins)
 
