@@ -106,7 +106,7 @@ A card shows one work item. Click it, or focus it and press `Enter`, to open the
 
 **Top row, right:**
 
-- The **priority icon**: three bars, with one, two, or three filled for Low, Medium, and High. No priority shows three empty bars. Urgent shows a red square with "!".
+- The **priority icon**: three bars, with one, two, or three filled for Low, Medium, and High. No priority shows three empty bars. Urgent shows a red square with "!". On a Done item the icon is drawn in gray; its priority and tooltip stay the same.
 - The **assignee**: a circle with the person's initials (the first letters of the first and last words of their name). Hover it to see the full name. Nothing shows when nobody is assigned.
 
 **Middle:** the title.

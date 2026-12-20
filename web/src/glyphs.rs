@@ -44,6 +44,20 @@ pub fn priority_glyph(priority: Priority) -> PriorityGlyph {
     }
 }
 
+/// The class added to the priority icon of a Done item.
+pub const PRIORITY_MUTED_CLASS: &str = "priority-muted";
+
+/// The class of a priority icon's span: `"priority priority-<word>"`, plus `" priority-muted"` when the
+/// item is Done, so its glyph draws in the muted gray rather than its priority color.
+pub fn priority_class(priority: Priority, status: Status) -> String {
+    let mut class = format!("priority priority-{}", priority.word());
+    if status == Status::Done {
+        class.push(' ');
+        class.push_str(PRIORITY_MUTED_CLASS);
+    }
+    class
+}
+
 /// The CSS color token of a priority.
 pub fn priority_color(priority: Priority) -> &'static str {
     match priority {
