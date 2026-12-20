@@ -301,7 +301,7 @@ fn should_trap_no_popup_with_the_material() {
             let Some((name, value)) = declaration.split_once(':') else { continue };
             if name.trim().ends_with("backdrop-filter") {
                 let apply = path == lens_apply_path();
-                let expected = if apply { "var(--glass-filter) var(--lens)" } else { "var(--glass-filter)" };
+                let expected = if apply { "var(--glass-lens-filter) var(--lens)" } else { "var(--glass-filter)" };
                 assert_eq!(value.trim(), expected, "{path}");
             }
         }
@@ -339,7 +339,7 @@ fn should_apply_the_lens_in_exactly_one_rule() {
     let found: Vec<_> = rules(CSS).into_iter().filter(|(found, _)| *found == path).collect();
     assert_eq!(found.len(), 1, "apply rule `{path}`");
     for name in ["backdrop-filter", "-webkit-backdrop-filter"] {
-        assert_eq!(value(&found[0].1, name).as_deref(), Some("var(--glass-filter) var(--lens)"), "{name}");
+        assert_eq!(value(&found[0].1, name).as_deref(), Some("var(--glass-lens-filter) var(--lens)"), "{name}");
     }
     for banned in [".panel", ".sidebar", ".space-bar", ".space-row", ".project"] {
         assert!(!lens::SELECTOR.contains(banned), "SELECTOR contains {banned}");
@@ -481,12 +481,15 @@ fn should_apply_the_lens_after_the_blur_everywhere() {
             let Some((name, value)) = declaration.split_once(':') else { continue };
             let value = value.trim();
             if name.trim().ends_with("backdrop-filter") {
-                let expected =
-                    if path == lens_apply_path() { "var(--glass-filter) var(--lens)" } else { "var(--glass-filter)" };
+                let expected = if path == lens_apply_path() {
+                    "var(--glass-lens-filter) var(--lens)"
+                } else {
+                    "var(--glass-filter)"
+                };
                 assert_eq!(value, expected, "{path}");
             }
             if let Some(at) = value.find("var(--lens)") {
-                let blur = value.find("var(--glass-filter)").unwrap_or_else(|| panic!("{path}: {value}"));
+                let blur = value.find("var(--glass-lens-filter)").unwrap_or_else(|| panic!("{path}: {value}"));
                 assert!(blur < at, "{path}: {value}");
             }
         }
@@ -618,15 +621,64 @@ fn should_bend_harder_and_by_size_in_the_lens_maths() {
     for (w, h, r) in cases {
         let small = w.min(h) <= lens::SMALL_SIDE;
         let l = lens::Lens::for_size(w, h, r);
-        let (depth, refraction) =
-            if small { (lens::SMALL_DEPTH, lens::SMALL_REFRACTION) } else { (lens::DEPTH, lens::REFRACTION) };
-        assert_eq!((l.depth, l.refraction, l.dispersion), (depth, refraction, lens::DISPERSION), "{w}x{h}");
+        let (band, peak) = if small { (lens::SMALL_BAND, lens::SMALL_PEAK) } else { (lens::BAND, lens::PEAK) };
+        assert_eq!((l.band, l.peak, l.dispersion), (band, peak, lens::DISPERSION), "{w}x{h}");
         let s = lens::scales(&l);
         assert!(s.r > s.g && s.g > s.b && s.b > 0.0, "{w}x{h}");
         assert!((s.r - s.g * (1.0 + lens::DISPERSION)).abs() < 1e-9);
         assert!((s.b - s.g * (1.0 - lens::DISPERSION)).abs() < 1e-9);
     }
-    assert!(lens::Lens::for_size(200.0, 120.0, 12.0).max_offset() > 6.0);
+    assert!(lens::Lens::for_size(200.0, 120.0, 12.0).max_offset() > 12.0);
+}
+
+/// (N, the text after the blur function) of a filter value that starts with `blur(Npx)`.
+fn blur_and_rest(filter: &str) -> (f64, String) {
+    let inner = filter.strip_prefix("blur(").unwrap_or_else(|| panic!("no leading blur: {filter}"));
+    let (n, rest) = inner.split_once("px)").unwrap_or_else(|| panic!("no px blur: {filter}"));
+    (n.trim().parse().unwrap_or_else(|_| panic!("blur size: {filter}")), rest.to_string())
+}
+
+#[test]
+fn should_blur_less_under_the_lens_and_change_nothing_else() {
+    let bodies: Vec<String> = rules(CSS)
+        .into_iter()
+        .filter(|(path, body)| path == ":root, .sidebar" && body.contains("--glass-lens-filter:"))
+        .map(|(_, body)| body)
+        .collect();
+    assert_eq!(bodies.len(), 1, "one `:root, .sidebar` block declares the token");
+    let lens_filter = value(&bodies[0], "--glass-lens-filter").unwrap();
+    let plain = value(&bodies[0], "--glass-filter").expect("--glass-filter beside it");
+    let (lens_blur, lens_rest) = blur_and_rest(&lens_filter);
+    let (plain_blur, plain_rest) = blur_and_rest(&plain);
+    assert!(lens_blur <= 10.0 && lens_blur < plain_blur, "{lens_blur} vs {plain_blur}");
+    assert_eq!(lens_rest, plain_rest);
+}
+
+#[test]
+fn should_declare_the_lens_filter_as_none_in_the_five_neutral_blocks() {
+    for (name, body) in neutral_blocks() {
+        assert_eq!(value(&body, "--glass-lens-filter").as_deref(), Some("none"), "{name}");
+    }
+}
+
+#[test]
+fn should_use_the_lens_filter_only_in_lens_rules_and_the_plain_filter_elsewhere() {
+    for (path, body) in rules(CSS) {
+        for declaration in body.split(';') {
+            let Some((name, value)) = declaration.split_once(':') else { continue };
+            if !name.trim().ends_with("backdrop-filter") {
+                continue;
+            }
+            let value = value.trim();
+            if value.contains("--glass-lens-filter") {
+                let last = path.rsplit(" >> ").next().unwrap_or_default();
+                assert!(last.starts_with(LENS_PREFIX), "{path}");
+                assert_eq!(value, "var(--glass-lens-filter) var(--lens)", "{path}");
+            } else {
+                assert_eq!(value, "var(--glass-filter)", "{path}");
+            }
+        }
+    }
 }
 
 #[test]
@@ -639,11 +691,11 @@ fn should_keep_every_bucket_inside_its_offset_range() {
             for radius in [0.0, min / 4.0, min / 2.0] {
                 let m = lens::Lens::for_size(w, h, radius).max_offset();
                 let (lo, hi) = if min >= 56.0 {
-                    (6.0, 12.0)
+                    (12.0, 20.0) // 16 px, with the red and blue factors applied below
                 } else if min >= 24.0 {
-                    (3.0, 5.0)
+                    (4.0, 8.0) // 6 px, likewise
                 } else {
-                    (f64::MIN_POSITIVE, 5.0)
+                    (f64::MIN_POSITIVE, 7.0)
                 };
                 for factor in if min >= 24.0 { vec![1.0, 1.0 + d, 1.0 - d] } else { vec![1.0] } {
                     let v = m * factor;

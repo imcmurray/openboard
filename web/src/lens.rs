@@ -16,16 +16,16 @@ pub const MAX_MAP_SIDE: u32 = 256;
 pub const SLOTS: usize = 12;
 /// The encoded "no offset" channel value.
 pub const NEUTRAL: u8 = 128;
-/// Bevel width in CSS px for large surfaces (min side > SMALL_SIDE), capped at half the shorter side.
-pub const DEPTH: f64 = 14.0;
-/// Offset at the outline as a share of the bevel width, large surfaces.
-pub const REFRACTION: f64 = 0.6;
+/// Band width (CSS px) for large surfaces (shorter side > SMALL_SIDE), before the one-third cap.
+pub const BAND: f64 = 24.0;
+/// Offset (CSS px) at the rim for large surfaces, before the band cap.
+pub const PEAK: f64 = 16.0;
 /// Surfaces whose shorter side (CSS px, after bucketing) is ≤ this use the SMALL_* strength.
 pub const SMALL_SIDE: f64 = 48.0;
-/// Bevel width in CSS px for small surfaces (header controls, the current space tile).
-pub const SMALL_DEPTH: f64 = 8.0;
-/// Offset at the outline as a share of the bevel width, small surfaces.
-pub const SMALL_REFRACTION: f64 = 0.5;
+/// Band width (CSS px) for small surfaces (header controls, the current space tile), before the one-third cap.
+pub const SMALL_BAND: f64 = 10.0;
+/// Offset (CSS px) at the rim for small surfaces, before the band cap.
+pub const SMALL_PEAK: f64 = 6.0;
 /// Red scale = G × (1 + DISPERSION), blue = G × (1 − DISPERSION).
 pub const DISPERSION: f64 = 0.2;
 /// The floating glass surfaces that get the lens. style.css's `:where(…)` list must be this string verbatim.
@@ -36,30 +36,41 @@ pub struct Lens {
     pub width: f64,
     pub height: f64,
     pub radius: f64,
-    pub depth: f64,
-    pub refraction: f64,
+    /// Configured band (BAND or SMALL_BAND).
+    pub band: f64,
+    /// Configured peak (PEAK or SMALL_PEAK).
+    pub peak: f64,
     pub dispersion: f64,
 }
 
 impl Lens {
-    /// Small tier (width.min(height) <= SMALL_SIDE): SMALL_DEPTH / SMALL_REFRACTION; otherwise DEPTH /
-    /// REFRACTION. DISPERSION in both. radius clamped to 0..=min(width, height)/2.
+    /// Small tier (width.min(height) <= SMALL_SIDE): SMALL_BAND / SMALL_PEAK; otherwise BAND / PEAK.
+    /// DISPERSION in both. radius clamped to 0..=min(width, height)/2.
     pub fn for_size(width: f64, height: f64, radius: f64) -> Lens {
         let half = (width.min(height) / 2.0).max(0.0);
-        let (depth, refraction) =
-            if width.min(height) <= SMALL_SIDE { (SMALL_DEPTH, SMALL_REFRACTION) } else { (DEPTH, REFRACTION) };
-        Lens { width, height, radius: radius.max(0.0).min(half), depth, refraction, dispersion: DISPERSION }
+        let (band, peak) = if width.min(height) <= SMALL_SIDE { (SMALL_BAND, SMALL_PEAK) } else { (BAND, PEAK) };
+        Lens { width, height, radius: radius.max(0.0).min(half), band, peak, dispersion: DISPERSION }
     }
 
-    /// min(depth, min(width, height) / 2), never negative.
+    /// The effective band width: min(band, min(width, height) / 3), never negative.
     pub fn bevel(&self) -> f64 {
-        self.depth.min(self.width.min(self.height) / 2.0).max(0.0)
+        self.band.min(self.width.min(self.height) / 3.0).max(0.0)
     }
 
-    /// The largest offset of any point: refraction × bevel().
+    /// The effective offset at the rim: min(peak, bevel()), never negative. Never beyond the band, so the
+    /// sample point stays inside the element.
     pub fn max_offset(&self) -> f64 {
-        self.refraction * self.bevel()
+        self.peak.min(self.bevel()).max(0.0)
     }
+}
+
+/// The share of max_offset at fraction `s` of the band, measured inward from the rim (0 at the rim, 1 at the
+/// inner edge of the band). `s` is clamped to 0..=1; NaN counts as 1 (returns 0).
+/// It is (1 − s)² · (1 + 2s), i.e. 1 − smoothstep(s): 1 at the rim, 0.5 at mid-band, 0 at the inner edge,
+/// zero slope at both ends, strictly decreasing between.
+pub fn profile(s: f64) -> f64 {
+    let s = if s.is_nan() { 1.0 } else { s.clamp(0.0, 1.0) };
+    (1.0 - s) * (1.0 - s) * (1.0 + 2.0 * s)
 }
 
 /// Signed distance from (x, y) (CSS px from the top-left corner) to the outline of a width × height
@@ -74,7 +85,9 @@ pub fn rounded_rect_sdf(x: f64, y: f64, width: f64, height: f64, radius: f64) ->
     qx.max(0.0).hypot(qy.max(0.0)) + qx.max(qy).min(0.0) - r
 }
 
-/// The backdrop offset (dx, dy) in CSS px at (x, y): where to sample, relative to (x, y).
+/// The backdrop offset (dx, dy) in CSS px at (x, y): where to sample, relative to (x, y). Inside the band it
+/// points inward along the SDF normal with magnitude max_offset() × profile(inward / bevel()); zero in the
+/// flat middle, on or outside the outline, and where the gradient is degenerate.
 pub fn displacement(lens: &Lens, x: f64, y: f64) -> (f64, f64) {
     let sdf = |x: f64, y: f64| rounded_rect_sdf(x, y, lens.width, lens.height, lens.radius);
     let here = sdf(x, y);
@@ -83,8 +96,7 @@ pub fn displacement(lens: &Lens, x: f64, y: f64) -> (f64, f64) {
     if here >= 0.0 || bevel <= 0.0 || inward >= bevel {
         return (0.0, 0.0);
     }
-    let u = 1.0 - inward / bevel;
-    let magnitude = lens.refraction * bevel * (1.0 - (1.0 - u * u).max(0.0).sqrt());
+    let magnitude = lens.max_offset() * profile(inward / bevel);
     const STEP: f64 = 0.5;
     let gx = (sdf(x + STEP, y) - sdf(x - STEP, y)) / (2.0 * STEP);
     let gy = (sdf(x, y + STEP) - sdf(x, y - STEP)) / (2.0 * STEP);
@@ -337,12 +349,12 @@ mod tests {
     #[test]
     fn should_follow_the_constants_by_default() {
         let l = sample();
-        assert_eq!(l.depth, DEPTH);
-        assert_eq!(l.refraction, REFRACTION);
+        assert_eq!(l.band, BAND);
+        assert_eq!(l.peak, PEAK);
         assert_eq!(l.dispersion, DISPERSION);
-        assert!(close(l.max_offset(), REFRACTION * l.bevel(), 1e-12));
-        assert!(close(l.bevel(), 14.0, 1e-12));
-        assert!(close(Lens::for_size(10.0, 100.0, 0.0).bevel(), 5.0, 1e-12));
+        assert!(close(l.max_offset(), PEAK, 1e-12));
+        assert!(close(l.bevel(), 24.0, 1e-12));
+        assert!(close(Lens::for_size(10.0, 100.0, 0.0).bevel(), 10.0 / 3.0, 1e-12));
         assert!(close(Lens::for_size(40.0, 20.0, 999.0).radius, 10.0, 1e-12));
         assert!(Lens::for_size(40.0, 20.0, -3.0).radius >= 0.0);
     }
@@ -360,6 +372,51 @@ mod tests {
                 x += 7.0;
             }
             y += 7.0;
+        }
+    }
+
+    #[test]
+    fn should_not_displace_exactly_at_the_band_edge_or_without_a_band() {
+        for l in [sample(), Lens::for_size(32.0, 32.0, 8.0)] {
+            let b = l.bevel();
+            assert_eq!(displacement(&l, b, l.height / 2.0), (0.0, 0.0));
+            assert_eq!(displacement(&l, l.width - b, l.height / 2.0), (0.0, 0.0));
+            assert_eq!(displacement(&l, l.width / 2.0, b), (0.0, 0.0));
+        }
+        let flat = Lens { band: 0.0, ..sample() };
+        assert_eq!(flat.bevel(), 0.0);
+        for (x, y) in [(0.5, 60.0), (3.0, 60.0), (100.0, 1.0)] {
+            assert_eq!(displacement(&flat, x, y), (0.0, 0.0));
+        }
+        let none = Lens::for_size(0.0, 0.0, 0.0);
+        assert!(none.bevel() <= 0.0);
+        assert_eq!(displacement(&none, 0.0, 0.0), (0.0, 0.0));
+    }
+
+    #[test]
+    fn should_never_decrease_toward_the_rim_in_either_tier() {
+        for l in [sample(), Lens::for_size(32.0, 32.0, 8.0)] {
+            let (w, h) = (l.width, l.height);
+            for name in ["row", "column", "diagonal"] {
+                // t runs from the middle toward the rim, stopping before the corner arc leaves the outline.
+                let mut last = 0.0;
+                let mut t = if name == "column" { h / 2.0 } else { w / 2.0 };
+                let stop = if name == "diagonal" { 5.0 } else { 3.5 };
+                while t >= stop {
+                    let (x, y) = match name {
+                        "row" => (t, h / 2.0),
+                        "column" => (w / 2.0, t),
+                        _ => (t, t * h / w),
+                    };
+                    let m = mag(&l, x, y);
+                    assert!(m + 1e-9 >= last, "{name} t={t} m={m} last={last}");
+                    assert!(m <= l.max_offset() + 1e-9, "{name} t={t}");
+                    last = m;
+                    t -= 0.5;
+                }
+            }
+            assert!(mag(&l, 0.5, h / 2.0) > 0.9 * l.max_offset());
+            assert!(mag(&l, w / 2.0, 0.5) > 0.9 * l.max_offset());
         }
     }
 
@@ -454,46 +511,80 @@ mod tests {
     fn should_pick_the_strength_tier_by_the_shorter_side() {
         for (w, h) in [(48.0, 200.0), (200.0, 48.0), (32.0, 32.0), (8.0, 8.0)] {
             let l = Lens::for_size(w, h, 0.0);
-            assert_eq!((l.depth, l.refraction, l.dispersion), (SMALL_DEPTH, SMALL_REFRACTION, DISPERSION), "{w}x{h}");
+            assert_eq!((l.band, l.peak, l.dispersion), (SMALL_BAND, SMALL_PEAK, DISPERSION), "{w}x{h}");
         }
         for (w, h) in [(56.0, 200.0), (200.0, 56.0), (400.0, 400.0)] {
             let l = Lens::for_size(w, h, 0.0);
-            assert_eq!((l.depth, l.refraction, l.dispersion), (DEPTH, REFRACTION, DISPERSION), "{w}x{h}");
+            assert_eq!((l.band, l.peak, l.dispersion), (BAND, PEAK, DISPERSION), "{w}x{h}");
         }
     }
 
     #[test]
     fn should_keep_the_offsets_in_range_for_every_bucket() {
-        let large: [f64; 7] = [56.0, 64.0, 120.0, 200.0, 400.0, 640.0, 1024.0];
+        let large: [f64; 10] = [56.0, 64.0, 72.0, 120.0, 200.0, 224.0, 376.0, 400.0, 640.0, 1024.0];
         let small: [f64; 4] = [24.0, 32.0, 40.0, 48.0];
-        let in_range = |l: &Lens, lo: f64, hi: f64| {
-            let m = l.max_offset();
-            [m, m * (1.0 + DISPERSION), m * (1.0 - DISPERSION)].iter().all(|v| (lo..=hi).contains(v))
-        };
         for &w in &large {
             for &h in &large {
                 for r in [0.0, w.min(h) / 2.0] {
-                    assert!(in_range(&Lens::for_size(w, h, r), 6.0, 12.0), "{w}x{h}");
+                    let l = Lens::for_size(w, h, r);
+                    let min = w.min(h);
+                    assert!(close(l.bevel(), BAND.min(min / 3.0), 1e-9), "{w}x{h}");
+                    if min >= 72.0 {
+                        assert_eq!(l.bevel(), 24.0, "{w}x{h}");
+                    }
+                    assert!((14.0..=18.0).contains(&l.max_offset()), "{w}x{h}");
                 }
             }
         }
         for &s in &small {
             for &long in small.iter().chain(large.iter()) {
-                assert!(in_range(&Lens::for_size(s, long, 0.0), 3.0, 5.0), "{s}x{long}");
-                assert!(in_range(&Lens::for_size(long, s, 0.0), 3.0, 5.0), "{long}x{s}");
+                for l in [Lens::for_size(s, long, 0.0), Lens::for_size(long, s, 0.0)] {
+                    let m = l.max_offset();
+                    // The shorter side decides the tier: 24 gives a band of 8, 32..=48 gives 10.
+                    if s.min(long) >= 32.0 {
+                        assert_eq!(l.bevel(), 10.0, "{s}x{long}");
+                    } else {
+                        assert!(close(l.bevel(), 8.0, 1e-9), "{s}x{long}");
+                    }
+                    assert!((5.0..=7.0).contains(&m), "{s}x{long}");
+                }
             }
         }
         for s in [8.0, 16.0] {
             for long in [8.0, 16.0, 200.0, 1024.0] {
-                let m = Lens::for_size(s, long, 0.0).max_offset();
-                assert!(m > 0.0 && m <= 5.0, "{s}x{long} {m}");
+                let l = Lens::for_size(s, long, 0.0);
+                let m = l.max_offset();
+                assert!(m > 0.0 && m <= 7.0, "{s}x{long} {m}");
+                assert!(l.bevel() <= s.min(long) / 3.0 + 1e-9 && m <= l.bevel() + 1e-9, "{s}x{long}");
             }
         }
     }
 
     #[test]
-    fn should_refract_large_surfaces_more_strongly_than_before() {
-        assert!(Lens::for_size(200.0, 120.0, 12.0).max_offset() > 6.0);
+    fn should_ease_the_profile() {
+        assert!(close(profile(0.0), 1.0, 1e-12));
+        assert!(close(profile(1.0), 0.0, 1e-12));
+        assert!(close(profile(0.5), 0.5, 1e-12));
+        assert_eq!(profile(-3.0), 1.0);
+        assert_eq!(profile(7.0), 0.0);
+        assert_eq!(profile(f64::NAN), 0.0);
+        let mut last = profile(0.001);
+        let mut s = 0.002;
+        while s < 1.0 {
+            let p = profile(s);
+            assert!(p < last, "s={s}");
+            last = p;
+            s += 0.001;
+        }
+    }
+
+    #[test]
+    fn should_bend_half_strength_at_mid_band() {
+        for l in [Lens::for_size(200.0, 120.0, 12.0), Lens::for_size(32.0, 32.0, 8.0)] {
+            let m = mag(&l, l.bevel() / 2.0, l.height / 2.0);
+            assert!(m >= 0.3 * l.max_offset(), "{m}");
+            assert!(close(m, 0.5 * l.max_offset(), 1e-6), "{m}");
+        }
     }
 
     #[test]
@@ -509,7 +600,7 @@ mod tests {
 
     #[test]
     fn should_round_trip_within_one_step() {
-        let m = 6.0;
+        let m = 16.0;
         let step = m / 127.0;
         let mut a = -m;
         while a <= m + 1e-12 {
@@ -549,6 +640,21 @@ mod tests {
         assert_eq!(w, 256);
         assert!(h == 102 || h == 103, "{h}");
         assert_eq!(map_size(40.0, 32.0), (40, 32));
+    }
+
+    #[test]
+    fn should_resolve_a_wide_profile_in_a_menu_sized_map() {
+        assert_eq!(map_size(224.0, 376.0), (153, 256));
+        let l = Lens::for_size(224.0, 376.0, 8.0);
+        let map = build_map(&l);
+        assert_eq!((map.width, map.height), (153, 256));
+        assert!(close(map.max_offset, l.max_offset(), 1e-12));
+        let row = (map.height / 2) as usize * map.width as usize;
+        let reds: Vec<u8> = (0..map.width as usize).map(|i| map.rgba[(row + i) * 4]).collect();
+        assert!(reds[0] > NEUTRAL, "the rim pushes the sample inward");
+        assert!(reds.windows(2).take(40).all(|p| p[1] <= p[0]), "{reds:?}");
+        let first_neutral = reds.iter().position(|&r| r == NEUTRAL).expect("the middle is neutral");
+        assert!(first_neutral >= 12, "the band is {first_neutral} map pixels wide");
     }
 
     #[test]
