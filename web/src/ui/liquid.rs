@@ -14,7 +14,7 @@ use leptos::html;
 use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 use wasm_bindgen::prelude::*;
-use web_sys::{Element, Event, EventTarget, HtmlElement, MutationObserver, ResizeObserver};
+use web_sys::{Element, Event, EventTarget, HtmlElement, MutationObserver, MutationRecord, Node, ResizeObserver};
 
 use crate::indicator::{self, Conditions, Driver, GOO_FILTER_ID, Indicator, Motion, OFF_QUERIES};
 use crate::menu::Rect;
@@ -79,6 +79,14 @@ pub fn LiquidLayer(items: &'static str, selected: &'static str) -> impl IntoView
 
 type Shared = Rc<RefCell<Group>>;
 
+/// The blob rect (None = hidden), the drop rect (None = hidden) and the goo fuse of the last `write`.
+#[derive(Clone, Copy, PartialEq)]
+struct Written {
+    blob: Option<Rect>,
+    drop: Option<Rect>,
+    fuse: f64,
+}
+
 struct Group {
     container: HtmlElement,
     layer: HtmlElement,
@@ -94,6 +102,8 @@ struct Group {
     hovered: Option<Element>,
     /// Where the drop sits (layer-local), when it shows.
     drop_rect: Option<Rect>,
+    /// What `write` last wrote, so an unchanged frame writes nothing. Empty after `close` and `teardown`.
+    written: Option<Written>,
     /// The gate is open: `data-liquid` is set and the blob is drawn.
     on: bool,
     frame: Option<i32>,
@@ -118,12 +128,12 @@ fn observe_mutations(
     node: &Element,
     filter: &[&str],
     tree: bool,
-    on_change: fn(&Shared),
+    on_change: fn(&Shared, &js_sys::Array),
 ) -> Option<MutationObserver> {
     let weak: Weak<RefCell<Group>> = Rc::downgrade(shared);
-    let callback = Closure::<dyn FnMut(js_sys::Array, MutationObserver)>::new(move |_records, _observer| {
+    let callback = Closure::<dyn FnMut(js_sys::Array, MutationObserver)>::new(move |records, _observer| {
         if let Some(shared) = weak.upgrade() {
-            on_change(&shared);
+            on_change(&shared, &records);
         }
     });
     let observer = MutationObserver::new(callback.as_ref().unchecked_ref()).ok()?;
@@ -160,6 +170,7 @@ fn install(layer: HtmlElement, items: &'static str, selected: &'static str) -> O
         current: None,
         hovered: None,
         drop_rect: None,
+        written: None,
         on: false,
         frame: None,
         frame_fn: None,
@@ -205,11 +216,12 @@ fn wire(shared: &Shared, container: &HtmlElement) -> Option<()> {
     }
 
     // The selection and the item set.
-    let selection = observe_mutations(shared, container, &["aria-current", "aria-selected", "class"], true, changed)?;
+    let attributes = ["aria-current", "aria-selected", "class"];
+    let selection = observe_mutations(shared, container, &attributes, true, on_selection)?;
     shared.borrow_mut().mutations.push(selection);
     // The gate: `solid` is a class of <html>.
     let root = web_sys::window()?.document()?.document_element()?;
-    let gate = observe_mutations(shared, &root, &["class"], false, apply_gate)?;
+    let gate = observe_mutations(shared, &root, &["class"], false, |shared, _| apply_gate(shared))?;
     shared.borrow_mut().mutations.push(gate);
 
     // The media queries behind the gate.
@@ -252,6 +264,7 @@ fn teardown(shared: &Shared) {
     let group = &mut *group;
     stop(group);
     group.on = false;
+    group.written = None;
     if let Some(resize) = group.resize.take() {
         resize.disconnect();
     }
@@ -313,6 +326,7 @@ fn close(group: &mut Group) {
     group.current = None;
     group.hovered = None;
     group.drop_rect = None;
+    group.written = None;
     hide(&group.blob);
     hide(&group.drop_el);
     let _ = group.layer.remove_attribute("data-goo");
@@ -353,9 +367,13 @@ fn size_layer(group: &Group) {
         ("width", container.scroll_width(), container.client_width()),
         ("height", container.scroll_height(), container.client_height()),
     ] {
+        let current = style.get_property_value(name).unwrap_or_default();
         if scroll > client {
-            let _ = style.set_property(name, &format!("{scroll}px"));
-        } else {
+            let wanted = format!("{scroll}px");
+            if current != wanted {
+                let _ = style.set_property(name, &wanted);
+            }
+        } else if !current.is_empty() {
             let _ = style.remove_property(name);
         }
     }
@@ -439,6 +457,34 @@ fn refresh_hover(group: &mut Group) {
     group.hovered = hovered;
 }
 
+/// True if any record is a childList change whose target is the container, or an attribute change on a
+/// direct child of the container other than the liquid layer.
+fn worth_refreshing(records: &js_sys::Array, container: &HtmlElement, layer: &HtmlElement) -> bool {
+    let container: &Node = container.unchecked_ref();
+    let layer: &Node = layer.unchecked_ref();
+    records.iter().any(|record| {
+        let Ok(record) = record.dyn_into::<MutationRecord>() else { return false };
+        let Some(target) = record.target() else { return false };
+        if record.type_() == "childList" {
+            target.is_same_node(Some(container))
+        } else {
+            !target.is_same_node(Some(layer))
+                && target.parent_node().is_some_and(|parent| parent.is_same_node(Some(container)))
+        }
+    })
+}
+
+/// The selection observer: refreshes only for records that can change the items or the selection.
+fn on_selection(shared: &Shared, records: &js_sys::Array) {
+    let (container, layer) = match shared.try_borrow() {
+        Ok(group) => (group.container.clone(), group.layer.clone()),
+        Err(_) => return,
+    };
+    if worth_refreshing(records, &container, &layer) {
+        changed(shared);
+    }
+}
+
 fn changed(shared: &Shared) {
     let Ok(mut group) = shared.try_borrow_mut() else { return };
     refresh(&mut group, false);
@@ -461,20 +507,28 @@ fn place(element: &HtmlElement, rect: Rect) {
 /// Writes the blob, the drop and the goo for the current state. The only DOM writes of a frame.
 fn write(group: &mut Group) {
     let shown = group.indicator.shown();
-    match shown {
-        Some(rect) => place(&group.blob, rect),
-        None => hide(&group.blob),
-    }
-    match (shown, group.drop_rect) {
-        (Some(blob), Some(drop_rect)) => {
-            place(&group.drop_el, drop_rect);
-            goo(group, indicator::fuse(indicator::gap(&blob, &drop_rect)));
-        }
-        _ => {
-            hide(&group.drop_el);
-            goo(group, 0.0);
+    let (drop, fuse) = match (shown, group.drop_rect) {
+        (Some(blob), Some(drop_rect)) => (Some(drop_rect), indicator::fuse(indicator::gap(&blob, &drop_rect))),
+        _ => (None, 0.0),
+    };
+    let before = group.written;
+    // Only what differs from the last write touches the DOM.
+    if before.is_none_or(|before| before.blob != shown) {
+        match shown {
+            Some(rect) => place(&group.blob, rect),
+            None => hide(&group.blob),
         }
     }
+    if before.is_none_or(|before| before.drop != drop) {
+        match drop {
+            Some(rect) => place(&group.drop_el, rect),
+            None => hide(&group.drop_el),
+        }
+    }
+    if before.is_none_or(|before| before.fuse != fuse) {
+        goo(group, fuse);
+    }
+    group.written = Some(Written { blob: shown, drop, fuse });
 }
 
 /// Sets the shared filter's blur and the layer's `data-goo` for a fuse amount.

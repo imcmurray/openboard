@@ -1,6 +1,9 @@
 //! Browser glue for the lens (see `crate::lens`): refraction and colour dispersion on floating glass, in
 //! Chromium only. Work happens only in observer callbacks, when an element appears, changes class or changes
 //! size bucket. Any failure of a web API is ignored: that element keeps the stage-1 look.
+//!
+//! Observers ignore records that cannot change the tracked set, and no map is built while Solid is on.
+//! The filter chain ports techniques from rust-glass (MIT OR Apache-2.0: MIT and Apache-2.0).
 
 use std::cell::RefCell;
 use std::rc::Rc;
@@ -10,7 +13,7 @@ use wasm_bindgen::prelude::*;
 use wasm_bindgen::{Clamped, JsCast};
 use web_sys::{
     CanvasRenderingContext2d, Document, Element, HtmlCanvasElement, HtmlElement, ImageData, MutationObserver,
-    MutationObserverInit, ResizeObserver, ResizeObserverEntry,
+    MutationObserverInit, MutationRecord, Node, NodeList, ResizeObserver, ResizeObserverEntry,
 };
 
 use crate::lens::{self, Bucket, Slots};
@@ -99,10 +102,32 @@ fn install() -> bool {
     let Ok(resize) = ResizeObserver::new(on_resize.as_ref().unchecked_ref()) else { return false };
     on_resize.forget();
 
+    let root = document.document_element();
     let on_mutation = {
         let state = state.clone();
         let resize = resize.clone();
-        Closure::<dyn FnMut(js_sys::Array, MutationObserver)>::new(move |_records, _observer| scan(&state, &resize))
+        let defs = defs.clone();
+        let root = root.clone();
+        Closure::<dyn FnMut(js_sys::Array, MutationObserver)>::new(move |records: js_sys::Array, _observer| {
+            // Records about `<html>` itself (its class) only say whether Solid just turned off.
+            let (about_root, others): (Vec<JsValue>, Vec<JsValue>) = records.iter().partition(|record| {
+                let target = record.dyn_ref::<MutationRecord>().and_then(MutationRecord::target);
+                target.is_some_and(|target| {
+                    root.as_ref().is_some_and(|root| target.is_same_node(Some(root.unchecked_ref::<Node>())))
+                })
+            });
+            if !about_root.is_empty() && !solid() {
+                size_all(&state, &defs);
+            }
+            if others.is_empty() {
+                return;
+            }
+            let tracked: Vec<HtmlElement> =
+                state.borrow().tracked.iter().map(|tracked| tracked.element.clone()).collect();
+            if worth_scanning(&others.into_iter().collect(), &tracked) {
+                scan(&state, &resize);
+            }
+        })
     };
     let Ok(mutations) = MutationObserver::new(on_mutation.as_ref().unchecked_ref()) else { return false };
     on_mutation.forget();
@@ -118,8 +143,63 @@ fn install() -> bool {
     let options: MutationObserverInit = options.unchecked_into();
     let _ = mutations.observe_with_options(&body, &options);
 
+    // `<html>`'s class only, no subtree: tells when Solid turns on or off.
+    if let Some(root) = &root {
+        let gate = js_sys::Object::new();
+        let _ = js_sys::Reflect::set(&gate, &"attributes".into(), &JsValue::TRUE);
+        let _ = js_sys::Reflect::set(&gate, &"attributeFilter".into(), &js_sys::Array::of1(&"class".into()).into());
+        let _ = mutations.observe_with_options(root, &gate.unchecked_into::<MutationObserverInit>());
+    }
+
     scan(&state, &resize);
     true
+}
+
+/// True while `<html>` has class "solid".
+fn solid() -> bool {
+    web_sys::window()
+        .and_then(|window| window.document())
+        .and_then(|document| document.document_element())
+        .is_some_and(|root| root.class_list().contains("solid"))
+}
+
+/// True if any record can add, remove or change the match of a lensed element. `tracked` are the elements
+/// currently tracked. Never panics; any failed web call counts as "not relevant" for that record.
+fn worth_scanning(records: &js_sys::Array, tracked: &[HtmlElement]) -> bool {
+    let holds_tracked =
+        |node: &Node| tracked.iter().any(|element| node.contains(Some(element.unchecked_ref::<Node>())));
+    let adds_match = |node: Node| {
+        node.dyn_into::<Element>().is_ok_and(|element| {
+            element.matches(lens::SELECTOR).unwrap_or(false)
+                || matches!(element.query_selector(lens::SELECTOR), Ok(Some(_)))
+        })
+    };
+    let any_node = |list: NodeList, test: &dyn Fn(Node) -> bool| {
+        (0..list.length()).any(|index| list.item(index).is_some_and(test))
+    };
+    records.iter().any(|record| {
+        let Ok(record) = record.dyn_into::<MutationRecord>() else { return false };
+        if record.type_() == "childList" {
+            any_node(record.added_nodes(), &adds_match)
+                || any_node(record.removed_nodes(), &|node| holds_tracked(&node))
+        } else {
+            record.target().is_some_and(|target| holds_tracked(&target) || adds_match(target))
+        }
+    })
+}
+
+/// Sizes every tracked, connected element again (used when Solid turns off).
+fn size_all(state: &Shared, defs: &Element) {
+    let elements: Vec<HtmlElement> = state
+        .borrow()
+        .tracked
+        .iter()
+        .filter(|tracked| tracked.element.is_connected())
+        .map(|tracked| tracked.element.clone())
+        .collect();
+    for element in &elements {
+        size_element(state, defs, element);
+    }
 }
 
 /// Observes every matching element not yet tracked, and drops those that are gone or no longer match.
@@ -161,6 +241,9 @@ fn radius_of(element: &HtmlElement) -> f64 {
 
 /// Gives the element a filter slot for its size bucket, building the slot's filter if the bucket is new.
 fn size_element(state: &Shared, defs: &Element, element: &HtmlElement) {
+    if solid() {
+        return;
+    }
     let (width, height) = (f64::from(element.offset_width()), f64::from(element.offset_height()));
     let bucket = lens::bucket_of(width, height, radius_of(element));
     let state = &mut *state.borrow_mut();

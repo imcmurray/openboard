@@ -77,3 +77,5 @@ agents changing it.
 ## License
 
 [MIT](LICENSE)
+
+The glass lens, spring and liquid-selection code ports techniques from rust-glass (MIT OR Apache-2.0).

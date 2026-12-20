@@ -18,9 +18,17 @@ The **Appearance** button is the small sliders icon at the bottom of the sidebar
 | **Glass** (default) | Menus, the task panel, the space bar, the page header controls, and the selected rows in the sidebar are layered glass: see-through, with a blur behind them that is calmed so text stays readable. A light rim runs along the top and left edge, a darker line along the bottom, and a soft shadow in the project's color sits underneath. |
 | **Solid** | The same surfaces are opaque with a plain border. Text is easier to read over busy colors, and slower computers may draw the page faster. |
 
-In Glass, in Chromium-based browsers (Chrome, Edge, Opera, and others), menus, dialogs, the command palette, the current space and the page header controls also bend what is behind them slightly near their edges, with a faint colour fringe. Other browsers (Firefox, Safari) show the same glass without it. It is off with Solid, and in every case listed under "When Solid applies by itself".
+### Glass
 
-Motion follows the same split. In Glass, menus, dialogs and the command palette spring open from the side they were opened from, the task panel slides in, and the header and space-bar buttons shrink slightly while pressed and spring back. The highlight of the Board and List switch, the project tabs and the current project in the space bar slides to the new choice like a drop of liquid, and merges with a hover nearby; with Solid, reduced motion, reduced transparency, increased contrast or forced colours it stays the plain highlight. Solid keeps the old motion. When the system asks for reduced motion (`prefers-reduced-motion`), nothing scales, blurs or slides; at most a short fade remains.
+**Material.** Glass surfaces are see-through, with a blurred backing that is calmed so text stays readable. A light rim runs along the top and left edge, a darker line along the bottom, and a soft shadow in the project's color sits underneath. Menus, dialogs, the command palette, the task panel, the space bar, the page header controls and the selected rows in the sidebar have it.
+
+**Lens.** In Chromium-based browsers (Chrome, Edge, Opera, and others), menus, dialogs, the command palette, the current space and the page header controls also bend what is behind them slightly near their edges, with a faint colour fringe. Firefox and Safari show the same glass without the bend. The lens is never on the task panel or the sidebar. It is off with Solid, and in every case listed under "When Solid applies by itself".
+
+**Motion.** In Glass, menus, dialogs and the command palette spring open from the side they were opened from, the task panel slides in, and the header and space-bar buttons shrink slightly while pressed and spring back. Solid keeps the old motion.
+
+**Liquid selection.** The highlight of the Board and List switch, the project tabs and the current project in the space bar slides to the new choice like a drop of liquid, and merges with a hover nearby. With Solid, reduced motion, reduced transparency, increased contrast or forced colours it stays the plain highlight. When the system asks for reduced motion (`prefers-reduced-motion`), nothing scales, blurs or slides; at most a short fade remains.
+
+At rest, Glass does no work: no animation frames and no timers of its own. On a slow computer, choose **Solid** in Appearance.
 
 ![The WEB project with Solid surfaces: opaque menus and panels in place of the see-through glass](img/solid-look.webp)
 
@@ -43,7 +51,9 @@ The page uses solid surfaces, even with **Glass** checked, when:
 - Your system asks for increased contrast (`prefers-contrast: more`). Surfaces are opaque, with a stronger 2px border, or
 - Your system uses forced colors (`forced-colors: active`, for example the Windows Contrast themes). Surfaces use your system colors, with no blur or glass effects.
 
-The menu still shows your own choice. Choosing **Solid** makes no difference in these cases.
+In all four cases the lens and the liquid selection are off too. The menu still shows your own choice. Choosing **Solid** makes no difference in these cases.
+
+**Reduced motion does not switch to Solid.** With `prefers-reduced-motion`, Glass keeps its material and the lens and drops the motion: no springs or slides, and the plain highlight for the liquid selection. At most a short fade remains.
 
 ### From the keyboard
 
