@@ -445,6 +445,7 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 .priority-high { color: var(--orange); }
 .priority-medium { color: var(--yellow); }
 .priority-low { color: var(--blue); }
+.priority.priority-muted { color: var(--muted); }
 
 /* List */
 .list { padding: 0 24px 24px; overflow-y: auto; display: flex; flex-direction: column; gap: 24px; }

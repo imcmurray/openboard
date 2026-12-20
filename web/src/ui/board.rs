@@ -736,7 +736,7 @@ pub fn StatusIcon(status: Status) -> impl IntoView {
 
 /// A priority: a red "!" square for Urgent, else three rising bars.
 #[component]
-pub fn PriorityIcon(priority: Priority) -> impl IntoView {
+pub fn PriorityIcon(priority: Priority, status: Status) -> impl IntoView {
     let shape = match glyphs::priority_glyph(priority) {
         PriorityGlyph::Urgent => view! {
             <rect class="on" x="1.5" y="1.5" width="13" height="13" rx="3" />
@@ -752,7 +752,7 @@ pub fn PriorityIcon(priority: Priority) -> impl IntoView {
     };
     view! {
         <span
-            class=format!("priority priority-{}", priority.word())
+            class=glyphs::priority_class(priority, status)
             role="img"
             aria-label=priority.title()
             title=priority.title()
@@ -885,7 +885,7 @@ pub fn TaskSummary(
                 {shown.show_id.then(|| view! { <span class="task-id">{display_id}</span> })}
             </span>
             <span class="card-signals">
-                {shown.show_priority.then(|| view! { <PriorityIcon priority=data.priority /> })}
+                {shown.show_priority.then(|| view! { <PriorityIcon priority=data.priority status=data.status /> })}
                 {(shown.show_assignee && !data.assignee.is_empty())
                     .then(|| view! { <Avatar name=data.assignee.clone() /> })}
             </span>
