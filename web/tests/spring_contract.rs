@@ -233,6 +233,7 @@ fn new_rules_keep_transform_and_filter_off_ancestors() {
         ".space",
         ".slide-next",
         ".slide-previous",
+        ".liquid",
     ];
     let motion = ["animation", "animation-name", "transition", "transform", "filter", "will-change"];
     let mut all = new_rules();

@@ -6,6 +6,7 @@ mod board_menus;
 mod home;
 mod keys;
 mod lens;
+mod liquid;
 mod menu;
 mod new_item;
 mod org;
@@ -1463,6 +1464,7 @@ pub fn App() -> impl IntoView {
             style=move || theme.with(theme::css_variables)
         >
             {lens_on.then(|| view! { <lens::LensFilters /> })}
+            <liquid::LiquidFilters />
             <Sidebar />
             // The palette acts as a modal: hide what is behind it from focus and assistive technology.
             <main class="page" aria-hidden=move || state.searching.get().then_some("true") inert=move || state.searching.get()>
@@ -1655,6 +1657,7 @@ fn PageHeader() -> impl IntoView {
                 </Show>
                 <Show when=move || state.shows(Feature::Filters)>
                 <div class="segmented" role="group" aria-label="Layout">
+                    <liquid::LiquidLayer items="button" selected=".active" />
                     <button
                         type="button"
                         class:active=move || state.layout.get() == Layout::Board

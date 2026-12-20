@@ -378,8 +378,8 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 /* The open list goes over the narrow screen's task panel. */
 .space-bar:has(.all-projects) { z-index: 6; }
 .space-bar nav { display: flex; flex: 1; gap: 2px; min-width: 0; padding: 2px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
-.space-bar nav > :first-child { margin-left: auto; }
-.space-bar nav > :last-child { margin-right: auto; }
+.space-bar nav > .space:first-of-type { margin-left: auto; }
+.space-bar nav > .space:last-of-type { margin-right: auto; }
 .space, .bar-button { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: none; cursor: pointer; }
 .space:hover, .bar-button:hover { background: var(--glass-row); }
 .space:focus-visible { outline-offset: -2px; }
@@ -1134,4 +1134,42 @@ html:not(.solid) .slide-previous { animation: slide-previous var(--spring-sheet-
   html:not(.solid) .page-header .button:not(.primary):active, html:not(.solid) .space-bar .bar-button:active, html:not(.solid) .space-bar .space:active { transform: none; transition: none; }
   html:not(.solid) .slide-next { animation: none; }
   html:not(.solid) .slide-previous { animation: none; }
+}
+
+/* Liquid selection (Glass only). While the gate is open, ui/liquid.rs sets data-liquid on a group and places
+   one blob under the selected item and a lighter drop under the hovered one. Nothing here moves: the glue
+   writes the geometry on animation frames while the blob travels. Solid and every off block below keep
+   today's highlight. */
+.liquid { display: none; }
+html:not(.solid) [data-liquid="on"] { position: relative; isolation: isolate; }
+html:not(.solid) [data-liquid="on"] > .liquid { display: block; position: absolute; inset: 0; z-index: -1; pointer-events: none; }
+html:not(.solid) [data-liquid="on"] > .liquid[data-goo] { filter: url(#liquid-goo); }
+html:not(.solid) [data-liquid="on"] > .liquid > .liquid-blob, html:not(.solid) [data-liquid="on"] > .liquid > .liquid-drop {
+  --lift: var(--glass-shadow) color-mix(in srgb, var(--space-tint-1) var(--glass-shadow-tint), transparent);
+  position: absolute; box-sizing: border-box; border: 1px solid var(--glass-border); background: var(--glass-row);
+  box-shadow: var(--glass-edge), var(--lift), var(--shadow);
+}
+html:not(.solid) .segmented[data-liquid="on"] > .liquid > .liquid-blob, html:not(.solid) .segmented[data-liquid="on"] > .liquid > .liquid-drop { background: var(--surface); }
+html:not(.solid) [data-liquid="on"] > .liquid > .liquid-drop { opacity: 0.6; }
+html:not(.solid) [data-liquid="on"] > .liquid[data-goo] > .liquid-blob { background: var(--surface); }
+html:not(.solid) [data-liquid="on"] > .liquid[data-goo] > .liquid-drop { opacity: 1; background: color-mix(in srgb, var(--surface) 55%, var(--sunken)); }
+/* The item's own highlight and hover face are switched off through the tokens they read. */
+html:not(.solid) [data-liquid="on"] > .active, html:not(.solid) [data-liquid="on"] > [aria-selected="true"], html:not(.solid) [data-liquid="on"] > [aria-current="true"],
+html:not(.solid) [data-liquid="on"] > button:hover, html:not(.solid) [data-liquid="on"] > .space:hover {
+  --glass-row: transparent; --glass-border: transparent; --glass-edge: inset 0 0 transparent; --glass-filter: none; --glass-lens-filter: none;
+  --lift: 0 0 transparent; --shadow: 0 0 transparent; --surface: transparent; --border: transparent;
+}
+
+/* Liquid off switches, after the rules above. The glue also removes data-liquid, so the item rules stop matching. */
+@media (prefers-reduced-motion: reduce) {
+  html:not(.solid) [data-liquid="on"] > .liquid, html:not(.solid) [data-liquid="on"] > .liquid[data-goo] { display: none; filter: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  html:not(.solid) [data-liquid="on"] > .liquid, html:not(.solid) [data-liquid="on"] > .liquid[data-goo] { display: none; filter: none; }
+}
+@media (prefers-contrast: more) {
+  html:not(.solid) [data-liquid="on"] > .liquid, html:not(.solid) [data-liquid="on"] > .liquid[data-goo] { display: none; filter: none; }
+}
+@media (forced-colors: active) {
+  html:not(.solid) [data-liquid="on"] > .liquid, html:not(.solid) [data-liquid="on"] > .liquid[data-goo] { display: none; filter: none; }
 }
