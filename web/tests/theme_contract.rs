@@ -85,7 +85,7 @@ fn should_blur_only_through_the_token_solid_switches_off() {
                 // The lens rule (Chromium only) puts its filter after the token, and nothing else.
                 let selector = openboard_web::lens::SELECTOR;
                 let apply = path == format!("html.lens:not(.solid) :where({selector})[data-lens]");
-                let expected = if apply { "var(--glass-filter) var(--lens)" } else { "var(--glass-filter)" };
+                let expected = if apply { "var(--glass-lens-filter) var(--lens)" } else { "var(--glass-filter)" };
                 assert_eq!(value.trim(), expected, "{path}");
                 blurred += 1;
             }

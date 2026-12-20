@@ -143,6 +143,7 @@
 /* Glass surfaces. Declared on the sidebar too, so they follow its mode. Solid only swaps these. */
 :root, .sidebar {
   --glass-filter: blur(20px) saturate(1.8) brightness(var(--material-brightness)) contrast(var(--material-contrast));
+  --glass-lens-filter: blur(8px) saturate(1.8) brightness(var(--material-brightness)) contrast(var(--material-contrast));
   --glass-bg: color-mix(in srgb, var(--surface-raised) 85%, transparent);
   --glass-panel: color-mix(in srgb, var(--surface) 85%, transparent);
   --glass-row: color-mix(in srgb, var(--surface) 65%, transparent);
@@ -161,6 +162,7 @@
 }
 html.solid, html.solid .sidebar {
   --glass-filter: none;
+  --glass-lens-filter: none;
   --glass-bg: var(--surface-raised);
   --glass-panel: var(--surface);
   --glass-row: var(--surface);
@@ -178,6 +180,7 @@ html.solid, html.solid .sidebar {
 @media (prefers-reduced-transparency: reduce) {
   html:root, html:root .sidebar {
     --glass-filter: none;
+    --glass-lens-filter: none;
     --glass-bg: var(--surface-raised);
     --glass-panel: var(--surface);
     --glass-row: var(--surface);
@@ -196,6 +199,7 @@ html.solid, html.solid .sidebar {
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   html:root, html:root .sidebar {
     --glass-filter: none;
+    --glass-lens-filter: none;
     --glass-bg: var(--surface-raised);
     --glass-panel: var(--surface);
     --glass-row: var(--surface);
@@ -216,6 +220,7 @@ html.solid, html.solid .sidebar {
 @media (prefers-contrast: more) {
   html:root, html:root .sidebar {
     --glass-filter: none;
+    --glass-lens-filter: none;
     --glass-bg: var(--surface-raised);
     --glass-panel: var(--surface);
     --glass-row: var(--surface);
@@ -235,6 +240,7 @@ html.solid, html.solid .sidebar {
 @media (forced-colors: active) {
   html:root, html:root .sidebar {
     --glass-filter: none;
+    --glass-lens-filter: none;
     --glass-bg: Canvas;
     --glass-panel: Canvas;
     --glass-row: Canvas;
@@ -456,8 +462,8 @@ html.lens:not(.solid) [data-lens="10"] { --lens: url(#lens-10); }
 html.lens:not(.solid) [data-lens="11"] { --lens: url(#lens-11); }
 html.lens:not(.solid) :where(.menu, .all-projects, .dialog, .palette, .space[aria-current="true"], .page-header .button:not(.primary), .page-header .segmented, .page-header .filter, .page-header .scope-chip)[data-lens] {
   --lens-rim: color-mix(in srgb, var(--lens-face) 50%, transparent);
-  -webkit-backdrop-filter: var(--glass-filter) var(--lens);
-  backdrop-filter: var(--glass-filter) var(--lens);
+  -webkit-backdrop-filter: var(--glass-lens-filter) var(--lens);
+  backdrop-filter: var(--glass-lens-filter) var(--lens);
   /* Nine non-overlapping tiles: four corners, top and bottom strips, one middle strip. Each goes from
      --lens-rim at the outline to --lens-face at --lens-band inward. Backgrounds stay fixed to the box
      while a scroll container's content scrolls; a pseudo-element would not. */
