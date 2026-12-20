@@ -18,11 +18,12 @@ use crate::address::tab_key;
 use crate::api;
 use crate::icons::{ProjectIcon, project_icon};
 use crate::level::Feature;
-use crate::menu::{Anchor, Rect, Step, place, step};
+use crate::menu::{Anchor, Rect, Step, origin, origin_css, place, step};
 use crate::model::{Pin, Project};
 use crate::spaces::{
     Direction, PinnedRow, Scope, Swipe, fold_key, open_by_label, open_by_module, pinned_rows, reorder_index,
 };
+use crate::spring;
 
 /// How long the slide in style.css lasts.
 const SLIDE_MILLISECONDS: u64 = 250;
@@ -694,6 +695,7 @@ fn AllProjects(button: NodeRef<html::Button>) -> impl IntoView {
     let state = expect_context::<State>();
     let panel = NodeRef::<html::Div>::new();
     let position = RwSignal::new((8.0, 8.0));
+    let popup_origin = RwSignal::new(String::new());
     // Places the list once it has a size.
     Effect::new(move |_| {
         if panel.get().is_none() {
@@ -710,7 +712,9 @@ fn AllProjects(button: NodeRef<html::Button>) -> impl IntoView {
             let width = window.inner_width().ok().and_then(|value| value.as_f64()).unwrap_or_default();
             let height = window.inner_height().ok().and_then(|value| value.as_f64()).unwrap_or_default();
             let size = (f64::from(panel.offset_width()), f64::from(panel.offset_height()));
-            position.try_set(place(Anchor::Below(below), size, (width, height)));
+            let placed = place(Anchor::Below(below), size, (width, height));
+            position.try_set(placed);
+            popup_origin.try_set(origin_css(origin(Anchor::Below(below), placed, size)));
             if let Some(first) = entries(&panel).first() {
                 let _ = first.focus();
             }
@@ -758,6 +762,7 @@ fn AllProjects(button: NodeRef<html::Button>) -> impl IntoView {
             aria-label="All projects"
             style:left=move || format!("{}px", position.get().0)
             style:top=move || format!("{}px", position.get().1)
+            style:--popup-origin=move || Some(popup_origin.get()).filter(|value| !value.is_empty())
             on:keydown=keydown
         >
             <For
@@ -933,7 +938,7 @@ pub fn drive_slide(state: State) {
                     }
                 }
             },
-            Duration::from_millis(SLIDE_MILLISECONDS + 50),
+            Duration::from_millis(SLIDE_MILLISECONDS.max(u64::from(spring::duration_ms(spring::SHEET))) + 50),
         );
     });
 }

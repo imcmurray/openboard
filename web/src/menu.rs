@@ -44,6 +44,25 @@ pub fn place(anchor: Anchor, size: (f64, f64), viewport: (f64, f64)) -> (f64, f6
     (within(left, width, viewport.0), within(top, height, viewport.1))
 }
 
+/// The point of the trigger relative to the menu's top-left `placed`, clamped to the menu's `size`.
+pub fn origin(anchor: Anchor, placed: (f64, f64), size: (f64, f64)) -> (f64, f64) {
+    let (x, y) = match anchor {
+        Anchor::Point { x, y } => (x, y),
+        Anchor::Below(button) => (button.left + button.width / 2.0, button.top + button.height / 2.0),
+    };
+    let axis = |at: f64, placed: f64, size: f64| {
+        let relative = at - placed;
+        if !relative.is_finite() || !size.is_finite() || size <= 0.0 { 0.0 } else { relative.clamp(0.0, size) }
+    };
+    (axis(x, placed.0, size.0), axis(y, placed.1, size.1))
+}
+
+/// "<x>px <y>px", each rounded to a whole number, e.g. "12px 0px".
+pub fn origin_css(origin: (f64, f64)) -> String {
+    let whole = |value: f64| if value.is_finite() { value.round() + 0.0 } else { 0.0 };
+    format!("{}px {}px", whole(origin.0), whole(origin.1))
+}
+
 fn within(at: f64, size: f64, viewport: f64) -> f64 {
     let last = viewport - size - MARGIN;
     if last < MARGIN { MARGIN } else { at.clamp(MARGIN, last) }

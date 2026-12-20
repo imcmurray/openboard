@@ -37,6 +37,7 @@ use crate::model::{Label, Lane, Me, Module, Pin, Project, ProjectPerson, Role, T
 use crate::reminders;
 use crate::shortcuts::{self, Press, SIDEBAR_KEY, Sequence, Situation};
 use crate::spaces::{self, Direction, Scope};
+use crate::spring;
 use crate::theme::{self, SpaceTheme, ThemeDraft};
 
 /// How often the page asks whether someone else changed the board.
@@ -1325,6 +1326,17 @@ fn apply_appearance(appearance: Appearance) {
     };
 }
 
+/// Writes the spring easings on `<html>` once, where style.css reads them.
+fn apply_springs() {
+    let document = web_sys::window().and_then(|window| window.document());
+    let Some(root) = document.and_then(|document| document.document_element()) else { return };
+    let Ok(root) = root.dyn_into::<web_sys::HtmlElement>() else { return };
+    let style = root.style();
+    for (name, value) in spring::root_properties() {
+        let _ = style.set_property(&name, &value);
+    }
+}
+
 #[component]
 pub fn App() -> impl IntoView {
     let state = State::new();
@@ -1332,6 +1344,7 @@ pub fn App() -> impl IntoView {
 
     // Before the first render, so the page never flashes the wrong surfaces.
     apply_appearance(state.appearance.get_untracked());
+    apply_springs();
     let lens_on = lens::enable_if_supported();
     Effect::new(move |previous: Option<Appearance>| {
         let appearance = state.appearance.get();

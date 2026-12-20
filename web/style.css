@@ -1097,3 +1097,41 @@ button.reminder-item:hover { text-decoration: underline; }
 @media (forced-colors: active) {
   html.lens:not(.solid) :where(.menu, .all-projects, .dialog, .palette, .space[aria-current="true"], .page-header .button:not(.primary), .page-header .segmented, .page-header .filter, .page-header .scope-chip)[data-lens] { -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); background: var(--lens-face); }
 }
+
+/* Spring motion (Glass only). The --spring-* easings are written on <html> at load by spring.rs; the
+   fallbacks keep the motion if that failed. Nothing is left running or transformed afterwards. */
+@keyframes spring-pop { from { transform: scale(0.92); } to { transform: scale(1); } }
+@keyframes spring-fade { from { opacity: 0; } to { opacity: 1; } }
+@keyframes spring-focus { from { filter: blur(6px); } to { filter: none; } }
+@keyframes spring-panel { from { transform: translateX(100%); } to { transform: translateX(0); } }
+html:not(.solid) .menu, html:not(.solid) .all-projects, html:not(.solid) .palette, html:not(.solid) .dialog {
+  animation: spring-pop var(--spring-popover-ms, 300ms) var(--spring-popover, ease-out), spring-fade var(--spring-smooth-ms, 200ms) var(--spring-smooth, ease-out);
+}
+html:not(.solid) .menu, html:not(.solid) .all-projects { transform-origin: var(--popup-origin, 0 0); }
+html:not(.solid) .palette { transform-origin: top center; }
+html:not(.solid) .dialog { transform-origin: center; }
+html:not(.solid) .dialog.theme-dialog { transform-origin: top right; }
+@media (max-width: 900px) {
+  html:not(.solid) .dialog.theme-dialog { transform-origin: bottom center; }
+}
+html:not(.solid) .menu > *, html:not(.solid) .all-projects > *, html:not(.solid) .palette > *, html:not(.solid) .dialog > * {
+  animation: spring-focus var(--spring-smooth-ms, 200ms) var(--spring-smooth, ease-out);
+}
+html:not(.solid) .panel { animation: spring-panel var(--spring-sheet-ms, 400ms) var(--spring-sheet, ease-out); }
+html:not(.solid) .page-header .button:not(.primary), html:not(.solid) .space-bar .bar-button, html:not(.solid) .space-bar .space {
+  transition: transform var(--spring-snappy-ms, 250ms) var(--spring-snappy, ease-out), filter var(--spring-snappy-ms, 250ms) var(--spring-snappy, ease-out);
+}
+html:not(.solid) .page-header .button:not(.primary):active, html:not(.solid) .space-bar .bar-button:active, html:not(.solid) .space-bar .space:active {
+  transform: scale(0.96); filter: brightness(1.12); transition: transform 80ms ease-out, filter 80ms ease-out;
+}
+html:not(.solid) .slide-next { animation: slide-next var(--spring-sheet-ms, 250ms) var(--spring-sheet, ease-out); }
+html:not(.solid) .slide-previous { animation: slide-previous var(--spring-sheet-ms, 250ms) var(--spring-sheet, ease-out); }
+@media (prefers-reduced-motion: reduce) {
+  html:not(.solid) .menu, html:not(.solid) .all-projects, html:not(.solid) .palette, html:not(.solid) .dialog { animation: spring-fade 150ms ease-out; }
+  html:not(.solid) .menu > *, html:not(.solid) .all-projects > *, html:not(.solid) .palette > *, html:not(.solid) .dialog > * { animation: none; }
+  html:not(.solid) .panel { animation: spring-fade 150ms ease-out; }
+  html:not(.solid) .page-header .button:not(.primary), html:not(.solid) .space-bar .bar-button, html:not(.solid) .space-bar .space { transition: none; }
+  html:not(.solid) .page-header .button:not(.primary):active, html:not(.solid) .space-bar .bar-button:active, html:not(.solid) .space-bar .space:active { transform: none; transition: none; }
+  html:not(.solid) .slide-next { animation: none; }
+  html:not(.solid) .slide-previous { animation: none; }
+}
