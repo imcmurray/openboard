@@ -301,7 +301,7 @@ fn should_trap_no_popup_with_the_material() {
             let Some((name, value)) = declaration.split_once(':') else { continue };
             if name.trim().ends_with("backdrop-filter") {
                 let apply = path == lens_apply_path();
-                let expected = if apply { "var(--lens) var(--glass-filter)" } else { "var(--glass-filter)" };
+                let expected = if apply { "var(--glass-filter) var(--lens)" } else { "var(--glass-filter)" };
                 assert_eq!(value.trim(), expected, "{path}");
             }
         }
@@ -339,7 +339,7 @@ fn should_apply_the_lens_in_exactly_one_rule() {
     let found: Vec<_> = rules(CSS).into_iter().filter(|(found, _)| *found == path).collect();
     assert_eq!(found.len(), 1, "apply rule `{path}`");
     for name in ["backdrop-filter", "-webkit-backdrop-filter"] {
-        assert_eq!(value(&found[0].1, name).as_deref(), Some("var(--lens) var(--glass-filter)"), "{name}");
+        assert_eq!(value(&found[0].1, name).as_deref(), Some("var(--glass-filter) var(--lens)"), "{name}");
     }
     for banned in [".panel", ".sidebar", ".space-bar", ".space-row", ".project"] {
         assert!(!lens::SELECTOR.contains(banned), "SELECTOR contains {banned}");
@@ -449,4 +449,207 @@ fn should_keep_every_face_at_or_above_the_thinnest_share() {
     assert!(equal, "no face token is at THINNEST_FACE");
     let filter = value(&glass_block, "--glass-filter").unwrap();
     assert!(filter.contains(&format!("saturate({})", theme::number(glass::SATURATION))));
+}
+
+// The lens, stage 2b: bend after blur, clear rim band, size-dependent strength
+
+fn surfaces() -> Vec<&'static str> {
+    lens::SELECTOR.split(", ").collect()
+}
+
+/// Top-level rules of the form `html.lens:not(.solid) :where(...)[data-lens]` that list `surface`.
+fn face_rules(surface: &str) -> Vec<(String, String)> {
+    rules(CSS)
+        .into_iter()
+        .filter(|(path, body)| {
+            !path.contains(" >> ")
+                && path.starts_with("html.lens:not(.solid) :where(")
+                && path.ends_with(")[data-lens]")
+                && path != &lens_apply_path()
+                && value(body, "--lens-face").is_some()
+                && path[LENS_PREFIX.len() + ":where(".len()..path.len() - ")[data-lens]".len()]
+                    .split(", ")
+                    .any(|one| one == surface)
+        })
+        .collect()
+}
+
+#[test]
+fn should_apply_the_lens_after_the_blur_everywhere() {
+    for (path, body) in rules(CSS) {
+        for declaration in body.split(';') {
+            let Some((name, value)) = declaration.split_once(':') else { continue };
+            let value = value.trim();
+            if name.trim().ends_with("backdrop-filter") {
+                let expected =
+                    if path == lens_apply_path() { "var(--glass-filter) var(--lens)" } else { "var(--glass-filter)" };
+                assert_eq!(value, expected, "{path}");
+            }
+            if let Some(at) = value.find("var(--lens)") {
+                let blur = value.find("var(--glass-filter)").unwrap_or_else(|| panic!("{path}: {value}"));
+                assert!(blur < at, "{path}: {value}");
+            }
+        }
+    }
+}
+
+#[test]
+fn should_paint_the_rim_band_in_the_apply_rule() {
+    let body = block(&lens_apply_path());
+    let background = value(&body, "background").expect("the apply rule declares a background");
+    for token in ["var(--lens-face)", "var(--lens-rim)", "var(--lens-band)"] {
+        assert!(background.contains(token), "background lacks {token}");
+    }
+    let rim = value(&body, "--lens-rim").expect("--lens-rim");
+    assert!(rim.contains("var(--lens-face)") && rim.contains("transparent"), "{rim}");
+}
+
+#[test]
+fn should_give_each_lensed_surface_one_face_and_band_rule_matching_its_own_background() {
+    assert_eq!(surfaces().len(), 9);
+    for surface in surfaces() {
+        let found = face_rules(surface);
+        assert_eq!(found.len(), 1, "{surface}: {found:?}");
+        let body = &found[0].1;
+        let expected = match surface {
+            ".menu" | ".all-projects" | ".dialog" => "var(--glass-bg)",
+            ".palette" => "var(--glass-panel)",
+            _ => "var(--glass-row)",
+        };
+        assert_eq!(value(body, "--lens-face").as_deref(), Some(expected), "{surface}");
+        // The same token as the surface's own base rule.
+        let base = rules(CSS)
+            .into_iter()
+            .filter(|(path, body)| {
+                !path.contains(" >> ")
+                    && !path.starts_with(LENS_PREFIX)
+                    && path.split(',').any(|one| one.trim() == surface)
+                    && value(body, "background").is_some()
+            })
+            .filter_map(|(_, body)| value(&body, "background"))
+            .next_back()
+            .unwrap_or_else(|| panic!("{surface} has no base background"));
+        assert_eq!(base, expected, "{surface} base background");
+        assert!(value(body, "--lens-band").is_some(), "{surface}");
+    }
+}
+
+#[test]
+fn should_size_the_rim_band_by_surface() {
+    let band = |surface: &str| -> f64 {
+        let found = face_rules(surface);
+        let text = value(&found[0].1, "--lens-band").expect("--lens-band");
+        text.strip_suffix("px").unwrap_or_else(|| panic!("{surface}: {text}")).trim().parse().unwrap()
+    };
+    let mut widest: f64 = 0.0;
+    for surface in [".menu", ".all-projects", ".dialog", ".palette"] {
+        let n = band(surface);
+        assert!((10.0..=14.0).contains(&n), "{surface}: {n}");
+        widest = widest.max(n);
+    }
+    for surface in surfaces().into_iter().filter(|s| ![".menu", ".all-projects", ".dialog", ".palette"].contains(s)) {
+        let n = band(surface);
+        assert!(n > 0.0 && n < widest, "{surface}: {n}");
+    }
+}
+
+#[test]
+fn should_gate_every_lens_custom_property_and_lens_background() {
+    for (path, body) in rules(CSS) {
+        let uses = ["--lens-face", "--lens-band", "--lens-rim", "--lens"].iter().any(|n| body.contains(n));
+        if uses {
+            let last = path.rsplit(" >> ").next().unwrap_or_default();
+            assert!(last.starts_with(LENS_PREFIX), "ungated: {path}");
+        }
+        if let Some(background) = value(&body, "background") {
+            if background.contains("--lens") {
+                assert!(path.rsplit(" >> ").next().unwrap().starts_with(LENS_PREFIX), "ungated background: {path}");
+            }
+        }
+    }
+}
+
+#[test]
+fn should_reset_filter_and_background_in_the_three_accessibility_blocks() {
+    let apply_at = CSS.find(&format!("{LENS_PREFIX}:where({})[data-lens]", lens::SELECTOR)).expect("apply rule");
+    for media in LENS_MEDIA {
+        let path = format!("{media} >> {}", lens_apply_path());
+        let found: Vec<_> = rules(CSS).into_iter().filter(|(found, _)| *found == path).collect();
+        assert_eq!(found.len(), 1, "{path}");
+        let body = &found[0].1;
+        for name in ["backdrop-filter", "-webkit-backdrop-filter"] {
+            assert_eq!(value(body, name).as_deref(), Some("var(--glass-filter)"), "{media} {name}");
+        }
+        assert_eq!(value(body, "background").as_deref(), Some("var(--lens-face)"), "{media}");
+        let header_at = CSS[apply_at..].find(media).map(|at| at + apply_at).unwrap_or_else(|| panic!("{media} after"));
+        let rule_at = CSS[header_at..].find(&lens_apply_path()).map(|at| at + header_at).expect("its lens rule");
+        assert!(rule_at > apply_at, "{media} must come after the apply rule");
+    }
+}
+
+#[test]
+fn should_add_no_trapping_declaration_to_the_lens_rules() {
+    let mut face_paths: Vec<String> = surfaces().into_iter().flat_map(face_rules).map(|(path, _)| path).collect();
+    face_paths.push(lens_apply_path());
+    for (path, body) in rules(CSS) {
+        if face_paths.contains(&path) || (path.ends_with("[data-lens]") && path.contains("html.lens")) {
+            for name in ["filter", "transform", "will-change", "contain", "position"] {
+                assert!(value(&body, name).is_none(), "{path} declares {name}");
+            }
+        }
+        if path.contains("::before") || path.contains("::after") {
+            assert!(!path.contains("[data-lens]"), "pseudo-element on a lensed surface: {path}");
+        }
+    }
+}
+
+#[test]
+fn should_not_carry_a_semicolon_inside_the_band_background() {
+    // `value()` splits on `;`: the layered background must survive that, ending in its last layer.
+    let background = value(&block(&lens_apply_path()), "background").unwrap();
+    assert!(background.contains("no-repeat"), "{background}");
+    assert!(background.matches("gradient(").count() >= 2, "{background}");
+}
+
+#[test]
+fn should_bend_harder_and_by_size_in_the_lens_maths() {
+    assert!(lens::DISPERSION > 0.0);
+    let cases: [(f64, f64, f64); 4] = [(200.0, 120.0, 12.0), (48.0, 200.0, 0.0), (56.0, 200.0, 0.0), (32.0, 32.0, 8.0)];
+    for (w, h, r) in cases {
+        let small = w.min(h) <= lens::SMALL_SIDE;
+        let l = lens::Lens::for_size(w, h, r);
+        let (depth, refraction) =
+            if small { (lens::SMALL_DEPTH, lens::SMALL_REFRACTION) } else { (lens::DEPTH, lens::REFRACTION) };
+        assert_eq!((l.depth, l.refraction, l.dispersion), (depth, refraction, lens::DISPERSION), "{w}x{h}");
+        let s = lens::scales(&l);
+        assert!(s.r > s.g && s.g > s.b && s.b > 0.0, "{w}x{h}");
+        assert!((s.r - s.g * (1.0 + lens::DISPERSION)).abs() < 1e-9);
+        assert!((s.b - s.g * (1.0 - lens::DISPERSION)).abs() < 1e-9);
+    }
+    assert!(lens::Lens::for_size(200.0, 120.0, 12.0).max_offset() > 6.0);
+}
+
+#[test]
+fn should_keep_every_bucket_inside_its_offset_range() {
+    let d = lens::DISPERSION;
+    let sides: [f64; 13] = [8.0, 16.0, 24.0, 32.0, 40.0, 48.0, 56.0, 64.0, 120.0, 200.0, 400.0, 640.0, 1024.0];
+    for &w in &sides {
+        for &h in &sides {
+            let min = w.min(h);
+            for radius in [0.0, min / 4.0, min / 2.0] {
+                let m = lens::Lens::for_size(w, h, radius).max_offset();
+                let (lo, hi) = if min >= 56.0 {
+                    (6.0, 12.0)
+                } else if min >= 24.0 {
+                    (3.0, 5.0)
+                } else {
+                    (f64::MIN_POSITIVE, 5.0)
+                };
+                for factor in if min >= 24.0 { vec![1.0, 1.0 + d, 1.0 - d] } else { vec![1.0] } {
+                    let v = m * factor;
+                    assert!(v >= lo && v <= hi, "{w}x{h} r{radius}: {v}");
+                }
+            }
+        }
+    }
 }

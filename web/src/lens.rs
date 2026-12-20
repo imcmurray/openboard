@@ -16,12 +16,18 @@ pub const MAX_MAP_SIDE: u32 = 256;
 pub const SLOTS: usize = 12;
 /// The encoded "no offset" channel value.
 pub const NEUTRAL: u8 = 128;
-/// Bevel width in CSS px (cf. glass.wgsl inner_height), capped at half the shorter side.
-pub const DEPTH: f64 = 12.0;
-/// Offset at the outline as a share of the bevel width (cf. inner_amount / refraction).
-pub const REFRACTION: f64 = 0.5;
+/// Bevel width in CSS px for large surfaces (min side > SMALL_SIDE), capped at half the shorter side.
+pub const DEPTH: f64 = 14.0;
+/// Offset at the outline as a share of the bevel width, large surfaces.
+pub const REFRACTION: f64 = 0.6;
+/// Surfaces whose shorter side (CSS px, after bucketing) is ≤ this use the SMALL_* strength.
+pub const SMALL_SIDE: f64 = 48.0;
+/// Bevel width in CSS px for small surfaces (header controls, the current space tile).
+pub const SMALL_DEPTH: f64 = 8.0;
+/// Offset at the outline as a share of the bevel width, small surfaces.
+pub const SMALL_REFRACTION: f64 = 0.5;
 /// Red scale = G × (1 + DISPERSION), blue = G × (1 − DISPERSION).
-pub const DISPERSION: f64 = 0.1;
+pub const DISPERSION: f64 = 0.2;
 /// The floating glass surfaces that get the lens. style.css's `:where(…)` list must be this string verbatim.
 pub const SELECTOR: &str = ".menu, .all-projects, .dialog, .palette, .space[aria-current=\"true\"], .page-header .button:not(.primary), .page-header .segmented, .page-header .filter, .page-header .scope-chip";
 
@@ -36,15 +42,18 @@ pub struct Lens {
 }
 
 impl Lens {
-    /// DEPTH / REFRACTION / DISPERSION defaults. radius clamped to 0..=min(width, height)/2.
+    /// Small tier (width.min(height) <= SMALL_SIDE): SMALL_DEPTH / SMALL_REFRACTION; otherwise DEPTH /
+    /// REFRACTION. DISPERSION in both. radius clamped to 0..=min(width, height)/2.
     pub fn for_size(width: f64, height: f64, radius: f64) -> Lens {
         let half = (width.min(height) / 2.0).max(0.0);
+        let (depth, refraction) =
+            if width.min(height) <= SMALL_SIDE { (SMALL_DEPTH, SMALL_REFRACTION) } else { (DEPTH, REFRACTION) };
         Lens {
             width,
             height,
             radius: radius.max(0.0).min(half),
-            depth: DEPTH,
-            refraction: REFRACTION,
+            depth,
+            refraction,
             dispersion: DISPERSION,
         }
     }
@@ -339,7 +348,7 @@ mod tests {
         assert_eq!(l.refraction, REFRACTION);
         assert_eq!(l.dispersion, DISPERSION);
         assert!(close(l.max_offset(), REFRACTION * l.bevel(), 1e-12));
-        assert!(close(l.bevel(), 12.0, 1e-12));
+        assert!(close(l.bevel(), 14.0, 1e-12));
         assert!(close(Lens::for_size(10.0, 100.0, 0.0).bevel(), 5.0, 1e-12));
         assert!(close(Lens::for_size(40.0, 20.0, 999.0).radius, 10.0, 1e-12));
         assert!(Lens::for_size(40.0, 20.0, -3.0).radius >= 0.0);
@@ -433,8 +442,65 @@ mod tests {
         let s = scales(&l);
         assert!(s.r > s.g && s.g > s.b && s.b > 0.0, "{s:?}");
         assert!(close(s.g, l.max_offset() * 255.0 / 127.0, 1e-9));
-        assert!(close(s.r, s.g * 1.1, 1e-9));
-        assert!(close(s.b, s.g * 0.9, 1e-9));
+        assert!(close(s.r, s.g * (1.0 + DISPERSION), 1e-9));
+        assert!(close(s.b, s.g * (1.0 - DISPERSION), 1e-9));
+    }
+
+    #[test]
+    fn should_disperse_both_tiers() {
+        assert!(DISPERSION > 0.0);
+        for l in [Lens::for_size(200.0, 120.0, 12.0), Lens::for_size(32.0, 32.0, 8.0)] {
+            let s = scales(&l);
+            assert!(s.r > s.g && s.g > s.b && s.b > 0.0, "{s:?}");
+            assert!(close(s.r, s.g * (1.0 + DISPERSION), 1e-9));
+            assert!(close(s.b, s.g * (1.0 - DISPERSION), 1e-9));
+        }
+    }
+
+    #[test]
+    fn should_pick_the_strength_tier_by_the_shorter_side() {
+        for (w, h) in [(48.0, 200.0), (200.0, 48.0), (32.0, 32.0), (8.0, 8.0)] {
+            let l = Lens::for_size(w, h, 0.0);
+            assert_eq!((l.depth, l.refraction, l.dispersion), (SMALL_DEPTH, SMALL_REFRACTION, DISPERSION), "{w}x{h}");
+        }
+        for (w, h) in [(56.0, 200.0), (200.0, 56.0), (400.0, 400.0)] {
+            let l = Lens::for_size(w, h, 0.0);
+            assert_eq!((l.depth, l.refraction, l.dispersion), (DEPTH, REFRACTION, DISPERSION), "{w}x{h}");
+        }
+    }
+
+    #[test]
+    fn should_keep_the_offsets_in_range_for_every_bucket() {
+        let large: [f64; 7] = [56.0, 64.0, 120.0, 200.0, 400.0, 640.0, 1024.0];
+        let small: [f64; 4] = [24.0, 32.0, 40.0, 48.0];
+        let in_range = |l: &Lens, lo: f64, hi: f64| {
+            let m = l.max_offset();
+            [m, m * (1.0 + DISPERSION), m * (1.0 - DISPERSION)].iter().all(|v| (lo..=hi).contains(v))
+        };
+        for &w in &large {
+            for &h in &large {
+                for r in [0.0, w.min(h) / 2.0] {
+                    assert!(in_range(&Lens::for_size(w, h, r), 6.0, 12.0), "{w}x{h}");
+                }
+            }
+        }
+        for &s in &small {
+            for &long in small.iter().chain(large.iter()) {
+                assert!(in_range(&Lens::for_size(s, long, 0.0), 3.0, 5.0), "{s}x{long}");
+                assert!(in_range(&Lens::for_size(long, s, 0.0), 3.0, 5.0), "{long}x{s}");
+            }
+        }
+        for s in [8.0, 16.0] {
+            for long in [8.0, 16.0, 200.0, 1024.0] {
+                let m = Lens::for_size(s, long, 0.0).max_offset();
+                assert!(m > 0.0 && m <= 5.0, "{s}x{long} {m}");
+            }
+        }
+    }
+
+    #[test]
+    fn should_refract_large_surfaces_more_strongly_than_before() {
+        assert!(Lens::for_size(200.0, 120.0, 12.0).max_offset() > 6.0);
     }
 
     #[test]

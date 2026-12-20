@@ -455,9 +455,24 @@ html.lens:not(.solid) [data-lens="9"] { --lens: url(#lens-9); }
 html.lens:not(.solid) [data-lens="10"] { --lens: url(#lens-10); }
 html.lens:not(.solid) [data-lens="11"] { --lens: url(#lens-11); }
 html.lens:not(.solid) :where(.menu, .all-projects, .dialog, .palette, .space[aria-current="true"], .page-header .button:not(.primary), .page-header .segmented, .page-header .filter, .page-header .scope-chip)[data-lens] {
-  -webkit-backdrop-filter: var(--lens) var(--glass-filter);
-  backdrop-filter: var(--lens) var(--glass-filter);
+  --lens-rim: color-mix(in srgb, var(--lens-face) 50%, transparent);
+  -webkit-backdrop-filter: var(--glass-filter) var(--lens);
+  backdrop-filter: var(--glass-filter) var(--lens);
+  /* Nine non-overlapping tiles: four corners, top and bottom strips, one middle strip. Each goes from
+     --lens-rim at the outline to --lens-face at --lens-band inward. Backgrounds stay fixed to the box
+     while a scroll container's content scrolls; a pseudo-element would not. */
+  background:
+    radial-gradient(circle at 100% 100%, var(--lens-face), var(--lens-rim) var(--lens-band)) left top / var(--lens-band) var(--lens-band) no-repeat border-box,
+    radial-gradient(circle at 0 100%, var(--lens-face), var(--lens-rim) var(--lens-band)) right top / var(--lens-band) var(--lens-band) no-repeat border-box,
+    radial-gradient(circle at 100% 0, var(--lens-face), var(--lens-rim) var(--lens-band)) left bottom / var(--lens-band) var(--lens-band) no-repeat border-box,
+    radial-gradient(circle at 0 0, var(--lens-face), var(--lens-rim) var(--lens-band)) right bottom / var(--lens-band) var(--lens-band) no-repeat border-box,
+    linear-gradient(to bottom, var(--lens-rim), var(--lens-face)) center top / calc(100% - 2 * var(--lens-band)) var(--lens-band) no-repeat border-box,
+    linear-gradient(to top, var(--lens-rim), var(--lens-face)) center bottom / calc(100% - 2 * var(--lens-band)) var(--lens-band) no-repeat border-box,
+    linear-gradient(to right, var(--lens-rim), var(--lens-face) var(--lens-band), var(--lens-face) calc(100% - var(--lens-band)), var(--lens-rim)) center / 100% calc(100% - 2 * var(--lens-band)) no-repeat border-box;
 }
+html.lens:not(.solid) :where(.menu, .all-projects, .dialog)[data-lens] { --lens-face: var(--glass-bg); --lens-band: 12px; }
+html.lens:not(.solid) :where(.palette)[data-lens] { --lens-face: var(--glass-panel); --lens-band: 12px; }
+html.lens:not(.solid) :where(.space[aria-current="true"], .page-header .button:not(.primary), .page-header .segmented, .page-header .filter, .page-header .scope-chip)[data-lens] { --lens-face: var(--glass-row); --lens-band: 4px; }
 
 /* Board */
 .board { display: flex; gap: 16px; padding: 0 24px 24px; overflow-x: auto; flex: 1; align-items: flex-start; }
@@ -1068,11 +1083,11 @@ button.reminder-item:hover { text-decoration: underline; }
 
 /* Lens off-switches, last so they win over the apply rule (same specificity). */
 @media (prefers-reduced-transparency: reduce) {
-  html.lens:not(.solid) :where(.menu, .all-projects, .dialog, .palette, .space[aria-current="true"], .page-header .button:not(.primary), .page-header .segmented, .page-header .filter, .page-header .scope-chip)[data-lens] { -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); }
+  html.lens:not(.solid) :where(.menu, .all-projects, .dialog, .palette, .space[aria-current="true"], .page-header .button:not(.primary), .page-header .segmented, .page-header .filter, .page-header .scope-chip)[data-lens] { -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); background: var(--lens-face); }
 }
 @media (prefers-contrast: more) {
-  html.lens:not(.solid) :where(.menu, .all-projects, .dialog, .palette, .space[aria-current="true"], .page-header .button:not(.primary), .page-header .segmented, .page-header .filter, .page-header .scope-chip)[data-lens] { -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); }
+  html.lens:not(.solid) :where(.menu, .all-projects, .dialog, .palette, .space[aria-current="true"], .page-header .button:not(.primary), .page-header .segmented, .page-header .filter, .page-header .scope-chip)[data-lens] { -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); background: var(--lens-face); }
 }
 @media (forced-colors: active) {
-  html.lens:not(.solid) :where(.menu, .all-projects, .dialog, .palette, .space[aria-current="true"], .page-header .button:not(.primary), .page-header .segmented, .page-header .filter, .page-header .scope-chip)[data-lens] { -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); }
+  html.lens:not(.solid) :where(.menu, .all-projects, .dialog, .palette, .space[aria-current="true"], .page-header .button:not(.primary), .page-header .segmented, .page-header .filter, .page-header .scope-chip)[data-lens] { -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); background: var(--lens-face); }
 }
