@@ -247,7 +247,7 @@ Where filters are kept:
 | **Show on cards** | **ID**, **Priority**, **Due date**, **Labels**, **Module**, **Assignee**. Each is a checkbox. | All on |
 | (no heading) | **Backlog**: shows or hides the Backlog lane. **Highlight new items**: the glow on items others added in the last day (see [New items](#new-items)); it also applies to the rows on Home, My work and Team. | On, On |
 | **Density** | **Comfortable** or **Compact**. Compact uses smaller gaps, padding, and chips. | Comfortable |
-| **Rows** | **No rows**, or **By assignee**: a row per person (see [Rows by assignee](#rows-by-assignee)). | No rows |
+| **Rows** | **No rows**, **By assignee**, **By module** or **By priority**: a row per person, module or priority (see [Rows](#rows)). | No rows |
 | **Done lanes** | **Shown**; **Collapsed**, a narrow strip with the lane's name and count, which opens when you choose it and still takes dropped cards; or **Hidden**. | Shown |
 | **Done items shown** | **All**, **Last 7 days**, or **Last 30 days**. | All |
 
@@ -258,17 +258,41 @@ Notes:
 - Turning off **Backlog** hides the Backlog in both Board and List.
 - A collapsed Done lane you open stays open until you reload the page. With Done lanes **Hidden**, finish an item with `Ctrl/Cmd+Enter`, the card menu's **Status**, or the panel's **Lane** field.
 
-### Rows by assignee
+### Rows
 
-With **Rows** › **By assignee**, the board shows one row per person, each with every lane:
+**Rows** groups the board into rows, each with every lane. Choose **By assignee**, **By module** or **By priority**. In every kind of row:
 
-- First the project's lead and members, in their order on the [Organization page](02-home-my-work-team.md#organization-admins), even with nothing assigned, then anyone else with items here, by name, then **Unassigned**.
-- The row header shows the person's initials, name and item count. Choose it to fold the row away or open it again (until you reload).
-- Dragging a card into another person's row assigns it to them, and into another lane moves it as well. History records both. Dragging into **Unassigned** clears the assignee.
-- **+** or **+ Add item** in a person's row creates the item assigned to them.
+- The row header shows the item count. Choose it to fold the row away or open it again (until you reload).
+- Dragging a card into another row sets that row's value, and into another lane moves it as well. History records both.
+- **+** or **+ Add item** in a row creates the item with that row's value.
 - Lane counts are per row, and the "older hidden" note doesn't show. **Add lane** appears only without rows.
 
 Rows apply to the Board, not the List.
+
+#### Rows by assignee
+
+With **Rows** › **By assignee**, the board shows one row per person:
+
+- First the project's lead and members, in their order on the [Organization page](02-home-my-work-team.md#organization-admins), even with nothing assigned, then anyone else with items here, by name, then **Unassigned**.
+- The row header shows the person's initials and name.
+- Dragging a card into a person's row assigns it to them. Dragging into **Unassigned** clears the assignee.
+- **+** or **+ Add item** in a person's row creates the item assigned to them.
+
+#### Rows by module
+
+With **Rows** › **By module**, the board shows one row per module of the project, in the order of the modules list (for example "Board" then "Docs"), then **No module**:
+
+- Every module has a row, even with no items. The row header shows the module symbol and name.
+- Items whose module isn't available here show in **No module**.
+- Dragging a card into a module's row puts it in that module. Dragging into **No module** clears the module.
+- **+** or **+ Add item** in a module's row creates the item in that module.
+
+#### Rows by priority
+
+With **Rows** › **By priority**, the board shows five rows: **Urgent**, **High**, **Medium**, **Low** and **No priority**, even with no items.
+
+- Dragging a card into a row sets its priority. Dragging into **No priority** clears it.
+- **+** or **+ Add item** in a row creates the item with that priority.
 
 Display choices apply to the Board and List of every project. They don't change My work or Team. They are saved in this browser (local storage) and stay after you close it. They are yours alone, and a different browser or computer has its own.
 

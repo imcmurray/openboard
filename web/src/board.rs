@@ -1,6 +1,8 @@
 //! 🗂️ Laying tasks out on the board.
 
-use crate::model::{Lane, Status, Task};
+use serde_json::{Value, json};
+
+use crate::model::{Edit, Lane, Module, Priority, Status, Task};
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Column {
@@ -71,25 +73,85 @@ pub fn drop_index(lane_tasks: &[Task], dragged: &str, before: Option<&str>) -> u
     u32::try_from(index).expect("A lane holds fewer than 4 billion tasks.")
 }
 
-/// Where a dragged card would land: in `lane_id`, before the card `before`, or at the end. With rows
-/// by assignee, `row` is the row's person (empty for Unassigned), whom the card is assigned to.
+/// The row a card sits in when the board is grouped into rows, and what dropping into it sets.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum RowKey {
+    /// A person's name; "" is Unassigned.
+    Assignee(String),
+    /// A module id; None is "No module".
+    Module(Option<String>),
+    Priority(Priority),
+}
+
+impl RowKey {
+    /// Whether `task` already has this row's value.
+    pub fn holds(&self, task: &Task) -> bool {
+        match self {
+            RowKey::Assignee(name) => &task.data.assignee == name,
+            RowKey::Module(module) => &task.data.module_id == module,
+            RowKey::Priority(priority) => task.data.priority == *priority,
+        }
+    }
+
+    /// `task` with this row's value, as the server will have it after `server_call`.
+    pub fn apply(&self, task: &Task) -> Task {
+        match self {
+            RowKey::Assignee(name) => task.assigned(name),
+            RowKey::Module(module) => task.with_module(module.as_deref()),
+            RowKey::Priority(priority) => task.with_priority(*priority),
+        }
+    }
+
+    /// The store call that gives `task` (as loaded, before any move) this row's value.
+    pub fn server_call(&self, task: &Task) -> (&'static str, Value) {
+        match self {
+            RowKey::Assignee(name) => ("set_task_assignee", json!({ "id": task.data.id, "assignee": name })),
+            RowKey::Module(module) => ("update_task_from", task.edited_arguments(&[Edit::Module(module.clone())])),
+            RowKey::Priority(priority) => ("update_task_from", task.edited_arguments(&[Edit::Priority(*priority)])),
+        }
+    }
+
+    /// A stable string unique per row across all kinds, for the UI's set of folded rows.
+    pub fn key(&self) -> String {
+        match self {
+            RowKey::Assignee(name) => format!("assignee:{name}"),
+            RowKey::Module(module) => format!("module:{}", module.as_deref().unwrap_or_default()),
+            RowKey::Priority(priority) => format!("priority:{}", priority.word()),
+        }
+    }
+}
+
+/// Where a dragged card would land: in `lane_id`, before the card `before`, or at the end. With rows,
+/// `row` is the row the card is dropped in, whose value it takes.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Target {
     pub lane_id: String,
     pub before: Option<String>,
-    pub row: Option<String>,
+    pub row: Option<RowKey>,
 }
 
 impl Target {
-    pub fn new(lane_id: String, before: Option<String>, row: Option<String>) -> Target {
+    pub fn new(lane_id: String, before: Option<String>, row: Option<RowKey>) -> Target {
         Target { lane_id, before, row }
     }
 }
 
-/// Whether dropping `dragged` on `target` gives it another assignee (its row's person).
-pub fn reassigns(tasks: &[Task], dragged: &str, target: &Target) -> bool {
+/// Whether dropping `dragged` on `target` changes the field its row stands for.
+pub fn changes_row(tasks: &[Task], dragged: &str, target: &Target) -> bool {
     let Some(row) = &target.row else { return false };
-    tasks.iter().find(|task| task.data.id == dragged).is_some_and(|task| &task.data.assignee != row)
+    tasks.iter().find(|task| task.data.id == dragged).is_some_and(|task| !row.holds(task))
+}
+
+/// The rows of a board grouped by module: the modules by `sort_order`, then None ("No module").
+pub fn module_rows(modules: &[Module]) -> Vec<Option<String>> {
+    let mut sorted: Vec<&Module> = modules.iter().collect();
+    sorted.sort_by_key(|module| module.sort_order);
+    sorted.into_iter().map(|module| Some(module.id.clone())).chain([None]).collect()
+}
+
+/// The rows of a board grouped by priority, most pressing first.
+pub fn priority_rows() -> Vec<Priority> {
+    vec![Priority::Urgent, Priority::High, Priority::Medium, Priority::Low, Priority::None]
 }
 
 /// The rows of a board grouped by assignee: the project's people in their order (lead first), then
@@ -115,7 +177,7 @@ fn lane_tasks(tasks: &[Task], lane_id: &str) -> Vec<Task> {
 /// Whether dropping `dragged` on `target` would leave it where it is.
 pub fn is_noop(tasks: &[Task], dragged: &str, target: &Target) -> bool {
     let Some(task) = tasks.iter().find(|task| task.data.id == dragged) else { return true };
-    if task.data.lane_id != target.lane_id || reassigns(tasks, dragged, target) {
+    if task.data.lane_id != target.lane_id || changes_row(tasks, dragged, target) {
         return false;
     }
     let lane = lane_tasks(tasks, &target.lane_id);
@@ -131,7 +193,7 @@ pub fn apply_move(tasks: &[Task], lanes: &[Lane], dragged: &str, target: &Target
     let lane = lanes.iter().find(|lane| lane.id == target.lane_id)?;
     let mut moving = tasks.iter().find(|task| task.data.id == dragged)?.clone();
     if let Some(row) = &target.row {
-        moving = moving.assigned(row);
+        moving = row.apply(&moving);
     }
     let current = lane_tasks(tasks, &lane.id);
     let index = drop_index(&current, dragged, target.before.as_deref()) as usize;
@@ -344,12 +406,118 @@ mod tests {
     fn should_assign_a_card_dropped_in_another_persons_row() {
         let (lanes, tasks) = board();
         let mut in_place = target("todo", Some("b"));
-        in_place.row = Some("Sam".into());
+        in_place.row = Some(RowKey::Assignee("Sam".into()));
 
         assert!(!is_noop(&tasks, "a", &in_place));
         let moved = apply_move(&tasks, &lanes, "a", &in_place).unwrap();
         assert_eq!(moved.iter().find(|task| task.data.id == "a").unwrap().data.assignee, "Sam");
-        assert!(!reassigns(&moved, "a", &in_place));
+        assert!(!changes_row(&moved, "a", &in_place));
+    }
+
+    fn row_target(lane_id: &str, before: Option<&str>, row: RowKey) -> Target {
+        Target { row: Some(row), ..target(lane_id, before) }
+    }
+
+    fn module(id: &str, sort_order: i64) -> Module {
+        Module { id: id.into(), name: id.into(), sort_order, ..Default::default() }
+    }
+
+    fn find<'a>(tasks: &'a [Task], id: &str) -> &'a Task {
+        tasks.iter().find(|task| task.data.id == id).unwrap()
+    }
+
+    #[test]
+    fn should_list_modules_by_sort_order_then_no_module() {
+        let rows = module_rows(&[module("m2", 2), module("m1", 1), module("m3", 3)]);
+
+        assert_eq!(rows, [Some("m1".to_string()), Some("m2".into()), Some("m3".into()), None]);
+        assert_eq!(module_rows(&[]), vec![None]);
+    }
+
+    #[test]
+    fn should_list_every_priority_most_pressing_first() {
+        assert_eq!(
+            priority_rows(),
+            vec![Priority::Urgent, Priority::High, Priority::Medium, Priority::Low, Priority::None]
+        );
+    }
+
+    #[test]
+    fn should_set_the_module_of_a_card_dropped_in_a_module_row() {
+        let (lanes, tasks) = board();
+        let to_m2 = row_target("todo", Some("b"), RowKey::Module(Some("m2".into())));
+
+        let moved = apply_move(&tasks, &lanes, "a", &to_m2).unwrap();
+
+        assert_eq!(find(&moved, "a").data.module_id.as_deref(), Some("m2"));
+        assert!(!changes_row(&moved, "a", &to_m2));
+        let cleared = apply_move(&moved, &lanes, "a", &row_target("todo", None, RowKey::Module(None))).unwrap();
+        assert_eq!(find(&cleared, "a").data.module_id, None);
+    }
+
+    #[test]
+    fn should_set_the_priority_and_lane_of_a_card_dropped_in_a_priority_row() {
+        let (lanes, tasks) = board();
+
+        let moved =
+            apply_move(&tasks, &lanes, "a", &row_target("doing", None, RowKey::Priority(Priority::Urgent))).unwrap();
+
+        assert_eq!(find(&moved, "a").data.priority, Priority::Urgent);
+        assert_eq!(ids_in(&moved, "doing"), vec!["x", "a"]);
+    }
+
+    #[test]
+    fn should_see_a_drop_in_place_in_its_own_row_as_no_move() {
+        let (_, tasks) = board();
+        let own_module = row_target("todo", Some("b"), RowKey::Module(None));
+        let own_priority = row_target("todo", Some("b"), RowKey::Priority(Priority::None));
+
+        assert!(is_noop(&tasks, "b", &own_module));
+        assert!(is_noop(&tasks, "b", &own_priority));
+        assert!(!is_noop(&tasks, "b", &row_target("todo", Some("b"), RowKey::Module(Some("m1".into())))));
+        assert!(!is_noop(&tasks, "b", &row_target("todo", Some("b"), RowKey::Priority(Priority::High))));
+    }
+
+    #[test]
+    fn should_not_change_a_row_without_one_or_for_an_unknown_card() {
+        let (_, tasks) = board();
+
+        assert!(!changes_row(&tasks, "a", &target("todo", None)));
+        assert!(!changes_row(&tasks, "missing", &row_target("todo", None, RowKey::Module(Some("m".into())))));
+    }
+
+    #[test]
+    fn should_patch_only_the_rows_field_on_the_server() {
+        let (_, tasks) = board();
+        let loaded = find(&tasks, "a");
+
+        let (method, args) = RowKey::Module(Some("m2".into())).server_call(loaded);
+
+        assert_eq!(method, "update_task_from");
+        assert_eq!(args["task"]["module_id"], json!("m2"));
+        let mut expected = args["base"].clone();
+        expected["module_id"] = json!("m2");
+        assert_eq!(args["task"], expected);
+        assert_eq!(RowKey::Module(None).server_call(loaded).1["task"]["module_id"], Value::Null);
+        assert_eq!(RowKey::Priority(Priority::High).server_call(loaded).1["task"]["priority"], json!("high"));
+        assert_eq!(
+            RowKey::Assignee("Sam".into()).server_call(loaded),
+            ("set_task_assignee", json!({ "id": "a", "assignee": "Sam" }))
+        );
+    }
+
+    #[test]
+    fn should_key_rows_of_different_kinds_apart() {
+        let keys = [
+            RowKey::Assignee(String::new()).key(),
+            RowKey::Module(None).key(),
+            RowKey::Module(Some("urgent".into())).key(),
+            RowKey::Priority(Priority::Urgent).key(),
+        ];
+
+        for (index, key) in keys.iter().enumerate() {
+            assert!(!keys[index + 1..].contains(key), "{key}");
+        }
     }
 
     #[test]
