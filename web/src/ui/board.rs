@@ -777,7 +777,16 @@ pub fn StatusIcon(status: Status) -> impl IntoView {
 
 /// A priority: a red "!" square for Urgent, else three rising bars.
 #[component]
-pub fn PriorityIcon(priority: Priority, status: Status) -> impl IntoView {
+pub fn PriorityIcon(
+    priority: Priority,
+    /// The card's lane status; Done mutes the glyph. Row headers have none.
+    #[prop(optional)]
+    status: Option<Status>,
+) -> impl IntoView {
+    let class = match status {
+        Some(status) => glyphs::priority_class(priority, status),
+        None => glyphs::priority_class(priority, Status::Todo),
+    };
     let shape = match glyphs::priority_glyph(priority) {
         PriorityGlyph::Urgent => view! {
             <rect class="on" x="1.5" y="1.5" width="13" height="13" rx="3" />
@@ -793,7 +802,7 @@ pub fn PriorityIcon(priority: Priority, status: Status) -> impl IntoView {
     };
     view! {
         <span
-            class=glyphs::priority_class(priority, status)
+            class=class
             role="img"
             aria-label=priority.title()
             title=priority.title()
