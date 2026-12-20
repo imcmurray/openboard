@@ -512,6 +512,20 @@ impl Task {
         Task { data: TaskData { assignee: assignee.to_string(), ..self.data.clone() }, raw }
     }
 
+    /// The task in another module (None = no module), as the server will have it after the update.
+    pub fn with_module(&self, module_id: Option<&str>) -> Task {
+        let mut raw = self.raw.clone();
+        raw["module_id"] = module_id.map_or(Value::Null, Value::from);
+        Task { data: TaskData { module_id: module_id.map(str::to_string), ..self.data.clone() }, raw }
+    }
+
+    /// The task with another priority.
+    pub fn with_priority(&self, priority: Priority) -> Task {
+        let mut raw = self.raw.clone();
+        raw["priority"] = Value::from(priority.word());
+        Task { data: TaskData { priority, ..self.data.clone() }, raw }
+    }
+
     /// Arguments for `update_task`: the task as it arrived with one field changed.
     ///
     /// The commit fields are left out, which tells the store to keep the linked commit: sent back, a
@@ -565,6 +579,27 @@ pub(crate) mod tests {
             json[name] = value.clone();
         }
         serde_json::from_value(json).unwrap()
+    }
+
+    #[test]
+    fn should_put_a_task_in_another_module_in_data_and_raw() {
+        let moved = task("a", "l", 1, 1).with_module(Some("m2"));
+
+        assert_eq!(moved.data.module_id.as_deref(), Some("m2"));
+        assert_eq!(moved.raw["module_id"], json!("m2"));
+        assert_eq!(moved.raw["a_field_added_later"], json!(7));
+        let cleared = moved.with_module(None);
+        assert_eq!(cleared.data.module_id, None);
+        assert_eq!(cleared.raw["module_id"], Value::Null);
+    }
+
+    #[test]
+    fn should_give_a_task_another_priority_in_data_and_raw() {
+        let raised = task("a", "l", 1, 1).with_priority(Priority::High);
+
+        assert_eq!(raised.data.priority, Priority::High);
+        assert_eq!(raised.update_arguments(&Edit::Title("T".into()))["task"]["priority"], json!("high"));
+        assert_eq!(raised.raw["a_field_added_later"], json!(7));
     }
 
     #[test]

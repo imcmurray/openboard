@@ -73,15 +73,19 @@ impl DoneWindow {
 pub enum Rows {
     None,
     Assignee,
+    Module,
+    Priority,
 }
 
 impl Rows {
-    pub const ALL: [Rows; 2] = [Rows::None, Rows::Assignee];
+    pub const ALL: [Rows; 4] = [Rows::None, Rows::Assignee, Rows::Module, Rows::Priority];
 
     pub fn title(self) -> &'static str {
         match self {
             Rows::None => "No rows",
             Rows::Assignee => "By assignee",
+            Rows::Module => "By module",
+            Rows::Priority => "By priority",
         }
     }
 
@@ -89,6 +93,8 @@ impl Rows {
         match self {
             Rows::None => "none",
             Rows::Assignee => "assignee",
+            Rows::Module => "module",
+            Rows::Priority => "priority",
         }
     }
 }
@@ -259,10 +265,19 @@ mod tests {
     }
 
     #[test]
+    fn should_load_the_module_and_priority_rows_words() {
+        assert_eq!(Display::from_stored(Some(r#"{"rows":"module"}"#)).rows, Rows::Module);
+        assert_eq!(Display::from_stored(Some(r#"{"rows":"priority"}"#)).rows, Rows::Priority);
+        assert_eq!(Display::from_stored(Some(r#"{"rows":"bogus"}"#)).rows, Rows::None);
+        assert_eq!(Rows::Module.title(), "By module");
+        assert_eq!(Rows::Priority.title(), "By priority");
+    }
+
+    #[test]
     fn should_load_every_choice_it_stored() {
-        for (done_window, (rows, done_lanes)) in
-            DoneWindow::ALL.into_iter().zip([Rows::None, Rows::Assignee].into_iter().zip(DoneLanes::ALL))
-        {
+        for (index, rows) in Rows::ALL.into_iter().enumerate() {
+            let done_window = DoneWindow::ALL[index % DoneWindow::ALL.len()];
+            let done_lanes = DoneLanes::ALL[index % DoneLanes::ALL.len()];
             let chosen = Display {
                 show_id: false,
                 show_priority: false,

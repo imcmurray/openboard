@@ -9,8 +9,8 @@ use super::{MenuKind, State, today};
 use std::collections::HashSet;
 
 use crate::board::{
-    Column, LabelDisplay, Target, apply_move, assignee_rows, collapsed_label_text, columns, drop_index, is_noop,
-    label_display, matches, reassigns,
+    Column, LabelDisplay, RowKey, Target, apply_move, assignee_rows, collapsed_label_text, columns, drop_index,
+    is_noop, label_display, matches, module_rows, priority_rows,
 };
 use crate::cues::{DueState, assigned_freshness, assigned_title, due_state, freshness, new_title, stale_days};
 use crate::display::{Density, Display, DoneLanes, Rows, done_cutoff, hidden_text, split_done};
@@ -85,9 +85,13 @@ fn finish_drop(state: State, pointer: (f64, f64)) {
         lane
     });
     let index = drop_index(&lane_tasks, &dragged, target.before.as_deref());
-    // With rows by assignee, a drop in another person's row assigns it to them as well.
-    let assignee =
-        target.row.clone().filter(|_| state.tasks.with_untracked(|tasks| reassigns(tasks, &dragged, &target)));
+    // With rows, a drop in a row with another value sets that value as well.
+    let row_call = target.row.as_ref().and_then(|row| {
+        state.tasks.with_untracked(|tasks| {
+            let task = tasks.iter().find(|task| task.data.id == dragged)?;
+            (!row.holds(task)).then(|| row.server_call(task))
+        })
+    });
     let place = Target { row: None, ..target.clone() };
     let moves = !state.tasks.with_untracked(|tasks| is_noop(tasks, &dragged, &place));
     let Some(moved) = state
@@ -102,18 +106,17 @@ fn finish_drop(state: State, pointer: (f64, f64)) {
     state.settle_until.set(js_sys::Date::now() + motion::GLIDE_MILLISECONDS);
     state.tasks.set(moved);
     motion::glide(first);
-    let assign = move |id: String| {
-        if let Some(assignee) = assignee {
-            state.change("set_task_assignee", json!({ "id": id, "assignee": assignee }), |_| {});
+    let set_row = move || {
+        if let Some((method, arguments)) = row_call {
+            state.change(method, arguments, |_| {});
         }
     };
     if moves {
-        let id = dragged.clone();
         state.change("move_task", json!({ "id": dragged, "lane_id": target.lane_id, "index": index }), move |_| {
-            assign(id)
+            set_row()
         });
     } else {
-        assign(dragged);
+        set_row();
     }
 }
 
@@ -123,8 +126,8 @@ pub fn Board() -> impl IntoView {
     // Collapsed Done lanes opened, and rows closed, on this visit.
     let opened = RwSignal::new(HashSet::<String>::new());
     let closed_rows = RwSignal::new(HashSet::<String>::new());
-    let by_assignee = move || state.shown_display().rows == Rows::Assignee;
-    let lanes = move |columns: Vec<(Column, usize)>, row: Option<String>| {
+    let rows_on = move || state.shown_display().rows != Rows::None;
+    let lanes = move |columns: Vec<(Column, usize)>, row: Option<RowKey>| {
         let display = state.shown_display();
         columns
             .into_iter()
@@ -137,27 +140,35 @@ pub fn Board() -> impl IntoView {
             .collect_view()
     };
     view! {
-        <div class="board" class:compact=move || compact(state) class:rows=by_assignee>
+        <div class="board" class:compact=move || compact(state) class:rows=rows_on>
             {move || {
                 let columns = visible_columns(state);
-                if !by_assignee() {
-                    return lanes(columns, None).into_any();
-                }
-                let tasks: Vec<Task> = columns.iter().flat_map(|(column, _)| column.tasks.clone()).collect();
-                let people: Vec<String> = state.project_id.get().map(|project_id| {
-                    state.people.with(|people| state.team.with(|team| {
-                        crate::org::on_project(people, &project_id, team).into_iter().map(|person| person.name.clone()).collect()
-                    }))
-                }).unwrap_or_default();
-                assignee_rows(&tasks, &people).into_iter().map(|name| {
+                let display = state.shown_display();
+                let keys: Vec<RowKey> = match display.rows {
+                    Rows::None => return lanes(columns, None).into_any(),
+                    Rows::Assignee => {
+                        let tasks: Vec<Task> = columns.iter().flat_map(|(column, _)| column.tasks.clone()).collect();
+                        let people: Vec<String> = state.project_id.get().map(|project_id| {
+                            state.people.with(|people| state.team.with(|team| {
+                                crate::org::on_project(people, &project_id, team).into_iter().map(|person| person.name.clone()).collect()
+                            }))
+                        }).unwrap_or_default();
+                        assignee_rows(&tasks, &people).into_iter().map(RowKey::Assignee).collect()
+                    }
+                    Rows::Module => state.modules.with(|modules| module_rows(modules)).into_iter().map(RowKey::Module).collect(),
+                    Rows::Priority => priority_rows().into_iter().map(RowKey::Priority).collect(),
+                };
+                let module_ids: Vec<String> = state.modules.with(|modules| modules.iter().map(|module| module.id.clone()).collect());
+                keys.into_iter().map(|row| {
                     let row_columns: Vec<(Column, usize)> = columns.iter().map(|(column, _)| {
-                        let tasks = column.tasks.iter().filter(|task| task.data.assignee == name).cloned().collect();
+                        let tasks = column.tasks.iter().filter(|task| in_row(&row, task, &module_ids)).cloned().collect();
                         (Column { lane: column.lane.clone(), tasks }, 0)
                     }).collect();
                     let count: usize = row_columns.iter().map(|(column, _)| column.tasks.len()).sum();
-                    let (toggled, shown_name) = (name.clone(), name.clone());
-                    let open = !closed_rows.with(|closed| closed.contains(&name));
-                    let title = if name.is_empty() { "Unassigned".to_string() } else { name.clone() };
+                    let folded = row.key();
+                    let toggled = folded.clone();
+                    let open = !closed_rows.with(|closed| closed.contains(&folded));
+                    let (title, lead) = row_header(state, &row);
                     let label = title.clone();
                     view! {
                         <section class="board-row" class:closed=!open aria-label=label>
@@ -172,18 +183,48 @@ pub fn Board() -> impl IntoView {
                                 })
                             >
                                 <span class="board-row-caret" aria-hidden="true">{if open { "▾" } else { "▸" }}</span>
-                                {(!shown_name.is_empty()).then(|| view! { <Avatar name=shown_name.clone() /> })}
+                                {lead}
                                 <span class="board-row-name">{title}</span>
                                 <span class="count">{count}</span>
                             </button>
-                            {open.then(|| view! { <div class="board-row-lanes">{lanes(row_columns, Some(name.clone()))}</div> })}
+                            {open.then(|| view! { <div class="board-row-lanes">{lanes(row_columns, Some(row.clone()))}</div> })}
                         </section>
                     }
                 }).collect_view().into_any()
             }}
             // Outside the closure above, so a board redraw leaves a half-typed name alone.
-            {move || (state.is_admin() && !by_assignee()).then(|| view! { <AddLane /> })}
+            {move || (state.is_admin() && !rows_on()).then(|| view! { <AddLane /> })}
         </div>
+    }
+}
+
+/// Whether `task` belongs in `row`. The "No module" row also takes a card whose module isn't loaded.
+fn in_row(row: &RowKey, task: &Task, module_ids: &[String]) -> bool {
+    match row {
+        RowKey::Module(None) => task.data.module_id.as_ref().is_none_or(|id| !module_ids.contains(id)),
+        _ => row.holds(task),
+    }
+}
+
+/// A row's title, and what leads it: the person's avatar, the module glyph, or the priority icon.
+fn row_header(state: State, row: &RowKey) -> (String, AnyView) {
+    match row {
+        RowKey::Assignee(name) => {
+            let title = if name.is_empty() { "Unassigned".to_string() } else { name.clone() };
+            let lead = (!name.is_empty()).then(|| view! { <Avatar name=name.clone() /> }).into_any();
+            (title, lead)
+        }
+        RowKey::Module(Some(id)) => {
+            let name = state
+                .modules
+                .with(|modules| modules.iter().find(|module| &module.id == id).map(|module| module.name.clone()))
+                .unwrap_or_default();
+            (name, view! { <ModuleGlyph /> }.into_any())
+        }
+        RowKey::Module(None) => ("No module".to_string(), ().into_any()),
+        RowKey::Priority(priority) => {
+            (priority.title().to_string(), view! { <PriorityIcon priority=*priority /> }.into_any())
+        }
     }
 }
 
@@ -243,8 +284,8 @@ enum AddAt {
 fn Lane(
     column: Column,
     hidden: usize,
-    /// The row's person with rows by assignee (empty for Unassigned).
-    row: Option<String>,
+    /// The row this lane sits in, when the board is grouped into rows.
+    row: Option<RowKey>,
     /// A Done lane drawn as a narrow strip, which opens on a click.
     collapsed: bool,
     opened: RwSignal<HashSet<String>>,
@@ -320,7 +361,7 @@ fn Lane(
 
 /// A Done lane as a narrow strip with its name and count. Cards dropped on it go to the lane; a
 /// click opens it for this visit.
-fn collapsed_lane(state: State, column: Column, row: Option<String>, opened: RwSignal<HashSet<String>>) -> AnyView {
+fn collapsed_lane(state: State, column: Column, row: Option<RowKey>, opened: RwSignal<HashSet<String>>) -> AnyView {
     let lane_id = column.lane.id.clone();
     let (over_lane, aim_lane) = (lane_id.clone(), lane_id.clone());
     let over_row = row.clone();
@@ -523,7 +564,7 @@ fn AddLane() -> impl IntoView {
 
 /// The gap that opens where a dragged card would land, as tall as the card.
 #[component]
-fn Slot(lane_id: String, before: Option<String>, row: Option<String>) -> impl IntoView {
+fn Slot(lane_id: String, before: Option<String>, row: Option<RowKey>) -> impl IntoView {
     let state = expect_context::<State>();
     let here = Target::new(lane_id, before, row);
     let open = move || state.drop_target.with(|target| target.as_ref() == Some(&here));
@@ -579,7 +620,7 @@ fn Card(
     project_key: String,
     lane_id: String,
     next_id: Option<String>,
-    row: Option<String>,
+    row: Option<RowKey>,
 ) -> impl IntoView {
     let state = expect_context::<State>();
     let id = task.data.id.clone();
@@ -918,8 +959,8 @@ fn AddField(
     lane_id: String,
     adding: RwSignal<Option<AddAt>>,
     place: AddAt,
-    /// With rows by assignee, the row's person, who gets the new item.
-    row: Option<String>,
+    /// With rows, the row the new item goes in: it gets the row's value.
+    row: Option<RowKey>,
 ) -> impl IntoView {
     let state = expect_context::<State>();
     let open = Memo::new(move |_| adding.get() == Some(place));
@@ -941,13 +982,20 @@ fn AddField(
             return;
         }
         let at_top = place == AddAt::Top;
-        let assignee = row.clone().filter(|name| !name.is_empty());
+        // A row at its default value (no assignee, module or priority) has nothing to set.
+        let row = row.clone().filter(|row| match row {
+            RowKey::Assignee(name) => !name.is_empty(),
+            RowKey::Module(module) => module.is_some(),
+            RowKey::Priority(priority) => *priority != Priority::None,
+        });
         state.change(
             "create_task",
             json!({ "lane_id": lane_id.clone(), "title": title, "at_top": at_top }),
             move |created| {
-                if let (Some(assignee), Some(id)) = (assignee, created.get("id").and_then(|id| id.as_str())) {
-                    state.change("set_task_assignee", json!({ "id": id, "assignee": assignee }), |_| {});
+                let created = serde_json::from_value::<Task>(created).ok();
+                if let (Some(row), Some(created)) = (row, created) {
+                    let (method, arguments) = row.server_call(&created);
+                    state.change(method, arguments, |_| {});
                 }
             },
         );
