@@ -20,6 +20,8 @@ The **Appearance** button is the small sliders icon at the bottom of the sidebar
 
 In Glass, in Chromium-based browsers (Chrome, Edge, Opera, and others), menus, dialogs, the command palette, the current space and the page header controls also bend what is behind them slightly near their edges, with a faint colour fringe. Other browsers (Firefox, Safari) show the same glass without it. It is off with Solid, and in every case listed under "When Solid applies by itself".
 
+Motion follows the same split. In Glass, menus, dialogs and the command palette spring open from the side they were opened from, the task panel slides in, and the header and space-bar buttons shrink slightly while pressed and spring back. Solid keeps the old motion. When the system asks for reduced motion (`prefers-reduced-motion`), nothing scales, blurs or slides; at most a short fade remains.
+
 ![The WEB project with Solid surfaces: opaque menus and panels in place of the see-through glass](img/solid-look.webp)
 
 ### Theme

@@ -7,7 +7,7 @@ use leptos::prelude::*;
 use wasm_bindgen::JsCast;
 
 use super::board::StatusIcon;
-use crate::menu::{Anchor, Step, place, step};
+use crate::menu::{Anchor, Step, origin, origin_css, place, step};
 use crate::model::Status;
 
 const ITEMS: &str = "[role^='menuitem']";
@@ -218,6 +218,7 @@ pub fn PopupMenu(
         Anchor::Point { x, y } => (x, y),
         Anchor::Below(button) => (button.left, button.top + button.height),
     });
+    let popup_origin = RwSignal::new(String::new());
     let focused_once = StoredValue::new(false);
 
     // Places the menu once it has a size, and again when a submenu changes that size.
@@ -234,7 +235,9 @@ pub fn PopupMenu(
             };
             let size = (f64::from(menu.offset_width()), f64::from(menu.offset_height()));
             let viewport = (length(window.inner_width()), length(window.inner_height()));
-            position.try_set(place(anchor, size, viewport));
+            let placed = place(anchor, size, viewport);
+            position.try_set(placed);
+            popup_origin.try_set(origin_css(origin(anchor, placed, size)));
             if focused_once.try_get_value() == Some(false) {
                 focused_once.set_value(true);
                 let remembered = memory.focused.get_value();
@@ -310,6 +313,7 @@ pub fn PopupMenu(
             tabindex="-1"
             style:left=move || format!("{}px", position.get().0)
             style:top=move || format!("{}px", position.get().1)
+            style:--popup-origin=move || Some(popup_origin.get()).filter(|value| !value.is_empty())
             on:keydown=keydown
             on:contextmenu=|event| event.prevent_default()
         >
