@@ -18,6 +18,8 @@ The **Appearance** button is the small sliders icon at the bottom of the sidebar
 | **Glass** (default) | Menus, the task panel, the space bar, the page header controls, and the selected rows in the sidebar are layered glass: see-through, with a blur behind them that is calmed so text stays readable. A light rim runs along the top and left edge, a darker line along the bottom, and a soft shadow in the project's color sits underneath. |
 | **Solid** | The same surfaces are opaque with a plain border. Text is easier to read over busy colors, and slower computers may draw the page faster. |
 
+In Glass, in Chromium-based browsers (Chrome, Edge, Opera, and others), menus, dialogs, the command palette, the current space and the page header controls also bend what is behind them slightly near their edges, with a faint colour fringe. Other browsers (Firefox, Safari) show the same glass without it. It is off with Solid, and in every case listed under "When Solid applies by itself".
+
 ![The WEB project with Solid surfaces: opaque menus and panels in place of the see-through glass](img/solid-look.webp)
 
 ### Theme

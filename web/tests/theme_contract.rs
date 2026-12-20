@@ -82,7 +82,11 @@ fn should_blur_only_through_the_token_solid_switches_off() {
         for declaration in body.split(';') {
             let Some((name, value)) = declaration.split_once(':') else { continue };
             if name.trim().ends_with("backdrop-filter") {
-                assert_eq!(value.trim(), "var(--glass-filter)", "{path}");
+                // The lens rule (Chromium only) puts its filter in front of the token, and nothing else.
+                let selector = openboard_web::lens::SELECTOR;
+                let apply = path == format!("html.lens:not(.solid) :where({selector})[data-lens]");
+                let expected = if apply { "var(--lens) var(--glass-filter)" } else { "var(--glass-filter)" };
+                assert_eq!(value.trim(), expected, "{path}");
                 blurred += 1;
             }
         }
