@@ -561,10 +561,10 @@ fn should_gate_every_lens_custom_property_and_lens_background() {
             let last = path.rsplit(" >> ").next().unwrap_or_default();
             assert!(last.starts_with(LENS_PREFIX), "ungated: {path}");
         }
-        if let Some(background) = value(&body, "background") {
-            if background.contains("--lens") {
-                assert!(path.rsplit(" >> ").next().unwrap().starts_with(LENS_PREFIX), "ungated background: {path}");
-            }
+        if let Some(background) = value(&body, "background")
+            && background.contains("--lens")
+        {
+            assert!(path.rsplit(" >> ").next().unwrap().starts_with(LENS_PREFIX), "ungated background: {path}");
         }
     }
 }
@@ -613,7 +613,7 @@ fn should_not_carry_a_semicolon_inside_the_band_background() {
 
 #[test]
 fn should_bend_harder_and_by_size_in_the_lens_maths() {
-    assert!(lens::DISPERSION > 0.0);
+    const { assert!(lens::DISPERSION > 0.0) };
     let cases: [(f64, f64, f64); 4] = [(200.0, 120.0, 12.0), (48.0, 200.0, 0.0), (56.0, 200.0, 0.0), (32.0, 32.0, 8.0)];
     for (w, h, r) in cases {
         let small = w.min(h) <= lens::SMALL_SIDE;

@@ -48,14 +48,7 @@ impl Lens {
         let half = (width.min(height) / 2.0).max(0.0);
         let (depth, refraction) =
             if width.min(height) <= SMALL_SIDE { (SMALL_DEPTH, SMALL_REFRACTION) } else { (DEPTH, REFRACTION) };
-        Lens {
-            width,
-            height,
-            radius: radius.max(0.0).min(half),
-            depth,
-            refraction,
-            dispersion: DISPERSION,
-        }
+        Lens { width, height, radius: radius.max(0.0).min(half), depth, refraction, dispersion: DISPERSION }
     }
 
     /// min(depth, min(width, height) / 2), never negative.
@@ -448,7 +441,7 @@ mod tests {
 
     #[test]
     fn should_disperse_both_tiers() {
-        assert!(DISPERSION > 0.0);
+        const { assert!(DISPERSION > 0.0) };
         for l in [Lens::for_size(200.0, 120.0, 12.0), Lens::for_size(32.0, 32.0, 8.0)] {
             let s = scales(&l);
             assert!(s.r > s.g && s.g > s.b && s.b > 0.0, "{s:?}");
