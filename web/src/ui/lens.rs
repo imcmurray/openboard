@@ -206,7 +206,8 @@ fn map_url(canvas: &mut Option<HtmlCanvasElement>, document: &Document, map: &le
     canvas.set_width(map.width);
     canvas.set_height(map.height);
     let context = canvas.get_context("2d").ok()??.dyn_into::<CanvasRenderingContext2d>().ok()?;
-    let image = ImageData::new_with_u8_clamped_array_and_sh(Clamped(map.rgba.as_slice()), map.width, map.height).ok()?;
+    let image =
+        ImageData::new_with_u8_clamped_array_and_sh(Clamped(map.rgba.as_slice()), map.width, map.height).ok()?;
     context.put_image_data(&image, 0.0, 0.0).ok()?;
     canvas.to_data_url().ok()
 }

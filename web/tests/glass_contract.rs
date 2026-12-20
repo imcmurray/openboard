@@ -311,8 +311,11 @@ fn should_trap_no_popup_with_the_material() {
 // The lens (stage 2)
 
 const LENS_PREFIX: &str = "html.lens:not(.solid) ";
-const LENS_MEDIA: [&str; 3] =
-    ["@media (prefers-reduced-transparency: reduce)", "@media (prefers-contrast: more)", "@media (forced-colors: active)"];
+const LENS_MEDIA: [&str; 3] = [
+    "@media (prefers-reduced-transparency: reduce)",
+    "@media (prefers-contrast: more)",
+    "@media (forced-colors: active)",
+];
 
 #[test]
 fn should_have_one_top_level_lens_rule_per_slot() {
