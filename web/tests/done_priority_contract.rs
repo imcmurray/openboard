@@ -10,10 +10,7 @@ const DOCS: &str = include_str!("../../docs/web/04-board-and-list.md");
 #[test]
 fn should_add_muted_class_for_done_of_every_priority() {
     for p in Priority::ALL {
-        assert_eq!(
-            glyphs::priority_class(p, Status::Done),
-            format!("priority priority-{} priority-muted", p.word())
-        );
+        assert_eq!(glyphs::priority_class(p, Status::Done), format!("priority priority-{} priority-muted", p.word()));
     }
 }
 

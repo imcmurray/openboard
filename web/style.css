@@ -27,6 +27,15 @@
   --tint-lightness: 0.9;
   --tint-chroma: 0.09;
   --tint-scale: 1;
+  /* The glass material's inputs; the --glass-* tokens below are built from them. */
+  --material-rim: rgb(255 255 255 / 70%);
+  --material-rim-base: rgb(255 255 255 / 35%);
+  --material-dark-edge: rgb(0 0 0 / 8%);
+  --material-glow: rgb(255 255 255 / 25%);
+  --material-inner-shadow: rgb(0 0 0 / 4%);
+  --material-shadow-tint: 22%;
+  --material-brightness: 1.04;
+  --material-contrast: 0.9;
   --backlog: #8e8e93;
   --todo: #6e6e73;
   --doing: #d68400;
@@ -63,6 +72,14 @@
     --tint-lightness: 0.32;
     --tint-chroma: 0.08;
     --tint-scale: 0.8;
+    --material-rim: rgb(255 255 255 / 22%);
+    --material-rim-base: rgb(255 255 255 / 8%);
+    --material-dark-edge: rgb(0 0 0 / 35%);
+    --material-glow: rgb(255 255 255 / 5%);
+    --material-inner-shadow: rgb(0 0 0 / 20%);
+    --material-shadow-tint: 35%;
+    --material-brightness: 0.9;
+    --material-contrast: 0.9;
     --indigo: #8e8cff;
     --blue: #4c9bff;
     --teal: #3cc2cc;
@@ -95,6 +112,14 @@
   --tint-lightness: 0.32;
   --tint-chroma: 0.08;
   --tint-scale: 0.8;
+  --material-rim: rgb(255 255 255 / 22%);
+  --material-rim-base: rgb(255 255 255 / 8%);
+  --material-dark-edge: rgb(0 0 0 / 35%);
+  --material-glow: rgb(255 255 255 / 5%);
+  --material-inner-shadow: rgb(0 0 0 / 20%);
+  --material-shadow-tint: 35%;
+  --material-brightness: 0.9;
+  --material-contrast: 0.9;
   /* A forced dark sidebar on a light page must not inherit the light values. */
   --backlog: #8e8e93;
   --todo: #6e6e73;
@@ -117,12 +142,22 @@
 
 /* Glass surfaces. Declared on the sidebar too, so they follow its mode. Solid only swaps these. */
 :root, .sidebar {
-  --glass-filter: blur(20px) saturate(1.8);
+  --glass-filter: blur(20px) saturate(1.8) brightness(var(--material-brightness)) contrast(var(--material-contrast));
   --glass-bg: color-mix(in srgb, var(--surface-raised) 85%, transparent);
   --glass-panel: color-mix(in srgb, var(--surface) 85%, transparent);
   --glass-row: color-mix(in srgb, var(--surface) 65%, transparent);
   --glass-bar: color-mix(in srgb, var(--surface) 60%, transparent);
   --glass-border: color-mix(in srgb, var(--text) 12%, transparent);
+  /* The layered material: a rim lit from the top left, a faint rim all round, a dark bottom edge,
+     an inner glow and shadow, and a drop shadow that surfaces tint with the space (see --lift). */
+  --glass-rim: inset 1px 1px 0 var(--material-rim);
+  --glass-rim-base: inset 0 0 0 1px var(--material-rim-base);
+  --glass-dark-edge: inset 0 -1px 0 var(--material-dark-edge);
+  --glass-inner-glow: inset 0 0 12px var(--material-glow);
+  --glass-inner-shadow: inset 0 -2px 4px var(--material-inner-shadow);
+  --glass-edge: var(--glass-rim), var(--glass-rim-base), var(--glass-dark-edge), var(--glass-inner-glow), var(--glass-inner-shadow);
+  --glass-shadow: 0 4px 16px;
+  --glass-shadow-tint: var(--material-shadow-tint);
 }
 html.solid, html.solid .sidebar {
   --glass-filter: none;
@@ -131,6 +166,14 @@ html.solid, html.solid .sidebar {
   --glass-row: var(--surface);
   --glass-bar: var(--surface);
   --glass-border: var(--border);
+  --glass-rim: inset 0 0 transparent;
+  --glass-rim-base: inset 0 0 transparent;
+  --glass-dark-edge: inset 0 0 transparent;
+  --glass-inner-glow: inset 0 0 transparent;
+  --glass-inner-shadow: inset 0 0 transparent;
+  --glass-edge: inset 0 0 transparent;
+  --glass-shadow: 0 0 0;
+  --glass-shadow-tint: 0%;
 }
 @media (prefers-reduced-transparency: reduce) {
   html:root, html:root .sidebar {
@@ -140,6 +183,14 @@ html.solid, html.solid .sidebar {
     --glass-row: var(--surface);
     --glass-bar: var(--surface);
     --glass-border: var(--border);
+    --glass-rim: inset 0 0 transparent;
+    --glass-rim-base: inset 0 0 transparent;
+    --glass-dark-edge: inset 0 0 transparent;
+    --glass-inner-glow: inset 0 0 transparent;
+    --glass-inner-shadow: inset 0 0 transparent;
+    --glass-edge: inset 0 0 transparent;
+    --glass-shadow: 0 0 0;
+    --glass-shadow-tint: 0%;
   }
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
@@ -150,7 +201,62 @@ html.solid, html.solid .sidebar {
     --glass-row: var(--surface);
     --glass-bar: var(--surface);
     --glass-border: var(--border);
+    --glass-rim: inset 0 0 transparent;
+    --glass-rim-base: inset 0 0 transparent;
+    --glass-dark-edge: inset 0 0 transparent;
+    --glass-inner-glow: inset 0 0 transparent;
+    --glass-inner-shadow: inset 0 0 transparent;
+    --glass-edge: inset 0 0 transparent;
+    --glass-shadow: 0 0 0;
+    --glass-shadow-tint: 0%;
   }
+}
+/* Increased contrast: opaque surfaces and a 2px outline (the outline rules are at the end of the file,
+   after the surfaces). After the blocks above, so it wins in Glass and Solid alike. */
+@media (prefers-contrast: more) {
+  html:root, html:root .sidebar {
+    --glass-filter: none;
+    --glass-bg: var(--surface-raised);
+    --glass-panel: var(--surface);
+    --glass-row: var(--surface);
+    --glass-bar: var(--surface);
+    --glass-border: color-mix(in srgb, var(--text) 70%, var(--surface));
+    --glass-rim: inset 0 0 transparent;
+    --glass-rim-base: inset 0 0 transparent;
+    --glass-dark-edge: inset 0 0 transparent;
+    --glass-inner-glow: inset 0 0 transparent;
+    --glass-inner-shadow: inset 0 0 transparent;
+    --glass-edge: inset 0 0 transparent;
+    --glass-shadow: 0 0 0;
+    --glass-shadow-tint: 0%;
+  }
+}
+/* Forced colours: system colours, no blur and no glass layers. */
+@media (forced-colors: active) {
+  html:root, html:root .sidebar {
+    --glass-filter: none;
+    --glass-bg: Canvas;
+    --glass-panel: Canvas;
+    --glass-row: Canvas;
+    --glass-bar: Canvas;
+    --glass-border: CanvasText;
+    --glass-rim: inset 0 0 transparent;
+    --glass-rim-base: inset 0 0 transparent;
+    --glass-dark-edge: inset 0 0 transparent;
+    --glass-inner-glow: inset 0 0 transparent;
+    --glass-inner-shadow: inset 0 0 transparent;
+    --glass-edge: inset 0 0 transparent;
+    --glass-shadow: 0 0 0;
+    --glass-shadow-tint: 0%;
+  }
+}
+
+/* The tinted drop shadow is resolved on the surface itself: a token on :root would see the root's
+   gray --space-tint-1, not the shell's. */
+.menu, .all-projects, .dialog, .palette, .page-header .button:not(.primary), .page-header .filter,
+.scope-chip, .project.selected, .space-row[aria-pressed="true"], .project-tabs button[aria-selected="true"],
+.space[aria-current="true"] {
+  --lift: var(--glass-shadow) color-mix(in srgb, var(--space-tint-1) var(--glass-shadow-tint), transparent);
 }
 
 /* The space's tint. The --space-color-* the page sets stay unregistered; these copies are typed, so
@@ -217,7 +323,7 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 .sidebar > * { flex: none; }
 .project { display: flex; align-items: center; gap: 8px; min-height: 36px; padding: 0 8px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; }
 .project:hover { background: var(--glass-row); }
-.project.selected { background: var(--glass-row); box-shadow: inset 0 0 0 1px var(--glass-border), var(--shadow); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); font-weight: 600; }
+.project.selected { background: var(--glass-row); box-shadow: var(--glass-edge), inset 0 0 0 1px var(--glass-border), var(--lift), var(--shadow); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); font-weight: 600; }
 .project-name { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .project-key { flex: none; font-size: 11px; color: var(--muted); }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--chip-color, var(--gray)); flex: none; }
@@ -251,7 +357,7 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 .pin-row:focus-visible, .space-row:focus-visible, .section-title button:focus-visible { outline-offset: -2px; }
 .pin-row, .space-row { display: flex; flex: none; align-items: center; gap: 8px; min-width: 0; min-height: 32px; padding: 0 8px; border: 0; border-radius: 8px; background: none; text-align: left; cursor: pointer; }
 .pin-row:hover, .space-row:hover { background: var(--glass-row); }
-.space-row[aria-pressed="true"] { background: var(--glass-row); box-shadow: inset 0 0 0 1px var(--glass-border), var(--shadow); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); font-weight: 600; }
+.space-row[aria-pressed="true"] { background: var(--glass-row); box-shadow: var(--glass-edge), inset 0 0 0 1px var(--glass-border), var(--lift), var(--shadow); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); font-weight: 600; }
 .row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-count { flex: none; min-width: 20px; padding: 0 6px; border: 1px solid var(--border); border-radius: 999px; color: var(--muted); font-size: 11px; font-weight: 400; text-align: center; }
 .module-glyph { flex: none; width: 14px; height: 14px; fill: var(--muted); }
@@ -262,7 +368,7 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 /* The glass is on a pseudo-element: a filter on the bar itself would trap the fixed All projects
    list inside it. */
 .space-bar { position: relative; z-index: 1; display: flex; align-items: center; gap: 4px; min-width: 0; padding-top: 8px; border-top: 1px solid var(--glass-border); }
-.space-bar::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--glass-bar); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); }
+.space-bar::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--glass-bar); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); box-shadow: var(--glass-edge); }
 /* The open list goes over the narrow screen's task panel. */
 .space-bar:has(.all-projects) { z-index: 6; }
 .space-bar nav { display: flex; flex: 1; gap: 2px; min-width: 0; padding: 2px; overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; }
@@ -271,11 +377,11 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 .space, .bar-button { display: inline-grid; place-items: center; flex: none; width: 32px; height: 32px; padding: 0; border: 1px solid transparent; border-radius: 8px; background: none; cursor: pointer; }
 .space:hover, .bar-button:hover { background: var(--glass-row); }
 .space:focus-visible { outline-offset: -2px; }
-.space[aria-current="true"] { border-color: var(--glass-border); background: var(--glass-row); box-shadow: var(--shadow); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); }
+.space[aria-current="true"] { border-color: var(--glass-border); background: var(--glass-row); box-shadow: var(--glass-edge), var(--lift), var(--shadow); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); }
 .bar-button { color: var(--muted); }
 .space.drop-before { box-shadow: -2px 0 0 var(--accent); }
 .space-bar nav.drop-end::after { content: ""; flex: none; width: 2px; background: var(--accent); }
-.all-projects { position: fixed; z-index: 30; display: flex; flex-direction: column; width: min(280px, calc(100vw - 16px)); max-height: min(400px, calc(100vh - 16px)); overflow-y: auto; padding: 4px; border: 1px solid var(--glass-border); border-radius: 8px; background: var(--glass-bg); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); box-shadow: 0 8px 24px rgb(0 0 0 / 25%); }
+.all-projects { position: fixed; z-index: 30; display: flex; flex-direction: column; width: min(280px, calc(100vw - 16px)); max-height: min(400px, calc(100vh - 16px)); overflow-y: auto; padding: 4px; border: 1px solid var(--glass-border); border-radius: 8px; background: var(--glass-bg); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); box-shadow: var(--glass-edge), var(--lift), 0 8px 24px rgb(0 0 0 / 25%); }
 .all-project { display: flex; flex: none; align-items: center; gap: 8px; min-height: 36px; padding: 0 8px; border: 0; border-radius: 6px; background: none; text-align: left; cursor: pointer; }
 .all-project:hover, .all-project:focus { background: var(--sunken); }
 .all-project:focus-visible { outline-offset: -2px; }
@@ -329,11 +435,11 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
   background: var(--glass-row);
   -webkit-backdrop-filter: var(--glass-filter);
   backdrop-filter: var(--glass-filter);
-  box-shadow: var(--shadow);
+  box-shadow: var(--glass-edge), var(--lift), var(--shadow);
 }
 .page-header .button:not(.primary), .page-header .filter { border-color: var(--glass-border); }
 .page-header .button:not(.primary):hover { border-color: var(--muted); }
-.page-header .segmented { box-shadow: inset 0 0 0 1px var(--glass-border); }
+.page-header .segmented { box-shadow: var(--glass-edge), inset 0 0 0 1px var(--glass-border); }
 
 /* Board */
 .board { display: flex; gap: 16px; padding: 0 24px 24px; overflow-x: auto; flex: 1; align-items: flex-start; }
@@ -386,7 +492,7 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 .new-lane { flex: 0 0 220px; min-height: 36px; padding: 0 8px; border: 1px solid var(--accent); border-radius: 8px; background: var(--surface); }
 
 /* Popup menu */
-.menu { position: fixed; z-index: 30; display: flex; flex-direction: column; width: max-content; min-width: 220px; max-width: min(320px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow-y: auto; padding: 4px; border: 1px solid var(--glass-border); border-radius: 8px; background: var(--glass-bg); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); box-shadow: 0 8px 24px rgb(0 0 0 / 25%); font-size: 13px; }
+.menu { position: fixed; z-index: 30; display: flex; flex-direction: column; width: max-content; min-width: 220px; max-width: min(320px, calc(100vw - 16px)); max-height: calc(100vh - 16px); overflow-y: auto; padding: 4px; border: 1px solid var(--glass-border); border-radius: 8px; background: var(--glass-bg); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); box-shadow: var(--glass-edge), var(--lift), 0 8px 24px rgb(0 0 0 / 25%); font-size: 13px; }
 .menu > *, .submenu > * { flex: none; }
 .menu-item { display: flex; align-items: center; gap: 8px; min-height: 32px; padding: 0 12px; border: 0; border-radius: 6px; background: none; text-align: left; cursor: pointer; }
 .menu-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -407,7 +513,7 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 .menu-separator { height: 1px; margin: 4px 0; background: var(--border); }
 
 /* Confirm dialog */
-.dialog { display: flex; flex-direction: column; gap: 16px; width: min(400px, 100%); padding: 16px; border: 1px solid var(--glass-border); border-radius: 8px; background: var(--glass-bg); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); box-shadow: 0 16px 48px rgb(0 0 0 / 30%); font-size: 14px; overflow-wrap: anywhere; }
+.dialog { display: flex; flex-direction: column; gap: 16px; width: min(400px, 100%); padding: 16px; border: 1px solid var(--glass-border); border-radius: 8px; background: var(--glass-bg); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); box-shadow: var(--glass-edge), var(--lift), 0 16px 48px rgb(0 0 0 / 30%); font-size: 14px; overflow-wrap: anywhere; }
 .dialog h2 { font-size: 14px; }
 .dialog p { margin: 0; }
 .dialog label { display: flex; flex-direction: column; gap: 4px; color: var(--muted); }
@@ -460,8 +566,8 @@ kbd { font-family: inherit; font-size: 11px; color: var(--muted); border: 1px so
 .row .chips { grid-area: chips; }
 
 /* Task panel */
-.panel { width: 400px; border-left: 1px solid var(--glass-border); background: var(--glass-panel); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); overflow-y: auto; display: flex; flex-direction: column; }
-.panel-header { position: sticky; top: 0; z-index: 1; display: flex; flex: none; align-items: center; gap: 8px; padding: 12px 16px; background: var(--glass-panel); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); border-bottom: 1px solid var(--glass-border); }
+.panel { width: 400px; border-left: 1px solid var(--glass-border); background: var(--glass-panel); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); box-shadow: var(--glass-edge); overflow-y: auto; display: flex; flex-direction: column; }
+.panel-header { position: sticky; top: 0; z-index: 1; display: flex; flex: none; align-items: center; gap: 8px; padding: 12px 16px; background: var(--glass-panel); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); box-shadow: var(--glass-edge); border-bottom: 1px solid var(--glass-border); }
 .panel-header .task-id { flex: 1; font-size: 13px; }
 .details { display: flex; flex-direction: column; gap: 16px; padding: 16px; }
 .title-field { font-size: 18px; font-weight: 600; padding: 4px 8px; margin: 0 -8px; border: 1px solid transparent; border-radius: 8px; background: none; }
@@ -604,7 +710,7 @@ button.reminder-item:hover { text-decoration: underline; }
 
 /* Search */
 .overlay { position: fixed; inset: 0; z-index: 10; display: flex; justify-content: center; align-items: flex-start; padding: 12vh 16px 16px; background: rgb(0 0 0 / 30%); }
-.palette { width: min(640px, 100%); border: 1px solid var(--glass-border); border-radius: 14px; background: var(--glass-panel); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); box-shadow: 0 16px 48px rgb(0 0 0 / 30%); overflow: hidden; }
+.palette { width: min(640px, 100%); border: 1px solid var(--glass-border); border-radius: 14px; background: var(--glass-panel); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); box-shadow: var(--glass-edge), var(--lift), 0 16px 48px rgb(0 0 0 / 30%); overflow: hidden; }
 .palette input { width: 100%; min-height: 52px; padding: 0 16px; border: 0; border-bottom: 1px solid var(--border); background: none; font-size: 16px; outline: none; }
 /* The height cuts a 40px row in half, at 720px and 640px tall alike, so a longer list shows there's more. */
 .palette-list { max-height: min(335px, 52vh); overflow-y: auto; padding: 8px; }
@@ -707,7 +813,7 @@ button.reminder-item:hover { text-decoration: underline; }
 .project-tabs { display: flex; flex-wrap: wrap; gap: 2px; min-width: 0; margin-top: -8px; }
 .project-tabs button { flex: 1 0 auto; min-height: 28px; padding: 0 4px; border: 0; border-radius: 8px; background: none; color: color-mix(in srgb, var(--muted) 80%, var(--text)); font-size: 12px; white-space: nowrap; cursor: pointer; }
 .project-tabs button:hover { background: color-mix(in srgb, var(--surface) 50%, transparent); color: var(--text); }
-.project-tabs button[aria-selected="true"] { background: var(--glass-row); color: var(--text); box-shadow: inset 0 0 0 1px var(--glass-border), var(--shadow); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); font-weight: 600; }
+.project-tabs button[aria-selected="true"] { background: var(--glass-row); color: var(--text); box-shadow: var(--glass-edge), inset 0 0 0 1px var(--glass-border), var(--lift), var(--shadow); -webkit-backdrop-filter: var(--glass-filter); backdrop-filter: var(--glass-filter); font-weight: 600; }
 .project-tabs button:focus-visible { outline-offset: -2px; }
 
 /* Overview, Modules, Labels, Archived: one scrolling page each. */
@@ -930,3 +1036,14 @@ button.reminder-item:hover { text-decoration: underline; }
 .settings-note { margin: -4px 0 8px; font-size: 12px; }
 .settings-members { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 14px; margin: 4px 0 8px; }
 .dialog .member-check { display: inline-flex; flex-direction: row; align-items: center; gap: 6px; margin: 0; font-size: 13px; }
+
+/* Increased contrast, part two: the 2px outline of each glass surface. After the surface rules, so these win. */
+@media (prefers-contrast: more) {
+  .menu, .all-projects, .dialog, .palette, .space[aria-current="true"],
+  .page-header .button:not(.primary), .page-header .filter { border-width: 2px; }
+  .panel { border-left-width: 2px; }
+  .panel-header { border-bottom-width: 2px; }
+  .space-bar { border-top-width: 2px; }
+  .project.selected, .space-row[aria-pressed="true"], .project-tabs button[aria-selected="true"] { box-shadow: inset 0 0 0 2px var(--glass-border), var(--shadow); }
+  .page-header .segmented { box-shadow: inset 0 0 0 2px var(--glass-border); }
+}

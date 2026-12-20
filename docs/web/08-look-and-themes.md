@@ -15,7 +15,7 @@ The **Appearance** button is the small sliders icon at the bottom of the sidebar
 
 | Choice | What it does |
 | --- | --- |
-| **Glass** (default) | Menus, the task panel, the space bar, the page header controls, and the selected rows in the sidebar are see-through with a blur behind them. |
+| **Glass** (default) | Menus, the task panel, the space bar, the page header controls, and the selected rows in the sidebar are layered glass: see-through, with a blur behind them that is calmed so text stays readable. A light rim runs along the top and left edge, a darker line along the bottom, and a soft shadow in the project's color sits underneath. |
 | **Solid** | The same surfaces are opaque with a plain border. Text is easier to read over busy colors, and slower computers may draw the page faster. |
 
 ![The WEB project with Solid surfaces: opaque menus and panels in place of the see-through glass](img/solid-look.webp)
@@ -34,8 +34,10 @@ This "Theme" is your page's light or dark mode. It is not the same as a project'
 
 The page uses solid surfaces, even with **Glass** checked, when:
 
-- Your system asks for reduced transparency (for example **Reduce transparency** in macOS accessibility settings, which browsers pass on as `prefers-reduced-transparency`), or
-- Your browser can't blur what's behind an element (it lacks `backdrop-filter`).
+- Your system asks for reduced transparency (for example **Reduce transparency** in macOS accessibility settings, which browsers pass on as `prefers-reduced-transparency`),
+- Your browser can't blur what's behind an element (it lacks `backdrop-filter`),
+- Your system asks for increased contrast (`prefers-contrast: more`). Surfaces are opaque, with a stronger 2px border, or
+- Your system uses forced colors (`forced-colors: active`, for example the Windows Contrast themes). Surfaces use your system colors, with no blur or glass effects.
 
 The menu still shows your own choice. Choosing **Solid** makes no difference in these cases.
 
