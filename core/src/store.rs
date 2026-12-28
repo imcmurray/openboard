@@ -2988,7 +2988,7 @@ mod tests {
 
         let new_pin = store.pin_item(PinKind::Task, n.id.clone()).unwrap();
         assert!(new_pin.sort_order > t_pin.sort_order);
-        assert_eq!(store.pins(project.id.clone()).unwrap(), [new_pin.clone()]);
+        assert_eq!(store.pins(project.id.clone()).unwrap(), std::slice::from_ref(&new_pin));
         store.restore_task(t.id.clone()).unwrap();
         assert_eq!(store.pins(project.id.clone()).unwrap(), [t_pin, new_pin]);
     }
