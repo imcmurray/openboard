@@ -223,7 +223,7 @@ How the choices combine:
 - Within one section, an item needs to match any of the choices. Checking **Bug** and **Feature** shows bugs and features.
 - Across sections, an item must match each section in use. Checking **Bug** and **High** shows only high-priority bugs.
 - An item with labels passes the Labels section if it has any of the checked labels.
-- **Device Type** shows items whose device name has one of the checked types. An item with no device, or whose name matches no type, doesn't pass while a type is checked.
+- **Device Type** shows items where any of the device names has one of the checked types. An item with no devices, or whose names match none of the checked types, doesn't pass while a type is checked.
 - **Module** picks one module, or **Any**. It is the same setting as choosing a module in the sidebar. Choosing a module here replaces a module or label chosen in the sidebar, and choosing **Any** clears it.
 
 What the header shows while filters are on:

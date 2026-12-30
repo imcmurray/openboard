@@ -14,9 +14,9 @@ mod transfer;
 pub use error::CoreError;
 pub use git::{CommitDetails, GitCommit};
 pub use model::{
-    AgentSession, Cycle, DeviceTasks, FiredReminder, Lane, Module, NewProject, Pin, PinKind, Priority, Project,
-    ReminderAction, ReminderNote, TaskChange, TaskItem, TaskKind, TaskLabel, TaskReminder, TaskStatus, ThemeMode,
-    normalize_device,
+    AgentSession, Cycle, DeviceTasks, FiredReminder, Lane, MAX_TASK_DEVICES, Module, NewProject, Pin, PinKind,
+    Priority, Project, ReminderAction, ReminderNote, TaskChange, TaskItem, TaskKind, TaskLabel, TaskReminder,
+    TaskStatus, ThemeMode, normalize_device,
 };
 pub use search::SearchResults;
 pub use store::ProjectStore;

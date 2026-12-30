@@ -64,8 +64,10 @@ impl Filters {
     /// Passes everything when no device type is chosen.
     pub fn matches_device(&self, task: &Task, types: &[DeviceType]) -> bool {
         self.device_types.is_empty()
-            || devices::type_of(types, &task.data.device)
-                .is_some_and(|label| self.device_types.iter().any(|chosen| chosen == label))
+            || task.data.devices.iter().any(|device| {
+                devices::type_of(types, device)
+                    .is_some_and(|label| self.device_types.iter().any(|chosen| chosen == label))
+            })
     }
 
     pub fn toggle_device_type(&mut self, label: &str) {

@@ -280,11 +280,18 @@ pub struct TaskItem {
     /// leaves it alone.
     #[serde(default)]
     pub assignee: String,
-    /// The computer the task is about, by host name, in upper case; empty when none. Only
-    /// `ProjectStore::set_task_device` changes it.
+    /// The first of `devices`, or empty. For clients that know only one device; never read on a save.
     #[serde(default)]
     pub device: String,
+    /// The computers the task is about, by host name, in the order added, upper case, no duplicates.
+    /// Only `ProjectStore::add_task_devices`, `remove_task_device`, `set_task_device`, and an import
+    /// change them.
+    #[serde(default)]
+    pub devices: Vec<String>,
 }
+
+/// The most devices one task can have.
+pub const MAX_TASK_DEVICES: usize = 50;
 
 /// The longest device name, in characters.
 pub const MAX_DEVICE_NAME: usize = 63;

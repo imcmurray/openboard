@@ -368,12 +368,24 @@ const UNDOABLE: [&str; 10] =
 
 /// Which of `changes` (newest first, as `task_history` sends them) get an Undo button: the newest
 /// entry of each field that can be undone. An older one would only be refused, since its field has
-/// changed again since.
+/// changed again since. Devices come and go one by one, so a device entry has Undo unless a newer
+/// one names the same device.
 pub fn undoable(changes: &[Change]) -> Vec<bool> {
     let mut seen = std::collections::HashSet::new();
+    let mut devices = std::collections::HashSet::new();
     changes
         .iter()
-        .map(|change| UNDOABLE.contains(&change.field.as_str()) && change.seq > 0 && seen.insert(change.field.clone()))
+        .map(|change| {
+            if change.field == "device" {
+                let mut newest = true;
+                for name in [&change.old_value, &change.new_value].into_iter().filter(|name| !name.is_empty()) {
+                    newest &= devices.insert(name.as_str());
+                }
+                newest && change.seq > 0
+            } else {
+                UNDOABLE.contains(&change.field.as_str()) && change.seq > 0 && seen.insert(change.field.as_str())
+            }
+        })
         .collect()
 }
 
@@ -451,8 +463,11 @@ pub struct TaskData {
     pub agent_session: String,
     #[serde(default)]
     pub assignee: String,
+    /// The first of `devices`, or empty.
     #[serde(default)]
     pub device: String,
+    #[serde(default)]
+    pub devices: Vec<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -466,7 +481,12 @@ impl TryFrom<Value> for Task {
     type Error = serde_json::Error;
 
     fn try_from(raw: Value) -> Result<Self, Self::Error> {
-        Ok(Self { data: TaskData::deserialize(&raw)?, raw })
+        let mut data = TaskData::deserialize(&raw)?;
+        // A task with only the single field has that one device.
+        if data.devices.is_empty() && !data.device.is_empty() {
+            data.devices.push(data.device.clone());
+        }
+        Ok(Self { data, raw })
     }
 }
 

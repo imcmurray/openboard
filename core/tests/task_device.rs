@@ -86,8 +86,8 @@ fn a_store_from_before_devices_migrates_with_its_tasks_and_history() {
     {
         let connection = rusqlite::Connection::open(&path).unwrap();
         let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-        connection.execute_batch("DROP INDEX task_by_device; ALTER TABLE task DROP COLUMN device;").unwrap();
-        connection.pragma_update(None, "user_version", version - 1).unwrap();
+        connection.execute_batch("DROP TABLE task_device;").unwrap();
+        connection.pragma_update(None, "user_version", version - 2).unwrap();
     }
     let store = ProjectStore::open(path_text).unwrap();
     let after = reload(&store, &before);
@@ -250,9 +250,13 @@ fn undo_restores_the_old_device_and_refuses_after_another_change() {
     set(&store, &item, "");
     let cleared = device_history(&store, &item).remove(0);
     set(&store, &item, "ACME-SR-1");
+    // Another device on the task doesn't stop the cleared one from coming back.
+    let restored = store.revert_change(item.id.clone(), cleared.seq).unwrap();
+    assert_eq!(restored.devices, ["ACME-SR-1", "ACME-LT-042"]);
+    // It is back now, so the same entry can't bring it back again.
     let message = invalid_message(store.revert_change(item.id.clone(), cleared.seq));
     assert!(message.contains("changed again since"), "{message}");
-    assert_eq!(reload(&store, &item).device, "ACME-SR-1");
+    assert_eq!(reload(&store, &item).devices, ["ACME-SR-1", "ACME-LT-042"]);
 }
 
 // Criterion 7, item 15.
@@ -395,9 +399,14 @@ fn a_version_17_export_keeps_devices_and_cleans_bad_ones() {
     let second = task(&store, &project, TaskStatus::Done, "second");
     let third = task(&store, &project, TaskStatus::Todo, "third");
     let mut file = exported(&store);
-    assert_eq!(file["version"], 17);
+    assert_eq!(file["version"], 18);
     assert_eq!(file_task(&mut file, &first.id)["device"], "ACME-LT-042");
     assert_eq!(file_task(&mut file, &second.id)["device"], "");
+    // The rest is about a version 17 file, which has the single field only.
+    file["version"] = json!(17);
+    for item in file["tasks"].as_array_mut().unwrap() {
+        item.as_object_mut().unwrap().remove("devices");
+    }
 
     let plain = self::store();
     plain.import_json(file.to_string(), ImportMode::Replace).unwrap();
@@ -436,6 +445,7 @@ fn merging_an_older_file_keeps_the_device_and_a_new_file_clears_it() {
 
     let mut new = exported(&store);
     file_task(&mut new, &item.id)["device"] = json!("");
+    file_task(&mut new, &item.id)["devices"] = json!([]);
     store.import_json(new.to_string(), ImportMode::Merge).unwrap();
     assert_eq!(reload(&store, &item).device, "");
 }

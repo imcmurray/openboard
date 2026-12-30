@@ -144,6 +144,77 @@ async fn a_bad_name_is_unprocessable_with_the_message() {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{answer}");
 }
 
+// Several devices: criterion 16, item 22.
+#[tokio::test]
+async fn members_and_admins_add_and_remove_devices() {
+    let fixture = fixture_with(Vec::new());
+    let app = &fixture.app;
+    let (_, tasks) = project_with(app, "Help Desk", &["one"], "ACME-1").await;
+    let id = tasks[0]["id"].clone();
+    for (token, name) in [(MEMBER_TOKEN, "ACME-M"), (ADMIN_TOKEN, "ACME-A")] {
+        let saved = ok(app, token, "add_task_devices", json!({ "id": id, "devices": [name.to_lowercase()] })).await;
+        assert_eq!(saved["devices"], json!(["ACME-1", name]));
+        assert_eq!(saved["device"], "ACME-1");
+        assert_eq!(ok(app, token, "device_names", json!({})).await, json!(["ACME-1", name]));
+        let listed = ok(app, token, "device_tasks", json!({ "device": name })).await;
+        assert_eq!(listed["tasks"][0]["devices"], json!(["ACME-1", name]));
+        let saved = ok(app, token, "remove_task_device", json!({ "id": id, "device": name })).await;
+        assert_eq!(saved["devices"], json!(["ACME-1"]));
+    }
+}
+
+#[tokio::test]
+async fn an_unknown_token_is_not_found_for_adding_and_removing() {
+    let fixture = fixture_with(Vec::new());
+    let unknown = "unknown-token-0123456789abcdefghijklmn";
+    for (method, arguments) in [
+        ("add_task_devices", json!({ "id": "x", "devices": ["ACME-1"] })),
+        ("remove_task_device", json!({ "id": "x", "device": "ACME-1" })),
+    ] {
+        let (status, answer) = call(&fixture.app, unknown, method, arguments).await;
+        assert_eq!(status, StatusCode::NOT_FOUND, "{method}: {answer}");
+    }
+}
+
+#[tokio::test]
+async fn a_bad_name_or_too_many_is_unprocessable_and_changes_nothing() {
+    let fixture = fixture_with(Vec::new());
+    let app = &fixture.app;
+    let (project, tasks) = project_with(app, "Help Desk", &["one"], "ACME-1").await;
+    let id = tasks[0]["id"].clone();
+    let many: Vec<String> = (2..=51).map(|n| format!("ACME-{n}")).collect();
+    for (method, arguments, expected) in [
+        ("add_task_devices", json!({ "id": id, "devices": ["ACME-2", "ACME_BAD"] }), "ACME_BAD"),
+        ("add_task_devices", json!({ "id": id, "devices": many }), "An item can have at most 50 devices."),
+        ("remove_task_device", json!({ "id": id, "device": "ACME_BAD" }), "letters (A to Z)"),
+    ] {
+        let (status, answer) = call(app, MEMBER_TOKEN, method, arguments).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY, "{method}: {answer}");
+        assert!(answer["error"]["message"].as_str().unwrap().contains(expected), "{answer}");
+    }
+    let listed = ok(app, MEMBER_TOKEN, "tasks", json!({ "project_id": project["id"] })).await;
+    assert_eq!(listed[0]["devices"], json!(["ACME-1"]));
+}
+
+// Criterion 17.
+#[tokio::test]
+async fn a_save_without_the_devices_key_keeps_every_device() {
+    let fixture = fixture_with(Vec::new());
+    let app = &fixture.app;
+    let (project, tasks) = project_with(app, "Help Desk", &["one"], "ACME-1").await;
+    let id = tasks[0]["id"].clone();
+    let mut item = ok(app, MEMBER_TOKEN, "add_task_devices", json!({ "id": id, "devices": ["ACME-2"] })).await;
+    item.as_object_mut().unwrap().remove("devices");
+    item["title"] = json!("renamed");
+    let saved = ok(app, MEMBER_TOKEN, "update_task", json!({ "task": item })).await;
+    assert_eq!(saved["title"], "renamed");
+    assert_eq!(saved["devices"], json!(["ACME-1", "ACME-2"]));
+    item.as_object_mut().unwrap().remove("device");
+    ok(app, MEMBER_TOKEN, "update_task", json!({ "task": item })).await;
+    let listed = ok(app, MEMBER_TOKEN, "tasks", json!({ "project_id": project["id"] })).await;
+    assert_eq!(listed[0]["devices"], json!(["ACME-1", "ACME-2"]));
+}
+
 // Criterion 14.
 #[tokio::test]
 async fn me_has_no_device_types_without_the_setting() {

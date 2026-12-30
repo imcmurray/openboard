@@ -168,7 +168,7 @@ The server fires due [reminders](05-work-items.md#reminders) when it starts and 
 
 ## Device types
 
-Items can name the computer they're about (see [Device](05-work-items.md#device)). To show what kind of computer a name stands for, and to filter the board by it, set `OPENBOARD_DEVICE_TYPES` to a comma-separated list of `PREFIX=Label`:
+Items can name the computers they're about (see [Device](05-work-items.md#device)). Each device on an item gets its own type. To show what kind of computer a name stands for, and to filter the board by it, set `OPENBOARD_DEVICE_TYPES` to a comma-separated list of `PREFIX=Label`:
 
 ```
 OPENBOARD_DEVICE_TYPES=ACME-LT-=Laptop,ACME-PC-=Desktop,ACME-SR-=Server

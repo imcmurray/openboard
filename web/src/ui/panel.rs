@@ -2,7 +2,7 @@
 
 use leptos::prelude::*;
 use leptos::task::spawn_local;
-use serde_json::json;
+use serde_json::{Value, json};
 use wasm_bindgen::JsCast;
 
 use super::{State, today};
@@ -39,32 +39,32 @@ pub fn TaskPanel() -> impl IntoView {
         shown_id.track();
         notes.editing.set(false);
     });
-    // The Device field's state lives here for the same reason as the notes draft.
+    // The Devices row's state lives here for the same reason as the notes draft.
     let device = DeviceEditor {
         saved: Memo::new(move |_| {
-            task.with(|task| task.as_ref().map(|task| task.data.device.clone()).unwrap_or_default())
+            task.with(|task| task.as_ref().map(|task| task.data.devices.clone()).unwrap_or_default())
         }),
         typed: RwSignal::new(String::new()),
-        editing: RwSignal::new(false),
         refusal: RwSignal::new(None),
-        sent: RwSignal::new(None),
-        listed: RwSignal::new(false),
+        sending: RwSignal::new(None),
+        listed: RwSignal::new(None),
+        refocus: RwSignal::new(None),
     };
-    // Follows the saved name only, so a change to another field leaves what is being typed.
+    // Only another item empties the box, so a change to any field leaves what is being typed.
     Effect::new(move |_| {
-        let name = device.saved.get();
         shown_id.track();
-        if name.is_empty() {
-            device.listed.set(false);
-        }
-        device.typed.set(name);
-        device.editing.set(false);
+        device.typed.set(String::new());
         device.refusal.set(None);
-        device.sent.set(None);
+        device.sending.set(None);
+        device.listed.set(None);
+        device.refocus.set(None);
     });
+    // A device that leaves the item takes its open list with it.
     Effect::new(move |_| {
-        shown_id.track();
-        device.listed.set(false);
+        let names = device.saved.get();
+        if device.listed.with_untracked(|listed| listed.as_ref().is_some_and(|name| !names.contains(name))) {
+            device.listed.set(None);
+        }
     });
     // Renaming needs the Title, which is on Details.
     Effect::new(move |_| {
@@ -117,60 +117,43 @@ struct NotesEditor {
     draft: RwSignal<String>,
 }
 
-/// The open item's Device field and list: the saved name, what is typed over it, and why it was
-/// refused.
+/// The open item's Devices row and list: the saved names, what is in the Add device box, and why
+/// some of it was refused.
 #[derive(Clone, Copy)]
 struct DeviceEditor {
-    saved: Memo<String>,
+    saved: Memo<Vec<String>>,
     typed: RwSignal<String>,
-    /// Whether the text field replaces the saved name. Without a device the field shows anyway.
-    editing: RwSignal<bool>,
-    refusal: RwSignal<Option<&'static str>>,
-    /// The name last sent, so Enter and then leaving the field save once.
-    sent: RwSignal<Option<String>>,
-    /// Whether the device's list of items is open.
-    listed: RwSignal<bool>,
+    refusal: RwSignal<Option<String>>,
+    /// The text being added, so Enter and then leaving the box send it once.
+    sending: RwSignal<Option<String>>,
+    /// The device whose list of items is open.
+    listed: RwSignal<Option<String>>,
+    /// A device just removed, and the one whose remove button gets focus once its chip is gone (None
+    /// for the box).
+    refocus: RwSignal<Option<(String, Option<String>)>>,
 }
 
-/// Where focus goes once the Device row has been drawn again.
-#[derive(Clone, Copy)]
-enum DeviceFocus {
-    Field,
-    Name,
-}
-
-/// The Device row of the field list. Everyone who can open the panel may change it, in every view.
+/// The Devices row of the field list. Everyone who can open the panel may change it, in every view.
 #[component]
 fn Device(task: Memo<Option<Task>>, editor: DeviceEditor) -> impl IntoView {
     let state = expect_context::<State>();
-    let DeviceEditor { saved, typed, editing, refusal, sent, listed } = editor;
-    // The item this row was drawn for: a late blur must not save onto another one.
+    let DeviceEditor { saved, typed, refusal, sending, refocus, .. } = editor;
+    // The item this row was drawn for: a late blur must not add to another one.
     let item = StoredValue::new(task.with_untracked(|task| task.as_ref().map(|task| task.data.id.clone())));
-    let field = NodeRef::<leptos::html::Input>::new();
-    let name_button = NodeRef::<leptos::html::Button>::new();
-    let focus = RwSignal::new(None::<DeviceFocus>);
-    let field_shown = move || saved.with(String::is_empty) || editing.get();
     Effect::new(move |_| {
-        let Some(wanted) = focus.get() else { return };
-        let ready = match wanted {
-            DeviceFocus::Field => field_shown(),
-            DeviceFocus::Name => !field_shown(),
-        };
-        if !ready {
+        let Some((removed, next)) = refocus.get() else { return };
+        if saved.with(|names| names.contains(&removed)) {
             return;
         }
-        focus.set(None);
-        // After this frame's drawing, so what gets focus is no longer hidden.
-        request_animation_frame(move || match wanted {
-            DeviceFocus::Field => {
-                if let Some(input) = field.get_untracked() {
-                    let _ = input.focus();
-                }
-            }
-            DeviceFocus::Name => {
-                if let Some(button) = name_button.get_untracked() {
-                    let _ = button.focus();
-                }
+        refocus.set(None);
+        // After this frame's drawing, so the chips are the ones left.
+        request_animation_frame(move || {
+            let Some(document) = web_sys::window().and_then(|window| window.document()) else { return };
+            let element = next
+                .and_then(|name| document.get_element_by_id(&format!("device-remove-{name}")))
+                .or_else(|| document.get_element_by_id("device-add"));
+            if let Some(Ok(element)) = element.map(|element| element.dyn_into::<web_sys::HtmlElement>()) {
+                let _ = element.focus();
             }
         });
     });
@@ -179,141 +162,213 @@ fn Device(task: Memo<Option<Task>>, editor: DeviceEditor) -> impl IntoView {
     Effect::new(move |_| {
         state.revision.track();
         spawn_local(async move {
-            // Suggestions only: without them the field still works.
+            // Suggestions only: without them the box still works.
             if let Ok(loaded) = api::call::<Vec<String>>("device_names", json!({})).await {
                 names.set(loaded);
             }
         });
     });
 
+    // Adds the names in the box in one call, and leaves there the ones refused.
     let commit = move || {
         let Some(Some(id)) = item.try_get_value() else { return };
         if task.with_untracked(|task| task.as_ref().is_none_or(|task| task.data.id != id)) {
             return;
         }
-        match devices::checked(&typed.get_untracked()) {
-            Err(message) => refusal.set(Some(message)),
-            Ok(name) if name == saved.get_untracked() => {
-                typed.set(name);
-                refusal.set(None);
-                editing.set(false);
-            }
-            Ok(name) => {
-                refusal.set(None);
-                if sent.with_untracked(|sent| sent.as_ref() != Some(&name)) {
-                    sent.set(Some(name.clone()));
-                    state.change("set_task_device", json!({ "id": id, "device": name }), |_| {});
-                }
-            }
+        let text = typed.get_untracked();
+        if sending.with_untracked(|sending| sending.as_ref() == Some(&text)) {
+            return;
         }
+        let read = saved.with_untracked(|saved| devices::read_typed(&text, saved));
+        if refusal.with_untracked(|shown| *shown != read.refusal) {
+            refusal.set(read.refusal.clone());
+        }
+        if read.add.is_empty() {
+            typed.set(read.left);
+            return;
+        }
+        sending.set(Some(text.clone()));
+        let arguments = json!({ "id": id, "devices": read.add });
+        spawn_local(async move {
+            let added = api::call::<Value>("add_task_devices", arguments).await;
+            // The panel may have closed or moved to another item meanwhile.
+            let same = task.try_with_untracked(|task| task.as_ref().is_some_and(|task| task.data.id == id));
+            if same == Some(true) && sending.try_with_untracked(|sending| sending.as_ref() == Some(&text)) == Some(true)
+            {
+                sending.set(None);
+            }
+            match added {
+                Ok(_) => {
+                    // What was typed since stays.
+                    if same == Some(true) && typed.try_get_untracked().as_ref() == Some(&text) {
+                        typed.set(read.left);
+                    }
+                }
+                Err(error) => state.report(error),
+            }
+            state.refresh();
+        });
+    };
+    // A single-line box loses or joins lines on paste, so several names are put in by hand and added.
+    let paste = move |event: &web_sys::Event| {
+        let clipboard = event.unchecked_ref::<web_sys::ClipboardEvent>().clipboard_data();
+        let Some(pasted) = clipboard.and_then(|data| data.get_data("text/plain").ok()) else { return };
+        if devices::split_names(&pasted).len() < 2 {
+            return;
+        }
+        event.prevent_default();
+        let input = event_target::<web_sys::HtmlInputElement>(event);
+        // In place of the selection, as any paste.
+        if input.set_range_text(&pasted.replace("\r\n", " ").replace(['\r', '\n'], " ")).is_err() {
+            return;
+        }
+        typed.set(input.value());
+        refusal.set(None);
+        commit();
     };
 
     view! {
-        <dt>"Device"</dt>
+        <dt>"Devices"</dt>
         <dd class="device">
-            <div class="device-edit" hidden=move || !field_shown()>
+            <ul class="device-chips" hidden=move || saved.with(Vec::is_empty)>
+                {move || {
+                    saved.get().into_iter().map(|name| view! { <DeviceChip task=task editor=editor name=name /> }).collect_view()
+                }}
+            </ul>
+            <div class="device-add">
                 <input
                     type="text"
-                    aria-label="Device"
+                    id="device-add"
+                    aria-label="Add device"
                     list="device-names"
                     autocomplete="off"
                     spellcheck="false"
-                    node_ref=field
-                    aria-invalid=move || refusal.get().map(|_| "true")
-                    aria-describedby=move || refusal.get().map(|_| "device-refusal")
+                    aria-invalid=move || refusal.with(Option::is_some).then_some("true")
+                    aria-describedby=move || refusal.with(Option::is_some).then_some("device-refusal")
                     prop:value=move || typed.get()
                     on:input=move |event| {
                         typed.set(event_target_value(&event));
                         refusal.set(None);
-                        sent.set(None);
                     }
+                    on:paste=move |event| paste(&event)
                     on:blur=move |_| commit()
                     on:keydown=move |event: web_sys::KeyboardEvent| {
                         match event.key().as_str() {
                             "Enter" => {
                                 event.prevent_default();
                                 commit();
-                                let name = devices::checked(&typed.get_untracked());
-                                if name.is_ok_and(|name| !name.is_empty()) {
-                                    focus.set(Some(DeviceFocus::Name));
-                                }
                             }
-                            // Puts the saved name back and leaves, saving and closing nothing.
+                            // Empties the box and leaves, saving and closing nothing.
                             "Escape" => {
                                 event.prevent_default();
                                 event.stop_propagation();
                                 let input = event_target::<web_sys::HtmlInputElement>(&event);
-                                let name = saved.get_untracked();
-                                input.set_value(&name);
-                                typed.set(name);
+                                input.set_value("");
+                                typed.set(String::new());
                                 refusal.set(None);
-                                editing.set(false);
-                                if saved.with_untracked(String::is_empty) {
-                                    input.blur().ok();
-                                } else {
-                                    focus.set(Some(DeviceFocus::Name));
-                                }
+                                input.blur().ok();
                             }
                             _ => {}
                         }
                     }
                 />
-                <datalist id="device-names">
-                    {move || names.get().into_iter().map(|name| view! { <option value=name></option> }).collect_view()}
-                </datalist>
-                {move || refusal.get().map(|message| view! {
-                    <p id="device-refusal" class="device-refusal" role="alert">{message}</p>
-                })}
-            </div>
-            <div class="device-shown" hidden=field_shown>
+                // Keeps the focus in the box, so pressing the button adds once.
                 <button
                     type="button"
-                    class="device-name"
-                    node_ref=name_button
-                    aria-expanded=move || listed.get().to_string()
-                    aria-controls="device-items"
-                    on:click=move |_| listed.update(|listed| *listed = !*listed)
-                >{move || saved.get()}</button>
-                {move || {
-                    let types = state.device_types();
-                    saved.with(|name| devices::type_of(&types, name).map(str::to_string))
-                        .map(|label| view! { <span class="chip device-type">{label}</span> })
-                }}
-                <button type="button" class="button subtle" on:click=move |_| {
-                    typed.set(saved.get_untracked());
-                    refusal.set(None);
-                    editing.set(true);
-                    focus.set(Some(DeviceFocus::Field));
-                }>"Edit"</button>
+                    class="button subtle"
+                    on:mousedown=move |event: web_sys::MouseEvent| event.prevent_default()
+                    on:click=move |_| commit()
+                >"Add"</button>
             </div>
+            <datalist id="device-names">
+                {move || {
+                    let mut suggested = names.get();
+                    saved.with(|saved| suggested.retain(|name| !saved.contains(name)));
+                    suggested.into_iter().map(|name| view! { <option value=name></option> }).collect_view()
+                }}
+            </datalist>
+            {move || refusal.get().map(|message| view! {
+                <p id="device-refusal" class="device-refusal" role="alert">{message}</p>
+            })}
         </dd>
     }
 }
 
-/// The other items for the open item's device, open and closed, while the list is open.
+/// One device on the item: its name, which opens or closes its list, its type, and a remove button.
+#[component]
+fn DeviceChip(task: Memo<Option<Task>>, editor: DeviceEditor, name: String) -> impl IntoView {
+    let state = expect_context::<State>();
+    let DeviceEditor { saved, listed, refocus, .. } = editor;
+    let shown = name.clone();
+    let expanded = name.clone();
+    let toggled = name.clone();
+    let typed_by = name.clone();
+    let button_id = format!("device-remove-{name}");
+    let label = format!("Remove {name}");
+    let remove = move |_: web_sys::MouseEvent| {
+        let Some(id) = task.with_untracked(|task| task.as_ref().map(|task| task.data.id.clone())) else { return };
+        if listed.with_untracked(|listed| listed.as_ref() == Some(&name)) {
+            listed.set(None);
+        }
+        // The next chip's remove button gets focus, else the previous one's, else the box.
+        let next = saved.with_untracked(|names| {
+            let at = names.iter().position(|other| *other == name)?;
+            names.get(at + 1).or_else(|| at.checked_sub(1).and_then(|before| names.get(before))).cloned()
+        });
+        let arguments = json!({ "id": id, "device": name });
+        let removed = name.clone();
+        state.change("remove_task_device", arguments, move |_| {
+            if task.try_with_untracked(|task| task.as_ref().is_some_and(|task| task.data.id == id)) == Some(true) {
+                refocus.set(Some((removed, next)));
+            }
+        });
+    };
+
+    view! {
+        <li class="device-chip">
+            <button
+                type="button"
+                class="device-name"
+                aria-expanded=move || listed.with(|listed| listed.as_ref() == Some(&expanded)).to_string()
+                aria-controls="device-items"
+                on:click=move |_| {
+                    listed.update(|listed| {
+                        *listed = (listed.as_ref() != Some(&toggled)).then(|| toggled.clone());
+                    });
+                }
+            >{shown}</button>
+            {move || {
+                let types = state.device_types();
+                devices::type_of(&types, &typed_by)
+                    .map(str::to_string)
+                    .map(|kind| view! { <span class="chip device-type">{kind}</span> })
+            }}
+            <button type="button" class="icon device-remove" id=button_id aria-label=label.clone() title=label on:click=remove>"×"</button>
+        </li>
+    }
+}
+
+/// The other items for one of the open item's devices, open and closed, while its list is open.
 #[component]
 fn DeviceItems(task: Memo<Option<Task>>, editor: DeviceEditor) -> impl IntoView {
     let state = expect_context::<State>();
-    let DeviceEditor { saved, listed, .. } = editor;
+    let DeviceEditor { listed, .. } = editor;
     let shown_id = Memo::new(move |_| task.with(|task| task.as_ref().map(|task| task.data.id.clone())));
     // What was loaded, with the item it was loaded for.
     let found = RwSignal::new(None::<(String, DeviceTasks)>);
     Effect::new(move |_| {
         state.revision.track();
-        let device = saved.get();
+        let device = listed.get();
         let Some(id) = shown_id.get() else { return };
-        if !listed.get() || device.is_empty() {
-            return;
-        }
+        let Some(device) = device else { return };
         spawn_local(async move {
             let arguments = json!({ "device": device, "except": id });
             match api::call::<DeviceTasks>("device_tasks", arguments).await {
                 Ok(loaded) => {
                     // An answer for an item or device no longer shown is dropped.
-                    let current = task.try_with_untracked(|task| {
-                        task.as_ref().is_some_and(|task| task.data.id == id && task.data.device == loaded.device)
-                    });
-                    if current == Some(true) {
+                    let current = task.try_with_untracked(|task| task.as_ref().is_some_and(|task| task.data.id == id));
+                    let open = listed.try_with_untracked(|listed| listed.as_ref() == Some(&loaded.device));
+                    if current == Some(true) && open == Some(true) {
                         found.set(Some((id, loaded)));
                     }
                 }
@@ -323,14 +378,14 @@ fn DeviceItems(task: Memo<Option<Task>>, editor: DeviceEditor) -> impl IntoView 
     });
 
     view! {
-        <section id="device-items" class="device-items" hidden=move || !listed.get() || saved.with(String::is_empty)>
-            <h3>{move || format!("Other items for {}", saved.get())}</h3>
+        <section id="device-items" class="device-items" hidden=move || listed.with(Option::is_none)>
+            <h3>{move || format!("Other items for {}", listed.get().unwrap_or_default())}</h3>
             {move || {
-                let device = saved.get();
+                let device = listed.get();
                 let id = shown_id.get();
                 let loaded = found
                     .get()
-                    .filter(|(item, loaded)| Some(item) == id.as_ref() && loaded.device == device);
+                    .filter(|(item, loaded)| Some(item) == id.as_ref() && Some(&loaded.device) == device.as_ref());
                 let Some((_, loaded)) = loaded else {
                     return view! { <p class="muted">"Loading…"</p> }.into_any();
                 };

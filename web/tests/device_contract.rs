@@ -1,6 +1,9 @@
 //! Device names in the web app (spec acceptance criteria 15-17), through the public API.
 
-use openboard_web::devices::{DeviceTasks, DeviceType, MAX_DEVICE_NAME, checked, counts_text, labels, type_of};
+use openboard_web::devices::{
+    DeviceTasks, DeviceType, MAX_DEVICE_NAME, MAX_TASK_DEVICES, TypedNames, checked, counts_text, labels, read_typed,
+    split_names, type_of,
+};
 use openboard_web::filters::{Filters, Section, badge_count, from_stored, to_stored};
 use openboard_web::model::{Change, Kind, Me, Priority, Task, undoable};
 use serde_json::{Value, json};
@@ -187,6 +190,143 @@ fn history_reads_and_undoes_device_changes() {
     assert_eq!(change("ACME-LT-042", "", 3).describe(), "Device: ACME-LT-042 → none");
     let history = [change("ACME-PC-007", "", 3), change("ACME-LT-042", "ACME-PC-007", 2)];
     assert_eq!(undoable(&history), [true, false]);
+}
+
+fn saved(names: &[&str]) -> Vec<String> {
+    names.iter().map(|n| n.to_string()).collect()
+}
+
+fn numbered(range: std::ops::RangeInclusive<usize>) -> Vec<String> {
+    range.map(|n| format!("ACME-{n}")).collect()
+}
+
+const TOO_MANY: &str = "An item can have at most 50 devices.";
+
+// Several devices: criterion 18.
+#[test]
+fn split_names_splits_on_commas_and_white_space() {
+    assert_eq!(
+        split_names("ACME-1, ACME-2 ACME-3\nACME-4\tACME-5,,"),
+        ["ACME-1", "ACME-2", "ACME-3", "ACME-4", "ACME-5"]
+    );
+    assert_eq!(split_names("ACME-1\r\nACME-2\r\n"), ["ACME-1", "ACME-2"]);
+    assert!(split_names("").is_empty());
+    assert!(split_names(" , \n").is_empty());
+}
+
+// Criterion 19, items 24 and 25.
+#[test]
+fn read_typed_sorts_valid_saved_and_refused_names() {
+    let typed = read_typed("acme-1, ACME_2\nACME-3 acme-1", &saved(&["ACME-3"]));
+    assert_eq!(typed.add, ["ACME-1"]);
+    assert_eq!(typed.refusal, Some(format!("Not added: ACME_2. {BAD_CHARACTERS}")));
+    assert_eq!(typed.left, "ACME_2");
+
+    let typed = read_typed("ACME_1, ÄCME ACME_1 acme-2", &[]);
+    assert_eq!(typed.add, ["ACME-2"]);
+    assert_eq!(typed.refusal, Some(format!("Not added: ACME_1, ÄCME. {BAD_CHARACTERS}")));
+    assert_eq!(typed.left, "ACME_1, ÄCME");
+
+    for nothing in ["", " , \n", "acme-3 ACME-3"] {
+        assert_eq!(read_typed(nothing, &saved(&["ACME-3"])), TypedNames::default(), "{nothing:?}");
+    }
+}
+
+// Criterion 20.
+#[test]
+fn read_typed_refuses_long_names_and_names_past_fifty() {
+    assert_eq!(MAX_TASK_DEVICES, 50);
+    let long = "a".repeat(64);
+    let typed = read_typed(&long, &[]);
+    assert!(typed.add.is_empty());
+    assert_eq!(typed.refusal, Some(format!("Not added: {}…. {TOO_LONG}", "a".repeat(63))));
+    assert_eq!(typed.left, long);
+
+    let ten: Vec<String> = (101..=110).map(|n| format!("acme-{n}")).collect();
+    let typed = read_typed(&ten.join(" "), &numbered(1..=45));
+    assert_eq!(typed.add, numbered(101..=105));
+    assert_eq!(typed.refusal, Some(format!("Not added: {}. {TOO_MANY}", ten[5..].join(", "))));
+    assert_eq!(typed.left, ten[5..].join(", "));
+
+    let typed = read_typed("ACME-1 ACME-51", &numbered(1..=50));
+    assert!(typed.add.is_empty());
+    assert_eq!(typed.refusal, Some(format!("Not added: ACME-51. {TOO_MANY}")));
+
+    let typed = read_typed("acme-7 ACME-8", &[]);
+    assert_eq!((typed.add, typed.refusal, typed.left), (saved(&["ACME-7", "ACME-8"]), None, String::new()));
+
+    // One sentence pair per reason, in the fixed order whatever order they were typed in.
+    let typed = read_typed(&format!("ACME-51, {long}, ACME_X, ACME-50"), &numbered(1..=49));
+    assert_eq!(typed.add, ["ACME-51"]);
+    assert_eq!(
+        typed.refusal,
+        Some(format!(
+            "Not added: ACME_X. {BAD_CHARACTERS} Not added: {}…. {TOO_LONG} Not added: ACME-50. {TOO_MANY}",
+            "a".repeat(63)
+        ))
+    );
+    assert!(typed.left.contains(&long) && typed.left.contains("ACME_X") && typed.left.contains("ACME-50"));
+}
+
+// Criterion 21, item 23.
+#[test]
+fn the_type_filter_looks_at_every_device_and_reads_the_old_field() {
+    let mut filters = Filters::default();
+    filters.toggle_device_type("Server");
+    let second = task(json!({ "device": "ACME-LT-1", "devices": ["ACME-LT-1", "ACME-SR-2"] }));
+    let neither = task(json!({ "device": "ACME-LT-1", "devices": ["ACME-LT-1", "ACME-PC-2"] }));
+    assert!(passes(&filters, &second));
+    assert!(!passes(&filters, &neither));
+    assert_eq!(second.data.devices, ["ACME-LT-1", "ACME-SR-2"]);
+
+    for fields in [json!({ "device": "ACME-SR-9" }), json!({ "device": "ACME-SR-9", "devices": [] })] {
+        let old = task(fields);
+        assert_eq!(old.data.devices, ["ACME-SR-9"]);
+        assert!(passes(&filters, &old));
+    }
+    assert!(task(json!({})).data.devices.is_empty());
+    assert!(task(json!({ "device": "" })).data.devices.is_empty());
+
+    let arguments = second.with_priority(Priority::Low).edited_arguments(&[]);
+    assert_eq!(arguments["base"]["devices"], json!(["ACME-LT-1", "ACME-SR-2"]));
+}
+
+// Criterion 22, item 12.
+#[test]
+fn undo_is_offered_per_device() {
+    let history = |entries: &[(&str, &str, &str)]| -> Vec<Change> {
+        entries
+            .iter()
+            .enumerate()
+            .map(|(index, (field, old, new))| {
+                serde_json::from_value(json!({
+                    "at": 1, "field": field, "old_value": old, "new_value": new, "actor": "Sam Lee",
+                    "seq": 100 - index as i64
+                }))
+                .unwrap()
+            })
+            .collect()
+    };
+    // Newest first throughout.
+    let added = history(&[("device", "", "ACME-2"), ("device", "", "ACME-1")]);
+    assert_eq!(undoable(&added), [true, true]);
+    let removed = history(&[("device", "ACME-1", ""), ("device", "", "ACME-2"), ("device", "", "ACME-1")]);
+    assert_eq!(undoable(&removed), [true, true, false]);
+    let replaced = history(&[
+        ("device", "ACME-3", ""),
+        ("device", "ACME-1", "ACME-2"),
+        ("device", "", "ACME-1"),
+        ("device", "", "ACME-2"),
+        ("device", "", "ACME-3"),
+        ("device", "", "ACME-4"),
+    ]);
+    assert_eq!(undoable(&replaced), [true, true, false, false, false, true]);
+    // A newer entry naming only one of a replacement's two names takes its Undo away.
+    let half = history(&[("device", "ACME-2", ""), ("device", "ACME-1", "ACME-2")]);
+    assert_eq!(undoable(&half), [true, false]);
+    // Other fields keep the newest entry only, and don't affect devices.
+    let mixed = history(&[("priority", "low", "high"), ("device", "", "ACME-1"), ("priority", "none", "low")]);
+    assert_eq!(undoable(&mixed), [true, true, false]);
 }
 
 #[test]

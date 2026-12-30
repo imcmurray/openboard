@@ -137,6 +137,8 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         }
         "set_task_assignee" => to_json(store.set_task_assignee(a.get("id")?, a.get("assignee")?)),
         "set_task_device" => to_json(store.set_task_device(a.get("id")?, a.get("device")?)),
+        "add_task_devices" => to_json(store.add_task_devices(a.get("id")?, a.get("devices")?)),
+        "remove_task_device" => to_json(store.remove_task_device(a.get("id")?, a.get("device")?)),
         "device_tasks" => to_json(store.device_tasks(a.get("device")?, a.optional("except")?)),
         "device_names" => to_json(store.device_names()),
 
@@ -451,6 +453,25 @@ mod tests {
         assert_eq!(others["tasks"], json!([]));
         let refused = call(&store, "device_tasks", &json!({ "device": " " }));
         assert_eq!(refused["error"]["kind"], "invalid_input");
+    }
+
+    #[test]
+    fn adds_and_removes_devices() {
+        let store = store();
+        let project = ok(call(&store, "create_project", &json!({ "name": "Help Desk" })));
+        let lanes = ok(call(&store, "lanes", &json!({ "project_id": project["id"] })));
+        let task =
+            ok(call(&store, "create_task", &json!({ "lane_id": lanes[1]["id"], "title": "Ship", "at_top": false })));
+        let add =
+            |id: &Value, devices: Value| call(&store, "add_task_devices", &json!({ "id": id, "devices": devices }));
+
+        let saved = ok(add(&task["id"], json!(["acme-lt-042", "ACME-PC-007"])));
+        assert_eq!(saved["devices"], json!(["ACME-LT-042", "ACME-PC-007"]));
+        assert_eq!(saved["device"], "ACME-LT-042");
+        let saved = ok(call(&store, "remove_task_device", &json!({ "id": task["id"], "device": "acme-lt-042" })));
+        assert_eq!(saved["devices"], json!(["ACME-PC-007"]));
+        assert_eq!(add(&task["id"], json!(["ACME_LT"]))["error"]["kind"], "invalid_input");
+        assert_eq!(add(&json!("missing"), json!(["ACME-PC-1"]))["error"]["kind"], "not_found");
     }
 
     #[test]

@@ -22,17 +22,77 @@ pub struct DeviceTasks {
 }
 
 pub const MAX_DEVICE_NAME: usize = 63;
+/// The most devices one item can have.
+pub const MAX_TASK_DEVICES: usize = 50;
+
+const BAD_CHARACTERS: &str = "A device name can use only letters (A to Z), digits and hyphens.";
+const TOO_LONG: &str = "A device name is at most 63 characters.";
+const TOO_MANY: &str = "An item can have at most 50 devices.";
 
 /// The name as the store keeps it, or the message to show.
 pub fn checked(typed: &str) -> Result<String, &'static str> {
     let name = typed.trim();
     if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
-        return Err("A device name can use only letters (A to Z), digits and hyphens.");
+        return Err(BAD_CHARACTERS);
     }
     if name.len() > MAX_DEVICE_NAME {
-        return Err("A device name is at most 63 characters.");
+        return Err(TOO_LONG);
     }
     Ok(name.to_ascii_uppercase())
+}
+
+/// What the Add device box holds, sorted into what to send and what was refused.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct TypedNames {
+    /// Valid names not on the item yet: normalized, no duplicates, in the order typed.
+    pub add: Vec<String>,
+    /// The message to show, naming every refused name; None when nothing was refused.
+    pub refusal: Option<String>,
+    /// The refused names as typed, joined with ", ", to leave in the box.
+    pub left: String,
+}
+
+/// The pieces between commas and white space (spaces, tabs, new lines), empty ones left out.
+pub fn split_names(text: &str) -> Vec<&str> {
+    text.split(|c: char| c == ',' || c.is_whitespace()).filter(|name| !name.is_empty()).collect()
+}
+
+/// Sorts the typed names for an item that has the `saved` ones.
+pub fn read_typed(text: &str, saved: &[String]) -> TypedNames {
+    let mut add: Vec<String> = Vec::new();
+    let mut refused: Vec<(&str, &str)> = Vec::new();
+    for piece in split_names(text) {
+        let reason = match checked(piece) {
+            Ok(name) if saved.contains(&name) || add.contains(&name) => continue,
+            Ok(name) if saved.len() + add.len() < MAX_TASK_DEVICES => {
+                add.push(name);
+                continue;
+            }
+            Ok(_) => TOO_MANY,
+            Err(message) => message,
+        };
+        if !refused.iter().any(|(_, name)| name.to_uppercase() == piece.to_uppercase()) {
+            refused.push((reason, piece));
+        }
+    }
+    let sentences: Vec<String> = [BAD_CHARACTERS, TOO_LONG, TOO_MANY]
+        .into_iter()
+        .filter_map(|reason| {
+            let names: Vec<String> =
+                refused.iter().filter(|(why, _)| *why == reason).map(|(_, name)| shortened(name)).collect();
+            (!names.is_empty()).then(|| format!("Not added: {}. {reason}", names.join(", ")))
+        })
+        .collect();
+    let left: Vec<&str> = refused.iter().map(|(_, name)| *name).collect();
+    TypedNames { add, refusal: (!sentences.is_empty()).then(|| sentences.join(" ")), left: left.join(", ") }
+}
+
+/// A refused name as the message shows it: one too long to be a name is cut off.
+fn shortened(name: &str) -> String {
+    match name.char_indices().nth(MAX_DEVICE_NAME) {
+        Some((end, _)) => format!("{}…", &name[..end]),
+        None => name.to_string(),
+    }
 }
 
 /// The label of the longest matching prefix, in any case.
