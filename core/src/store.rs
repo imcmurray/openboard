@@ -7,12 +7,12 @@ use crate::checklist;
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, FiredReminder, ItemLink, Lane, LinkKind, MAX_REMINDER_NOTE, MAX_REMINDER_NOTE_BODY,
-    MAX_REPEAT_MONTHS, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, ProjectPerson, ProjectRole,
-    REMINDER_ACTOR, ReminderAction, ReminderNote, TaskArrival, TaskAssignment, TaskChange, TaskItem, TaskKind,
-    TaskLabel, TaskReminder, TaskStatus, add_months, normalize_agent, normalize_assignee, normalize_claim_key,
-    normalized_key, normalized_theme_colors, reminder_summary, required_text, suggested_key, validate_cycle_dates,
-    validate_date,
+    AgentSession, Cycle, DeviceTasks, FiredReminder, ItemLink, Lane, LinkKind, MAX_REMINDER_NOTE,
+    MAX_REMINDER_NOTE_BODY, MAX_REPEAT_MONTHS, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project,
+    ProjectPerson, ProjectRole, REMINDER_ACTOR, ReminderAction, ReminderNote, TaskArrival, TaskAssignment, TaskChange,
+    TaskItem, TaskKind, TaskLabel, TaskReminder, TaskStatus, add_months, normalize_agent, normalize_assignee,
+    normalize_claim_key, normalize_device, normalized_key, normalized_theme_colors, reminder_summary, required_text,
+    suggested_key, validate_cycle_dates, validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
 use crate::transfer::{self, ImportMode, ImportSummary};
@@ -1119,6 +1119,39 @@ impl ProjectStore {
         Ok(saved)
     }
 
+    /// Sets which computer the task is about (an empty name for none) and records the change in its
+    /// history. The name is stored as `normalize_device` gives it.
+    pub fn set_task_device(&self, id: String, device: String) -> Result<TaskItem, CoreError> {
+        let device = normalize_device(&device)?;
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let task = db::task(&transaction, &id)?;
+        if task.device != device {
+            db::set_task_device(&transaction, &id, &device)?;
+            record(&transaction, &id, "device", &task.device, &device, &self.current_actor())?;
+        }
+        let saved = db::task(&transaction, &id)?;
+        transaction.commit()?;
+        Ok(saved)
+    }
+
+    /// The items for `device` on the boards (archived tasks and projects left out), open and Done,
+    /// newest first, with their counts. `except` is a task to leave out of both.
+    pub fn device_tasks(&self, device: String, except: Option<String>) -> Result<DeviceTasks, CoreError> {
+        let device = normalize_device(&device)?;
+        if device.is_empty() {
+            return Err(CoreError::invalid("Name a device."));
+        }
+        let tasks = db::device_tasks(&self.connection(), &device, except.as_deref())?;
+        let done = tasks.iter().filter(|task| task.status == TaskStatus::Done).count();
+        Ok(DeviceTasks { device, open: (tasks.len() - done) as u32, done: done as u32, tasks })
+    }
+
+    /// Every device named by an item on the boards, sorted, for suggestions.
+    pub fn device_names(&self) -> Result<Vec<String>, CoreError> {
+        db::device_names(&self.connection())
+    }
+
     /// Ticks (`checked`) or unticks the checklist box on line `line` (from 0) of the task's notes, and
     /// records it in History as "checked" or "unchecked" with the item's text. `expected` is the line
     /// as the person saw it: when the notes changed under them the tick is refused, so it can't land
@@ -1321,7 +1354,7 @@ impl ProjectStore {
     }
 
     /// Puts back what one History entry changed (Undo): the title, notes, type, priority, due date,
-    /// module, labels, lane (`status`) or assignee goes back to the entry's old value, recorded as a
+    /// module, labels, lane (`status`), assignee or device goes back to the entry's old value, recorded as a
     /// new change by whoever undoes it. Refused when that field changed again since (it no longer
     /// reads as the entry left it), when what it named (a lane, module or label) is gone, and for
     /// entries that can't be undone (created, moved between projects, checklist ticks).
@@ -1416,6 +1449,10 @@ impl ProjectStore {
             "assignee" => {
                 check(&task.assignee)?;
                 return self.set_task_assignee(task.id, old.to_string());
+            }
+            "device" => {
+                check(&task.device)?;
+                return self.set_task_device(task.id, old.to_string());
             }
             _ => return Err(CoreError::invalid("This change can't be undone.")),
         }
@@ -1571,6 +1608,7 @@ fn insert_task_in_lane(
         agent_session: AgentSession::None,
         agent_claim: String::new(),
         assignee: String::new(),
+        device: String::new(),
     }
     .with_status(lane.status);
     let task = fill(task);
@@ -1650,6 +1688,7 @@ fn fire_one(connection: &Connection, reminder: &TaskReminder, today: &str) -> Re
                 priority: task.priority,
                 module_id: task.module_id.clone(),
                 assignee: task.assignee.clone(),
+                device: task.device.clone(),
                 ..copy
             })?;
             db::set_task_labels(connection, &copy.id, &task.label_ids)?;

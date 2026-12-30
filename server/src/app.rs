@@ -32,6 +32,7 @@ use tower_http::services::ServeDir;
 use tower_http::set_header::SetResponseHeaderLayer;
 
 use crate::access;
+use crate::devices::DeviceType;
 use crate::people::{Level, People, checked_name};
 use crate::team::{Person, Role, Team};
 
@@ -64,9 +65,16 @@ pub struct Server {
     /// Renames and levels. Held for a whole change, so two never interleave.
     people: Arc<Mutex<People>>,
     web_directory: PathBuf,
+    /// Device name prefixes and their types, from the server's settings.
+    device_types: Arc<Vec<DeviceType>>,
 }
 
 impl Server {
+    /// The device types `/api/me` hands to the web app. None unless set.
+    pub fn with_device_types(self, types: Vec<DeviceType>) -> Self {
+        Self { device_types: Arc::new(types), ..self }
+    }
+
     /// Opens one connection to the store at `store_path` per person. Renames and levels are
     /// refused; see [`Server::open_with_people`].
     pub fn open(team: &Team, store_path: &str, web_directory: &Path) -> Result<Self, String> {
@@ -99,6 +107,7 @@ impl Server {
             listed: Arc::new(team.people().to_vec()),
             people: Arc::new(Mutex::new(names)),
             web_directory: web_directory.to_path_buf(),
+            device_types: Arc::default(),
         })
     }
 
@@ -341,7 +350,11 @@ async fn me(State(server): State<Server>, UrlPath(token): UrlPath<String>) -> Re
     match server.member(&token) {
         Ok(member) => {
             let level = server.level_of(&member.name, member.role);
-            Json(json!({ "ok": { "name": member.name, "role": member.role, "level": level } })).into_response()
+            let mut shown = json!({ "name": member.name, "role": member.role, "level": level });
+            if !server.device_types.is_empty() {
+                shown["device_types"] = json!(*server.device_types);
+            }
+            Json(json!({ "ok": shown })).into_response()
         }
         Err(response) => response,
     }

@@ -8,8 +8,8 @@ use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, MAX_REMINDER_NOTE, MAX_REMINDER_NOTE_BODY,
     MAX_REPEAT_MONTHS, Module, PROJECT_COLORS, Pin, Project, ProjectPerson, ProjectRole, ReminderNote, TaskChange,
-    TaskItem, TaskLabel, TaskReminder, TaskStatus, normalize_agent, normalize_assignee, normalized_key,
-    normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
+    TaskItem, TaskLabel, TaskReminder, TaskStatus, normalize_agent, normalize_assignee, normalize_device,
+    normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 
 const FORMAT: &str = "openboard";
@@ -17,11 +17,12 @@ const FORMAT: &str = "openboard";
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
 /// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor,
 /// version 12 task assignees, version 13 the people on each project (lead and members), version 14
-/// links between work items, version 15 reminders, version 16 reminder notes.
+/// links between work items, version 15 reminders, version 16 reminder notes, version 17 the device
+/// a task is about.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 16;
+const VERSION: u32 = 17;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -357,6 +358,9 @@ fn place_task(connection: &Connection, task: &TaskItem, number: i64, version: u3
         placed.commit_id = saved.commit_id;
         placed.commit_date = saved.commit_date;
     }
+    // A name the store wouldn't accept comes in as no device. An older file says nothing about
+    // devices: a task already in the store keeps its own (`upsert_task` leaves it), a new one gets none.
+    placed.device = if version >= 17 { normalize_device(&placed.device).unwrap_or_default() } else { String::new() };
     db::upsert_task(connection, &placed)?;
     // `upsert_task` leaves the agent fields of a task already in the store alone. A claim live in the
     // store stays: the agent holding it is still at work. Otherwise the file's agent comes in, but no
@@ -371,6 +375,10 @@ fn place_task(connection: &Connection, task: &TaskItem, number: i64, version: u3
     if version >= 12 {
         let assignee = normalize_assignee(&placed.assignee).unwrap_or_default();
         db::set_task_assignee(connection, &placed.id, &assignee)?;
+    }
+    // And the device, from version 17 on, an empty one included.
+    if version >= 17 {
+        db::set_task_device(connection, &placed.id, &placed.device)?;
     }
     let label_ids: Vec<String> = task
         .label_ids
@@ -564,7 +572,7 @@ mod tests {
         set(&elsewhere);
         source.fire_reminders("2020-03-01".into(), false).unwrap();
         let exported = source.export_json().unwrap();
-        assert!(exported.contains(&format!("\"version\": {VERSION}")) && VERSION == 16);
+        assert!(exported.contains(&format!("\"version\": {VERSION}")) && VERSION == 17);
 
         let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
         target.import_json(exported.clone(), ImportMode::Replace).unwrap();
@@ -595,7 +603,7 @@ mod tests {
         source.add_reminder_note(homepage.id.clone(), "First".into()).unwrap();
         source.add_reminder_note(homepage.id, "Second".into()).unwrap();
         let exported = source.export_json().unwrap();
-        assert!(exported.contains("\"version\": 16"));
+        assert!(exported.contains("\"version\": 17"));
 
         let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
         target.import_json(exported.clone(), ImportMode::Replace).unwrap();
@@ -604,7 +612,7 @@ mod tests {
         assert_eq!(target.reminders().unwrap()[0].notes.len(), 2);
         assert_eq!(target.reminders().unwrap(), source.reminders().unwrap());
 
-        let older = exported.replace("\"version\": 16", "\"version\": 15");
+        let older = exported.replace("\"version\": 17", "\"version\": 15");
         target.import_json(older, ImportMode::Merge).unwrap();
         assert_eq!(target.reminders().unwrap()[0].notes.len(), 2);
 
@@ -862,5 +870,21 @@ mod tests {
         store.import_json(file.to_string(), ImportMode::Replace).unwrap();
 
         assert_eq!(store.tasks(task.project_id).unwrap()[0].assignee, "");
+    }
+
+    #[test]
+    fn a_new_task_from_an_older_file_gets_no_device() {
+        let source = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let project = source.create_project("Help Desk".into()).unwrap();
+        let lane = source.lanes(project.id).unwrap().remove(1);
+        let task = source.create_task(lane.id, "Reset printer".into(), false).unwrap();
+        source.set_task_device(task.id, "ACME-PC-007".into()).unwrap();
+        let mut file: serde_json::Value = serde_json::from_str(&source.export_json().unwrap()).unwrap();
+        file["version"] = serde_json::json!(16);
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+
+        target.import_json(file.to_string(), ImportMode::Merge).unwrap();
+
+        assert_eq!(target.tasks(task.project_id).unwrap()[0].device, "");
     }
 }

@@ -17,6 +17,7 @@ These are environment variables:
 | `OPENBOARD_LISTEN` | `0.0.0.0:8080` |
 | `OPENBOARD_BACKUPS` | unset = off; a folder for nightly backups |
 | `OPENBOARD_BACKUP_KEEP` | `14`, must be 1 or more |
+| `OPENBOARD_DEVICE_TYPES` | unset = no types; device name prefixes and their types, like `ACME-LT-=Laptop,ACME-PC-=Desktop`, read at startup |
 
 The office setup's [Backups section](../deploy/office/README.md#backups) covers the folder, restoring and off-host copies.
 

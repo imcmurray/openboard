@@ -237,7 +237,7 @@ fn check(label: &str, checked: bool, run: impl Fn() + Send + Sync + 'static) -> 
     Entry::Check { label: label.to_string(), checked, run: Callback::new(move |()| run()) }
 }
 
-/// Type and Priority flat; Labels and Module behind submenus, so a label named like a type isn't a
+/// Type and Priority flat; Labels, Module and Device Type behind submenus, so a label named like a type isn't a
 /// second item until asked for.
 fn filters_entries(state: State) -> Vec<Entry> {
     let chosen = state.filters.get_untracked();
@@ -258,7 +258,8 @@ fn filters_entries(state: State) -> Vec<Entry> {
 
     let labels = state.labels.get_untracked();
     let modules = state.modules.get_untracked();
-    if !labels.is_empty() || !modules.is_empty() {
+    let device_types = crate::devices::labels(&untrack(|| state.device_types()));
+    if !labels.is_empty() || !modules.is_empty() || !device_types.is_empty() {
         entries.push(Entry::Separator);
     }
     if !labels.is_empty() {
@@ -280,6 +281,17 @@ fn filters_entries(state: State) -> Vec<Entry> {
             radio(&module.name, checked, None, move || state.set_scope(Some(Scope::Module(module.id.clone()))))
         }));
         entries.push(submenu("Module", choices));
+    }
+    if !device_types.is_empty() {
+        let choices = device_types
+            .into_iter()
+            .map(|label| {
+                check(&label.clone(), chosen.device_types.contains(&label), move || {
+                    state.filters.update(|filters| filters.toggle_device_type(&label));
+                })
+            })
+            .collect();
+        entries.push(submenu("Device Type", choices));
     }
     entries
 }

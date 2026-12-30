@@ -166,6 +166,21 @@ The browser keeps only personal display choices (see [Look, themes, and project 
 
 The server fires due [reminders](05-work-items.md#reminders) when it starts and every 15 minutes, as the actor **Reminder**. "Today" is the date in the server's time zone: UTC unless you set `OPENBOARD_TZ_OFFSET_MINUTES` (minutes east of UTC, from -840 to 840, for example `120` for UTC+2) under `environment` in `compose.yaml`. A `TZ` of `UTC` or `Etc/GMT-2` style is also read. The server refuses to start if `OPENBOARD_TZ_OFFSET_MINUTES` isn't a whole number in that range, and prints a hint at start when it is using UTC for a zone it can't read. The log says "Reminders fired: N" when some fired and "Reminders failed: …" on an error.
 
+## Device types
+
+Items can name the computer they're about (see [Device](05-work-items.md#device)). To show what kind of computer a name stands for, and to filter the board by it, set `OPENBOARD_DEVICE_TYPES` to a comma-separated list of `PREFIX=Label`:
+
+```
+OPENBOARD_DEVICE_TYPES=ACME-LT-=Laptop,ACME-PC-=Desktop,ACME-SR-=Server
+```
+
+- Unset or blank means no types. None are built in.
+- A prefix follows the rules of a device name, in any case. The longest matching prefix decides the type, and several prefixes may share a label.
+- A label is 1 to 40 characters.
+- The server reads the setting when it starts. It refuses to start, naming the entry, if an entry has no `=`, has an empty or invalid prefix, has an empty or too long label or one with control characters, or lists a prefix twice.
+
+Add it under `environment` in `compose.yaml` and restart OpenBoard. People see the change when they reload the page.
+
 ## Backups
 
 ### Built-in nightly backups

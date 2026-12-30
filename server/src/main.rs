@@ -11,12 +11,15 @@
 //! - `OPENBOARD_BACKUP_KEEP`: how many backups to keep, 1 or more (default `14`).
 //! - `OPENBOARD_TZ_OFFSET_MINUTES`: the server's time zone as minutes east of UTC, -840 to 840, for the
 //!   date reminders fire on (default: read from `TZ` when it is `UTC` or `Etc/GMT±N`, else UTC).
+//! - `OPENBOARD_DEVICE_TYPES`: device name prefixes and their types, like `ACME-LT-=Laptop,ACME-PC-=Desktop`
+//!   (default unset: no types).
 
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 
 use openboard_server::app::{Server, router};
 use openboard_server::backup;
+use openboard_server::devices;
 use openboard_server::people::People;
 use openboard_server::reminders;
 use openboard_server::team::{Team, new_token};
@@ -60,6 +63,7 @@ async fn serve() -> Result<(), String> {
     let tz = std::env::var("OPENBOARD_TZ_OFFSET_MINUTES").ok();
     let zone = std::env::var("TZ").ok();
     let offset = reminders::offset_minutes(tz.as_deref(), zone.as_deref())?;
+    let device_types = devices::settings_from(std::env::var("OPENBOARD_DEVICE_TYPES").ok().as_deref())?;
 
     let team = Team::load(&team_path).map_err(|error| error.to_string())?;
     let people_path = match std::env::var("OPENBOARD_PEOPLE") {
@@ -67,7 +71,7 @@ async fn serve() -> Result<(), String> {
         _ => Path::new(&store).parent().unwrap_or(Path::new(".")).join("people.json"),
     };
     let people = People::load(&people_path).map_err(|error| error.to_string())?;
-    let server = Server::open_with_people(&team, people, &store, &web)?;
+    let server = Server::open_with_people(&team, people, &store, &web)?.with_device_types(device_types);
     let listener =
         tokio::net::TcpListener::bind(&listen).await.map_err(|error| format!("Can't listen on {listen}: {error}"))?;
     println!("OpenBoard is serving {} people from {store} on http://{listen}", team.people().len());

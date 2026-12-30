@@ -1,8 +1,9 @@
-//! 🔎 The Filters menu: what the board and list are narrowed to by type, priority and labels, and
-//! how a project's filters are kept for the session.
+//! 🔎 The Filters menu: what the board and list are narrowed to by type, priority, labels and device
+//! type, and how a project's filters are kept for the session.
 
 use serde_json::{Value, json};
 
+use crate::devices::{self, DeviceType};
 use crate::model::{Kind, Label, Priority, Task};
 use crate::spaces::Scope;
 
@@ -14,6 +15,8 @@ pub struct Filters {
     pub priorities: Vec<Priority>,
     /// Label ids, in the order chosen, no duplicates.
     pub labels: Vec<String>,
+    /// Device type labels, in the order chosen, no duplicates.
+    pub device_types: Vec<String>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -21,6 +24,7 @@ pub enum Section {
     Type,
     Priority,
     Labels,
+    DeviceType,
 }
 
 /// A filter as the header shows it.
@@ -49,11 +53,34 @@ impl Filters {
         self.active_count() == 0
     }
 
-    /// AND across sections, OR within one; an empty section passes everything.
+    /// AND across sections, OR within one; an empty section passes everything. The device type
+    /// section needs the server's types: see `matches_device`.
     pub fn matches(&self, task: &Task) -> bool {
         (self.kinds.is_empty() || self.kinds.contains(&task.data.kind))
             && (self.priorities.is_empty() || self.priorities.contains(&task.data.priority))
             && (self.labels.is_empty() || task.data.label_ids.iter().any(|id| self.labels.contains(id)))
+    }
+
+    /// Passes everything when no device type is chosen.
+    pub fn matches_device(&self, task: &Task, types: &[DeviceType]) -> bool {
+        self.device_types.is_empty()
+            || devices::type_of(types, &task.data.device)
+                .is_some_and(|label| self.device_types.iter().any(|chosen| chosen == label))
+    }
+
+    pub fn toggle_device_type(&mut self, label: &str) {
+        if self.device_types.iter().any(|chosen| chosen == label) {
+            self.device_types.retain(|chosen| chosen != label);
+        } else {
+            self.device_types.push(label.to_string());
+        }
+    }
+
+    /// Drops labels the setting no longer has; true if anything was dropped.
+    pub fn retain_device_types(&mut self, types: &[DeviceType]) -> bool {
+        let before = self.device_types.len();
+        self.device_types.retain(|chosen| types.iter().any(|kind| &kind.label == chosen));
+        self.device_types.len() != before
     }
 
     pub fn toggle_kind(&mut self, kind: Kind) {
@@ -77,12 +104,13 @@ impl Filters {
             Section::Type => self.kinds.clear(),
             Section::Priority => self.priorities.clear(),
             Section::Labels => self.labels.clear(),
+            Section::DeviceType => self.device_types.clear(),
         }
     }
 
-    /// Number of non-empty sections (0..=3).
+    /// Number of non-empty sections (0..=4).
     pub fn active_count(&self) -> usize {
-        [self.kinds.is_empty(), self.priorities.is_empty(), self.labels.is_empty()]
+        [self.kinds.is_empty(), self.priorities.is_empty(), self.labels.is_empty(), self.device_types.is_empty()]
             .into_iter()
             .filter(|empty| !empty)
             .count()
@@ -95,7 +123,7 @@ impl Filters {
         self.labels.len() != before
     }
 
-    /// One chip per non-empty section, in Type, Priority, Labels order. Label names come from
+    /// One chip per non-empty section, in Type, Priority, Labels, Device type order. Label names come from
     /// `labels`; unknown ids are skipped.
     pub fn chips(&self, labels: &[Label]) -> Vec<Chip> {
         let kinds = self.kinds.iter().map(|kind| kind.title()).collect::<Vec<_>>();
@@ -110,6 +138,12 @@ impl Filters {
             (Section::Type, "Type", "Clear type filter", kinds),
             (Section::Priority, "Priority", "Clear priority filter", priorities),
             (Section::Labels, "Labels", "Clear labels filter", names),
+            (
+                Section::DeviceType,
+                "Device type",
+                "Clear device type filter",
+                self.device_types.iter().map(String::as_str).collect(),
+            ),
         ]
         .into_iter()
         .filter(|(_, _, _, values)| !values.is_empty())
@@ -135,14 +169,17 @@ pub fn to_stored(filters: &Filters, scope: Option<&Scope>) -> String {
         Some(Scope::Label(id)) => (None, Some(id)),
         None => (None, None),
     };
-    json!({
+    let mut stored = json!({
         "kinds": filters.kinds.iter().map(|kind| kind.word()).collect::<Vec<_>>(),
         "priorities": filters.priorities.iter().map(|priority| priority.word()).collect::<Vec<_>>(),
         "labels": filters.labels,
         "module": module,
         "label": label,
-    })
-    .to_string()
+    });
+    if !filters.device_types.is_empty() {
+        stored["device_types"] = json!(filters.device_types);
+    }
+    stored.to_string()
 }
 
 /// Unknown words and malformed JSON are ignored (defaults); never panics.
@@ -157,10 +194,16 @@ pub fn from_stored(text: Option<&str>) -> (Filters, Option<Scope>) {
         kinds: Kind::ALL.into_iter().filter(|kind| kinds.contains(&kind.word())).collect(),
         priorities: Priority::ALL.into_iter().filter(|priority| priorities.contains(&priority.word())).collect(),
         labels: Vec::new(),
+        device_types: Vec::new(),
     };
     for id in words("labels") {
         if !filters.labels.iter().any(|chosen| chosen == id) {
             filters.labels.push(id.to_string());
+        }
+    }
+    for label in words("device_types") {
+        if !filters.device_types.iter().any(|chosen| chosen == label) {
+            filters.device_types.push(label.to_string());
         }
     }
     let id = |name: &str| stored.get(name).and_then(Value::as_str).map(str::to_string);
@@ -216,6 +259,7 @@ mod tests {
             kinds: vec![Kind::Bug, Kind::Feature],
             priorities: vec![Priority::None, Priority::High],
             labels: vec!["b".to_string(), "gone".to_string(), "a".to_string()],
+            device_types: Vec::new(),
         }
     }
 
@@ -281,6 +325,25 @@ mod tests {
         for text in [None, Some(""), Some("{"), Some("[1]"), Some(unknown)] {
             assert_eq!(from_stored(text), nothing, "{text:?}");
         }
+    }
+
+    #[test]
+    fn should_filter_by_device_type_and_keep_it() {
+        let types = [DeviceType { prefix: "ACME-LT-".into(), label: "Laptop".into() }];
+        let laptop = task_with("t1", 1, json!({ "device": "ACME-LT-042" }));
+        let other = task_with("t2", 2, json!({ "device": "OTHER-1" }));
+        let mut filters = Filters::default();
+        assert!(filters.matches_device(&other, &types));
+
+        filters.toggle_device_type("Laptop");
+        filters.toggle_device_type("Server");
+
+        assert!(filters.matches_device(&laptop, &types));
+        assert!(!filters.matches_device(&other, &types));
+        assert_eq!(filters.chips(&[])[0].text, "Device type: Laptop, Server");
+        assert_eq!(from_stored(Some(&to_stored(&filters, None))).0, filters);
+        assert!(filters.retain_device_types(&types));
+        assert_eq!(filters.device_types, ["Laptop"]);
     }
 
     #[test]

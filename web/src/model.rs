@@ -20,6 +20,9 @@ pub struct Me {
     pub role: Role,
     #[serde(default)]
     pub level: crate::level::Level,
+    /// Sent only when the server has device types set.
+    #[serde(default)]
+    pub device_types: Vec<crate::devices::DeviceType>,
 }
 
 /// Someone on the team, as `/api/team` lists them.
@@ -360,8 +363,8 @@ pub struct Change {
 }
 
 /// Fields whose History entries `revert_change` can put back.
-const UNDOABLE: [&str; 9] =
-    ["title", "notes", "type", "priority", "due date", "module", "labels", "status", "assignee"];
+const UNDOABLE: [&str; 10] =
+    ["title", "notes", "type", "priority", "due date", "module", "labels", "status", "assignee", "device"];
 
 /// Which of `changes` (newest first, as `task_history` sends them) get an Undo button: the newest
 /// entry of each field that can be undone. An older one would only be refused, since its field has
@@ -448,6 +451,8 @@ pub struct TaskData {
     pub agent_session: String,
     #[serde(default)]
     pub assignee: String,
+    #[serde(default)]
+    pub device: String,
 }
 
 #[derive(Clone, Debug, PartialEq, Deserialize)]
@@ -932,6 +937,16 @@ pub(crate) mod tests {
         assert_eq!(change("notes", "old text", "new text", "Sam").describe(), "Notes edited");
         assert_eq!(change("checked", "", "Backup", "Sam").describe(), "Checked: Backup");
         assert_eq!(change("unchecked", "", "Backup", "Sam").describe(), "Unchecked: Backup");
+    }
+
+    #[test]
+    fn should_describe_device_entries_and_offer_undo_for_the_newest() {
+        let text = |old: &str, new: &str| change("device", old, new, "Sam").describe();
+        assert_eq!(text("", "ACME-LT-042"), "Device: ACME-LT-042");
+        assert_eq!(text("ACME-LT-042", "ACME-PC-007"), "Device: ACME-LT-042 → ACME-PC-007");
+        assert_eq!(text("ACME-LT-042", ""), "Device: ACME-LT-042 → none");
+        let history = [2, 1].map(|seq| Change { seq, ..change("device", "", "ACME-LT-042", "Sam") });
+        assert_eq!(undoable(&history), [true, false]);
     }
 
     #[test]

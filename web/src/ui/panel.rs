@@ -8,6 +8,7 @@ use wasm_bindgen::JsCast;
 use super::{State, today};
 use crate::api;
 use crate::cues::{DueState, due_state};
+use crate::devices::{self, DeviceTasks};
 use crate::level::Feature;
 use crate::links::{self, Link, Relation};
 use crate::markdown;
@@ -38,6 +39,33 @@ pub fn TaskPanel() -> impl IntoView {
         shown_id.track();
         notes.editing.set(false);
     });
+    // The Device field's state lives here for the same reason as the notes draft.
+    let device = DeviceEditor {
+        saved: Memo::new(move |_| {
+            task.with(|task| task.as_ref().map(|task| task.data.device.clone()).unwrap_or_default())
+        }),
+        typed: RwSignal::new(String::new()),
+        editing: RwSignal::new(false),
+        refusal: RwSignal::new(None),
+        sent: RwSignal::new(None),
+        listed: RwSignal::new(false),
+    };
+    // Follows the saved name only, so a change to another field leaves what is being typed.
+    Effect::new(move |_| {
+        let name = device.saved.get();
+        shown_id.track();
+        if name.is_empty() {
+            device.listed.set(false);
+        }
+        device.typed.set(name);
+        device.editing.set(false);
+        device.refusal.set(None);
+        device.sent.set(None);
+    });
+    Effect::new(move |_| {
+        shown_id.track();
+        device.listed.set(false);
+    });
     // Renaming needs the Title, which is on Details.
     Effect::new(move |_| {
         state.rename_asked.track();
@@ -67,7 +95,7 @@ pub fn TaskPanel() -> impl IntoView {
             }}
             {move || match (shown_id.with(Option::is_some), if state.shows(Feature::History) { tab.get() } else { Tab::Details }) {
                 (false, _) => ().into_any(),
-                (true, Tab::Details) => view! { <Details task=task notes=notes /> }.into_any(),
+                (true, Tab::Details) => view! { <Details task=task notes=notes device=device /> }.into_any(),
                 (true, Tab::History) => view! { <History task=task /> }.into_any(),
             }}
         </aside>
@@ -89,8 +117,254 @@ struct NotesEditor {
     draft: RwSignal<String>,
 }
 
+/// The open item's Device field and list: the saved name, what is typed over it, and why it was
+/// refused.
+#[derive(Clone, Copy)]
+struct DeviceEditor {
+    saved: Memo<String>,
+    typed: RwSignal<String>,
+    /// Whether the text field replaces the saved name. Without a device the field shows anyway.
+    editing: RwSignal<bool>,
+    refusal: RwSignal<Option<&'static str>>,
+    /// The name last sent, so Enter and then leaving the field save once.
+    sent: RwSignal<Option<String>>,
+    /// Whether the device's list of items is open.
+    listed: RwSignal<bool>,
+}
+
+/// Where focus goes once the Device row has been drawn again.
+#[derive(Clone, Copy)]
+enum DeviceFocus {
+    Field,
+    Name,
+}
+
+/// The Device row of the field list. Everyone who can open the panel may change it, in every view.
 #[component]
-fn Details(task: Memo<Option<Task>>, notes: NotesEditor) -> impl IntoView {
+fn Device(task: Memo<Option<Task>>, editor: DeviceEditor) -> impl IntoView {
+    let state = expect_context::<State>();
+    let DeviceEditor { saved, typed, editing, refusal, sent, listed } = editor;
+    // The item this row was drawn for: a late blur must not save onto another one.
+    let item = StoredValue::new(task.with_untracked(|task| task.as_ref().map(|task| task.data.id.clone())));
+    let field = NodeRef::<leptos::html::Input>::new();
+    let name_button = NodeRef::<leptos::html::Button>::new();
+    let focus = RwSignal::new(None::<DeviceFocus>);
+    let field_shown = move || saved.with(String::is_empty) || editing.get();
+    Effect::new(move |_| {
+        let Some(wanted) = focus.get() else { return };
+        let ready = match wanted {
+            DeviceFocus::Field => field_shown(),
+            DeviceFocus::Name => !field_shown(),
+        };
+        if !ready {
+            return;
+        }
+        focus.set(None);
+        // After this frame's drawing, so what gets focus is no longer hidden.
+        request_animation_frame(move || match wanted {
+            DeviceFocus::Field => {
+                if let Some(input) = field.get_untracked() {
+                    let _ = input.focus();
+                }
+            }
+            DeviceFocus::Name => {
+                if let Some(button) = name_button.get_untracked() {
+                    let _ = button.focus();
+                }
+            }
+        });
+    });
+
+    let names = RwSignal::new(Vec::<String>::new());
+    Effect::new(move |_| {
+        state.revision.track();
+        spawn_local(async move {
+            // Suggestions only: without them the field still works.
+            if let Ok(loaded) = api::call::<Vec<String>>("device_names", json!({})).await {
+                names.set(loaded);
+            }
+        });
+    });
+
+    let commit = move || {
+        let Some(Some(id)) = item.try_get_value() else { return };
+        if task.with_untracked(|task| task.as_ref().is_none_or(|task| task.data.id != id)) {
+            return;
+        }
+        match devices::checked(&typed.get_untracked()) {
+            Err(message) => refusal.set(Some(message)),
+            Ok(name) if name == saved.get_untracked() => {
+                typed.set(name);
+                refusal.set(None);
+                editing.set(false);
+            }
+            Ok(name) => {
+                refusal.set(None);
+                if sent.with_untracked(|sent| sent.as_ref() != Some(&name)) {
+                    sent.set(Some(name.clone()));
+                    state.change("set_task_device", json!({ "id": id, "device": name }), |_| {});
+                }
+            }
+        }
+    };
+
+    view! {
+        <dt>"Device"</dt>
+        <dd class="device">
+            <div class="device-edit" hidden=move || !field_shown()>
+                <input
+                    type="text"
+                    aria-label="Device"
+                    list="device-names"
+                    autocomplete="off"
+                    spellcheck="false"
+                    node_ref=field
+                    aria-invalid=move || refusal.get().map(|_| "true")
+                    aria-describedby=move || refusal.get().map(|_| "device-refusal")
+                    prop:value=move || typed.get()
+                    on:input=move |event| {
+                        typed.set(event_target_value(&event));
+                        refusal.set(None);
+                        sent.set(None);
+                    }
+                    on:blur=move |_| commit()
+                    on:keydown=move |event: web_sys::KeyboardEvent| {
+                        match event.key().as_str() {
+                            "Enter" => {
+                                event.prevent_default();
+                                commit();
+                                let name = devices::checked(&typed.get_untracked());
+                                if name.is_ok_and(|name| !name.is_empty()) {
+                                    focus.set(Some(DeviceFocus::Name));
+                                }
+                            }
+                            // Puts the saved name back and leaves, saving and closing nothing.
+                            "Escape" => {
+                                event.prevent_default();
+                                event.stop_propagation();
+                                let input = event_target::<web_sys::HtmlInputElement>(&event);
+                                let name = saved.get_untracked();
+                                input.set_value(&name);
+                                typed.set(name);
+                                refusal.set(None);
+                                editing.set(false);
+                                if saved.with_untracked(String::is_empty) {
+                                    input.blur().ok();
+                                } else {
+                                    focus.set(Some(DeviceFocus::Name));
+                                }
+                            }
+                            _ => {}
+                        }
+                    }
+                />
+                <datalist id="device-names">
+                    {move || names.get().into_iter().map(|name| view! { <option value=name></option> }).collect_view()}
+                </datalist>
+                {move || refusal.get().map(|message| view! {
+                    <p id="device-refusal" class="device-refusal" role="alert">{message}</p>
+                })}
+            </div>
+            <div class="device-shown" hidden=field_shown>
+                <button
+                    type="button"
+                    class="device-name"
+                    node_ref=name_button
+                    aria-expanded=move || listed.get().to_string()
+                    aria-controls="device-items"
+                    on:click=move |_| listed.update(|listed| *listed = !*listed)
+                >{move || saved.get()}</button>
+                {move || {
+                    let types = state.device_types();
+                    saved.with(|name| devices::type_of(&types, name).map(str::to_string))
+                        .map(|label| view! { <span class="chip device-type">{label}</span> })
+                }}
+                <button type="button" class="button subtle" on:click=move |_| {
+                    typed.set(saved.get_untracked());
+                    refusal.set(None);
+                    editing.set(true);
+                    focus.set(Some(DeviceFocus::Field));
+                }>"Edit"</button>
+            </div>
+        </dd>
+    }
+}
+
+/// The other items for the open item's device, open and closed, while the list is open.
+#[component]
+fn DeviceItems(task: Memo<Option<Task>>, editor: DeviceEditor) -> impl IntoView {
+    let state = expect_context::<State>();
+    let DeviceEditor { saved, listed, .. } = editor;
+    let shown_id = Memo::new(move |_| task.with(|task| task.as_ref().map(|task| task.data.id.clone())));
+    // What was loaded, with the item it was loaded for.
+    let found = RwSignal::new(None::<(String, DeviceTasks)>);
+    Effect::new(move |_| {
+        state.revision.track();
+        let device = saved.get();
+        let Some(id) = shown_id.get() else { return };
+        if !listed.get() || device.is_empty() {
+            return;
+        }
+        spawn_local(async move {
+            let arguments = json!({ "device": device, "except": id });
+            match api::call::<DeviceTasks>("device_tasks", arguments).await {
+                Ok(loaded) => {
+                    // An answer for an item or device no longer shown is dropped.
+                    let current = task.try_with_untracked(|task| {
+                        task.as_ref().is_some_and(|task| task.data.id == id && task.data.device == loaded.device)
+                    });
+                    if current == Some(true) {
+                        found.set(Some((id, loaded)));
+                    }
+                }
+                Err(error) => state.report(error),
+            }
+        });
+    });
+
+    view! {
+        <section id="device-items" class="device-items" hidden=move || !listed.get() || saved.with(String::is_empty)>
+            <h3>{move || format!("Other items for {}", saved.get())}</h3>
+            {move || {
+                let device = saved.get();
+                let id = shown_id.get();
+                let loaded = found
+                    .get()
+                    .filter(|(item, loaded)| Some(item) == id.as_ref() && loaded.device == device);
+                let Some((_, loaded)) = loaded else {
+                    return view! { <p class="muted">"Loading…"</p> }.into_any();
+                };
+                if loaded.tasks.is_empty() {
+                    return view! { <p class="muted">"No other items for this device."</p> }.into_any();
+                }
+                view! {
+                    <p class="muted">{devices::counts_text(loaded.open, loaded.done)}</p>
+                    <ul>
+                        {loaded.tasks.into_iter().map(|other| {
+                            let shown = other.display_id(&state.project_key(&other.data.project_id));
+                            let title = other.data.title.clone();
+                            let status = other.data.status.title();
+                            let at = other.data.created_at;
+                            let created = time::local_date(at, super::timezone_offset(at));
+                            view! {
+                                <li>
+                                    <button type="button" class="device-item" on:click=move |_| state.show_task(&other)>
+                                        <span class="task-id">{shown}</span>
+                                        <span class="device-item-title">{title}</span>
+                                        <span class="device-item-meta muted">{format!("{status} · {created}")}</span>
+                                    </button>
+                                </li>
+                            }
+                        }).collect_view()}
+                    </ul>
+                }.into_any()
+            }}
+        </section>
+    }
+}
+
+#[component]
+fn Details(task: Memo<Option<Task>>, notes: NotesEditor, device: DeviceEditor) -> impl IntoView {
     let state = expect_context::<State>();
     let current = move || task.get().expect("Details shows only while a task is selected.");
     let NotesEditor { editing: editing_notes, draft } = notes;
@@ -214,6 +488,7 @@ fn Details(task: Memo<Option<Task>>, notes: NotesEditor) -> impl IntoView {
                         }
                     }}
                 </dd>
+                <Device task=task editor=device />
                 <Show when=move || state.shows(Feature::Details)>
                 <dt>"Module"</dt>
                 <dd>
@@ -236,6 +511,7 @@ fn Details(task: Memo<Option<Task>>, notes: NotesEditor) -> impl IntoView {
                 </dd>
                 </Show>
             </dl>
+            <DeviceItems task=task editor=device />
             <Show when=move || state.shows(Feature::Details)>
             <div class="labels">
                 {move || {

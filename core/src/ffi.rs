@@ -136,6 +136,9 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
             to_json(store.set_checklist_item(a.get("id")?, a.get("line")?, a.get("expected")?, a.get("checked")?))
         }
         "set_task_assignee" => to_json(store.set_task_assignee(a.get("id")?, a.get("assignee")?)),
+        "set_task_device" => to_json(store.set_task_device(a.get("id")?, a.get("device")?)),
+        "device_tasks" => to_json(store.device_tasks(a.get("device")?, a.optional("except")?)),
+        "device_names" => to_json(store.device_names()),
 
         "search" => to_json(store.search(a.get("query")?, a.get("limit")?)),
         "search_tasks" => to_json(store.search_tasks(a.get("query")?, a.get("limit")?)),
@@ -428,6 +431,26 @@ mod tests {
         let listed = ok(call(&store, "reminders", &json!({})));
         assert_eq!(listed[0]["notes"], json!([]));
         assert_eq!(call(&store, "delete_reminder_note", &json!({ "id": "nope" }))["error"]["kind"], "not_found");
+    }
+
+    #[test]
+    fn sets_and_lists_devices() {
+        let store = store();
+        let project = ok(call(&store, "create_project", &json!({ "name": "Help Desk" })));
+        let lanes = ok(call(&store, "lanes", &json!({ "project_id": project["id"] })));
+        let task =
+            ok(call(&store, "create_task", &json!({ "lane_id": lanes[1]["id"], "title": "Ship", "at_top": false })));
+
+        let saved = ok(call(&store, "set_task_device", &json!({ "id": task["id"], "device": "acme-lt-042" })));
+
+        assert_eq!(saved["device"], "ACME-LT-042");
+        assert_eq!(ok(call(&store, "device_names", &json!({}))), json!(["ACME-LT-042"]));
+        let listed = ok(call(&store, "device_tasks", &json!({ "device": "ACME-LT-042" })));
+        assert_eq!((listed["open"].clone(), listed["done"].clone()), (json!(1), json!(0)));
+        let others = ok(call(&store, "device_tasks", &json!({ "device": "ACME-LT-042", "except": task["id"] })));
+        assert_eq!(others["tasks"], json!([]));
+        let refused = call(&store, "device_tasks", &json!({ "device": " " }));
+        assert_eq!(refused["error"]["kind"], "invalid_input");
     }
 
     #[test]

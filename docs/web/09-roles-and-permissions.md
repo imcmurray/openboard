@@ -13,7 +13,7 @@ Besides their role, each member has a **view**, which an admin sets in the **Vie
 
 | View | What it shows |
 | --- | --- |
-| **Basics** (new members start here) | **Home**, **My work**, **Team**, and each project's board. Cards show the ID, title, priority, assignee and due date. The item panel has the title, notes (tick checklists), assignee, lane, priority and due date. **New Work Item** asks for title, notes, project and assignee, with **More options** for lane, priority and due date. Ctrl K finds work items. |
+| **Basics** (new members start here) | **Home**, **My work**, **Team**, and each project's board. Cards show the ID, title, priority, assignee and due date. The item panel has the title, notes (tick checklists), assignee, lane, priority, due date and device. **New Work Item** asks for title, notes, project and assignee, with **More options** for lane, priority and due date. Ctrl K finds work items. |
 | **Everyday** | Adds the **Overview**, **Modules** and **Labels** tabs, the sidebar's **Pinned**, **Modules** and **Labels**, labels, modules and type on cards and in forms, **Filters**, **Mine**, the **Board**/**List** switch, the **History** tab (with **Undo**), **Create Linked Item**, adding and removing **Links**, and **Archived Items**. Everyone sees an item's links and the **Blocked** chip. |
 
 Admins always see Everyday.
@@ -71,6 +71,7 @@ Members can set, clear, dismiss and snooze reminders, and add notes to them. Any
 | Set labels on an item | Yes | Yes |
 | Assign to yourself, to anyone on the team, or to nobody (panel, card menu, palette, Team page drag) | Yes | Yes |
 | **Copy ID** | Yes | Yes |
+| Set or clear an item's [device](05-work-items.md#device); list a device's other items | Yes | Yes |
 | **Archive** a work item | Yes | Yes |
 | **Restore** an archived work item | Yes | Yes |
 | **Delete…** a work item for good (card menu, palette, Archived Items page) | No | Yes |
@@ -83,6 +84,8 @@ Members can set, clear, dismiss and snooze reminders, and add notes to them. Any
 | Delete someone else's reminder note; see the Organization **Reminders** tab | No | Yes |
 | Fire due reminders (`fire_reminders`; the server does this itself every 15 minutes) | No | Yes, through the server only |
 | **Move to Project** a work item (card menu, palette) | No | Yes |
+
+A device's list of items, its counts and the suggested device names cover the same items for everyone: those that aren't archived, in projects that aren't archived.
 
 ### Project setup
 
