@@ -7,9 +7,10 @@ use crate::db;
 use crate::error::CoreError;
 use crate::model::{
     AgentSession, Cycle, DEFAULT_PROJECT_ICON, ItemLink, Lane, LinkKind, MAX_REMINDER_NOTE, MAX_REMINDER_NOTE_BODY,
-    MAX_REPEAT_MONTHS, Module, PROJECT_COLORS, Pin, Project, ProjectPerson, ProjectRole, ReminderNote, TaskChange,
-    TaskItem, TaskLabel, TaskReminder, TaskStatus, normalize_agent, normalize_assignee, normalized_key,
-    normalized_theme_colors, required_text, suggested_key, validate_cycle_dates, validate_date,
+    MAX_REPEAT_MONTHS, MAX_TASK_DEVICES, Module, PROJECT_COLORS, Pin, Project, ProjectPerson, ProjectRole,
+    ReminderNote, TaskChange, TaskItem, TaskLabel, TaskReminder, TaskStatus, normalize_agent, normalize_assignee,
+    normalize_device, normalized_key, normalized_theme_colors, required_text, suggested_key, validate_cycle_dates,
+    validate_date,
 };
 
 const FORMAT: &str = "openboard";
@@ -17,11 +18,12 @@ const FORMAT: &str = "openboard";
 /// version 4 task types, cycles, and modules, version 5 project themes, version 6 sidebar pins, version 7 task history, version 8 archived tasks,
 /// version 9 the agent that holds a task, version 10 commit metadata, version 11 history actor,
 /// version 12 task assignees, version 13 the people on each project (lead and members), version 14
-/// links between work items, version 15 reminders, version 16 reminder notes.
+/// links between work items, version 15 reminders, version 16 reminder notes, version 17 the device
+/// a task is about, version 18 the list of a task's devices.
 /// Older files still import:
 /// tasks land in lanes by status and get keys and numbers on the way in, and projects get the
 /// default theme.
-const VERSION: u32 = 16;
+const VERSION: u32 = 18;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -350,6 +352,7 @@ fn place_task(connection: &Connection, task: &TaskItem, number: i64, version: u3
         TaskItem { lane_id: lane.id, number, cycle_id, module_id, ..task.clone() }.with_status(lane.status);
     let existing = db::task(connection, &placed.id).ok();
     let live_claim = existing.as_ref().is_some_and(|saved| saved.agent_session.holds());
+    let devices = imported_devices(task, existing.as_ref(), version);
     // An older export cannot express an intentional unlink.
     if version < 10
         && let Some(saved) = existing
@@ -372,6 +375,9 @@ fn place_task(connection: &Connection, task: &TaskItem, number: i64, version: u3
         let assignee = normalize_assignee(&placed.assignee).unwrap_or_default();
         db::set_task_assignee(connection, &placed.id, &assignee)?;
     }
+    if let Some(devices) = devices {
+        db::set_task_devices(connection, &placed.id, &devices)?;
+    }
     let label_ids: Vec<String> = task
         .label_ids
         .iter()
@@ -379,6 +385,28 @@ fn place_task(connection: &Connection, task: &TaskItem, number: i64, version: u3
         .cloned()
         .collect();
     db::set_task_labels(connection, &task.id, &label_ids)
+}
+
+/// The devices a task from a file ends up with, or None to leave the store's alone. From version 18
+/// the file's list is the list, an empty one included; a lone `device` stands in for a missing one.
+/// A version 17 file can't say a task has several, so its one device is added and none is removed.
+/// Older files say nothing about devices. Names the store wouldn't accept are dropped.
+fn imported_devices(task: &TaskItem, existing: Option<&TaskItem>, version: u32) -> Option<Vec<String>> {
+    if version < 17 {
+        return None;
+    }
+    let single = std::slice::from_ref(&task.device);
+    let (mut list, names) = if version == 17 {
+        (existing.map(|saved| saved.devices.clone()).unwrap_or_default(), single)
+    } else {
+        (Vec::new(), if task.devices.is_empty() { single } else { task.devices.as_slice() })
+    };
+    for name in names.iter().filter_map(|name| normalize_device(name).ok()) {
+        if list.len() < MAX_TASK_DEVICES && !name.is_empty() && !list.contains(&name) {
+            list.push(name);
+        }
+    }
+    Some(list)
 }
 
 /// The agent fields a task from a file may bring: a valid name, and a session that holds nothing.
@@ -564,7 +592,7 @@ mod tests {
         set(&elsewhere);
         source.fire_reminders("2020-03-01".into(), false).unwrap();
         let exported = source.export_json().unwrap();
-        assert!(exported.contains(&format!("\"version\": {VERSION}")) && VERSION == 16);
+        assert!(exported.contains(&format!("\"version\": {VERSION}")) && VERSION == 18);
 
         let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
         target.import_json(exported.clone(), ImportMode::Replace).unwrap();
@@ -595,7 +623,7 @@ mod tests {
         source.add_reminder_note(homepage.id.clone(), "First".into()).unwrap();
         source.add_reminder_note(homepage.id, "Second".into()).unwrap();
         let exported = source.export_json().unwrap();
-        assert!(exported.contains("\"version\": 16"));
+        assert!(exported.contains("\"version\": 18"));
 
         let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
         target.import_json(exported.clone(), ImportMode::Replace).unwrap();
@@ -604,7 +632,7 @@ mod tests {
         assert_eq!(target.reminders().unwrap()[0].notes.len(), 2);
         assert_eq!(target.reminders().unwrap(), source.reminders().unwrap());
 
-        let older = exported.replace("\"version\": 16", "\"version\": 15");
+        let older = exported.replace("\"version\": 18", "\"version\": 15");
         target.import_json(older, ImportMode::Merge).unwrap();
         assert_eq!(target.reminders().unwrap()[0].notes.len(), 2);
 
@@ -862,5 +890,21 @@ mod tests {
         store.import_json(file.to_string(), ImportMode::Replace).unwrap();
 
         assert_eq!(store.tasks(task.project_id).unwrap()[0].assignee, "");
+    }
+
+    #[test]
+    fn a_new_task_from_an_older_file_gets_no_device() {
+        let source = ProjectStore::open(IN_MEMORY.into()).unwrap();
+        let project = source.create_project("Help Desk".into()).unwrap();
+        let lane = source.lanes(project.id).unwrap().remove(1);
+        let task = source.create_task(lane.id, "Reset printer".into(), false).unwrap();
+        source.set_task_device(task.id, "ACME-PC-007".into()).unwrap();
+        let mut file: serde_json::Value = serde_json::from_str(&source.export_json().unwrap()).unwrap();
+        file["version"] = serde_json::json!(16);
+        let target = ProjectStore::open(IN_MEMORY.into()).unwrap();
+
+        target.import_json(file.to_string(), ImportMode::Merge).unwrap();
+
+        assert_eq!(target.tasks(task.project_id).unwrap()[0].device, "");
     }
 }

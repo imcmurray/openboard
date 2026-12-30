@@ -48,8 +48,8 @@ Opening a work item switches to that item's project, keeping your current tab (B
 The server searches every project that isn't archived:
 
 - Matching ignores upper and lower case. A word matches if it appears anywhere in a field, so `drag` finds "Dragging".
-- **Every word you type must match.** A word can match the item's ID, title, label names, module name, or notes. A word can also match the project's name or key, but at least one word has to match the item itself. For example, `ob drag` finds items in project OB that mention "drag".
-- Results are ranked: an exact ID (`ob-12`) first, then an ID prefix that includes the dash (`ob-1`), then words at the start of the title, words inside the title, labels, the module, and finally notes. Items that aren't Done rank a little higher than Done ones. Ties go to the newest item.
+- **Every word you type must match.** A word can match the item's ID, title, any of its device names, label names, module name, or notes. A word can also match the project's name or key, but at least one word has to match the item itself. For example, `ob drag` finds items in project OB that mention "drag".
+- Results are ranked: an exact ID (`ob-12`) first, then an ID prefix that includes the dash (`ob-1`), then an exact device name (`acme-lt-042`), words at the start of the title, the start of a device name (`acme-lt`), words inside the title, labels and other parts of a device name, the module, and finally notes. Items that aren't Done rank a little higher than Done ones. Ties go to the newest item.
 - **Archived items aren't searched.** Neither are items in archived projects. Use the project's [Archived Items page](06-project-pages.md#archived-items-page) to find an archived item.
 
 The search runs again on every keystroke. Only the answer to the latest text is shown.

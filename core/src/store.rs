@@ -7,12 +7,12 @@ use crate::checklist;
 use crate::db;
 use crate::error::CoreError;
 use crate::model::{
-    AgentSession, Cycle, FiredReminder, ItemLink, Lane, LinkKind, MAX_REMINDER_NOTE, MAX_REMINDER_NOTE_BODY,
-    MAX_REPEAT_MONTHS, Module, NewProject, PROJECT_COLORS, Pin, PinKind, Priority, Project, ProjectPerson, ProjectRole,
-    REMINDER_ACTOR, ReminderAction, ReminderNote, TaskArrival, TaskAssignment, TaskChange, TaskItem, TaskKind,
-    TaskLabel, TaskReminder, TaskStatus, add_months, normalize_agent, normalize_assignee, normalize_claim_key,
-    normalized_key, normalized_theme_colors, reminder_summary, required_text, suggested_key, validate_cycle_dates,
-    validate_date,
+    AgentSession, Cycle, DeviceTasks, FiredReminder, ItemLink, Lane, LinkKind, MAX_REMINDER_NOTE,
+    MAX_REMINDER_NOTE_BODY, MAX_REPEAT_MONTHS, MAX_TASK_DEVICES, Module, NewProject, PROJECT_COLORS, Pin, PinKind,
+    Priority, Project, ProjectPerson, ProjectRole, REMINDER_ACTOR, ReminderAction, ReminderNote, TaskArrival,
+    TaskAssignment, TaskChange, TaskItem, TaskKind, TaskLabel, TaskReminder, TaskStatus, add_months, normalize_agent,
+    normalize_assignee, normalize_claim_key, normalize_device, normalized_key, normalized_theme_colors,
+    reminder_summary, required_text, suggested_key, validate_cycle_dates, validate_date,
 };
 use crate::search::{SearchIndex, SearchResults};
 use crate::transfer::{self, ImportMode, ImportSummary};
@@ -1119,6 +1119,130 @@ impl ProjectStore {
         Ok(saved)
     }
 
+    /// Adds computers to the task, after the ones it has, each recorded in its history. Names are
+    /// stored as `normalize_device` gives them; empty ones and ones already there are skipped. All or
+    /// nothing: one bad name, or more than `MAX_TASK_DEVICES` in the end, refuses the whole call.
+    pub fn add_task_devices(&self, id: String, devices: Vec<String>) -> Result<TaskItem, CoreError> {
+        let names = devices.iter().map(|device| named_device(device)).collect::<Result<Vec<_>, _>>()?;
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let task = db::task(&transaction, &id)?;
+        let mut list = task.devices.clone();
+        for name in names {
+            if !name.is_empty() && !list.contains(&name) {
+                list.push(name);
+            }
+        }
+        let added = &list[task.devices.len()..];
+        if !added.is_empty() {
+            if list.len() > MAX_TASK_DEVICES {
+                return Err(too_many_devices());
+            }
+            db::set_task_devices(&transaction, &id, &list)?;
+            let actor = self.current_actor();
+            for name in added {
+                record(&transaction, &id, "device", "", name, &actor)?;
+            }
+        }
+        let saved = db::task(&transaction, &id)?;
+        transaction.commit()?;
+        Ok(saved)
+    }
+
+    /// Takes one computer off the task and records it. A name the task doesn't have changes nothing.
+    pub fn remove_task_device(&self, id: String, device: String) -> Result<TaskItem, CoreError> {
+        let device = named_device(&device)?;
+        if device.is_empty() {
+            return Err(CoreError::invalid("Name a device."));
+        }
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let task = db::task(&transaction, &id)?;
+        if task.devices.contains(&device) {
+            let list: Vec<String> = task.devices.into_iter().filter(|name| *name != device).collect();
+            db::set_task_devices(&transaction, &id, &list)?;
+            record(&transaction, &id, "device", &device, "", &self.current_actor())?;
+        }
+        let saved = db::task(&transaction, &id)?;
+        transaction.commit()?;
+        Ok(saved)
+    }
+
+    /// For clients that know only one device: sets the task's first one, leaving the others, and
+    /// records the change. An empty name removes the first; a name further down the list does too,
+    /// which leaves that one.
+    pub fn set_task_device(&self, id: String, device: String) -> Result<TaskItem, CoreError> {
+        let device = normalize_device(&device)?;
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let task = db::task(&transaction, &id)?;
+        if task.device != device {
+            let mut list = task.devices;
+            let listed = list.contains(&device);
+            if device.is_empty() || listed {
+                list.remove(0);
+            } else if let Some(first) = list.first_mut() {
+                first.clone_from(&device);
+            } else {
+                list.push(device.clone());
+            }
+            db::set_task_devices(&transaction, &id, &list)?;
+            let new = if listed { "" } else { device.as_str() };
+            record(&transaction, &id, "device", &task.device, new, &self.current_actor())?;
+        }
+        let saved = db::task(&transaction, &id)?;
+        transaction.commit()?;
+        Ok(saved)
+    }
+
+    /// Undo of a `device` History entry: takes off the name it added and puts back the one it
+    /// removed, whatever else is on the task.
+    fn revert_device(&self, id: String, old: &str, new: &str) -> Result<TaskItem, CoreError> {
+        let old = normalize_device(old)?;
+        let mut connection = self.connection();
+        let transaction = connection.transaction()?;
+        let task = db::task(&transaction, &id)?;
+        let mut list = task.devices;
+        let added = list.iter().position(|name| name == new);
+        if !new.is_empty() && added.is_none() {
+            return Err(CoreError::invalid(format!("It changed again since; “{new}” is no longer on the item.")));
+        }
+        if list.contains(&old) {
+            return Err(CoreError::invalid(format!("It changed again since; “{old}” is on the item again.")));
+        }
+        match added {
+            Some(at) if old.is_empty() => {
+                list.remove(at);
+            }
+            Some(at) => list[at].clone_from(&old),
+            None if old.is_empty() => {}
+            None if list.len() >= MAX_TASK_DEVICES => return Err(too_many_devices()),
+            None => list.push(old.clone()),
+        }
+        db::set_task_devices(&transaction, &id, &list)?;
+        record(&transaction, &id, "device", new, &old, &self.current_actor())?;
+        let saved = db::task(&transaction, &id)?;
+        transaction.commit()?;
+        Ok(saved)
+    }
+
+    /// The items for `device` on the boards (archived tasks and projects left out), open and Done,
+    /// newest first, with their counts. `except` is a task to leave out of both.
+    pub fn device_tasks(&self, device: String, except: Option<String>) -> Result<DeviceTasks, CoreError> {
+        let device = normalize_device(&device)?;
+        if device.is_empty() {
+            return Err(CoreError::invalid("Name a device."));
+        }
+        let tasks = db::device_tasks(&self.connection(), &device, except.as_deref())?;
+        let done = tasks.iter().filter(|task| task.status == TaskStatus::Done).count();
+        Ok(DeviceTasks { device, open: (tasks.len() - done) as u32, done: done as u32, tasks })
+    }
+
+    /// Every device named by an item on the boards, sorted, for suggestions.
+    pub fn device_names(&self) -> Result<Vec<String>, CoreError> {
+        db::device_names(&self.connection())
+    }
+
     /// Ticks (`checked`) or unticks the checklist box on line `line` (from 0) of the task's notes, and
     /// records it in History as "checked" or "unchecked" with the item's text. `expected` is the line
     /// as the person saw it: when the notes changed under them the tick is refused, so it can't land
@@ -1321,7 +1445,7 @@ impl ProjectStore {
     }
 
     /// Puts back what one History entry changed (Undo): the title, notes, type, priority, due date,
-    /// module, labels, lane (`status`) or assignee goes back to the entry's old value, recorded as a
+    /// module, labels, lane (`status`), assignee or device goes back to the entry's old value, recorded as a
     /// new change by whoever undoes it. Refused when that field changed again since (it no longer
     /// reads as the entry left it), when what it named (a lane, module or label) is gone, and for
     /// entries that can't be undone (created, moved between projects, checklist ticks).
@@ -1417,6 +1541,7 @@ impl ProjectStore {
                 check(&task.assignee)?;
                 return self.set_task_assignee(task.id, old.to_string());
             }
+            "device" => return self.revert_device(task.id, old, new),
             _ => return Err(CoreError::invalid("This change can't be undone.")),
         }
         self.update_task_from(task, edited)
@@ -1489,6 +1614,15 @@ impl ProjectStore {
     fn connection(&self) -> MutexGuard<'_, Connection> {
         self.connection.lock().unwrap_or_else(|poisoned| poisoned.into_inner())
     }
+}
+
+/// `normalize_device`, naming the refused name in the message.
+fn named_device(device: &str) -> Result<String, CoreError> {
+    normalize_device(device).map_err(|error| CoreError::invalid(format!("“{}”: {error}", device.trim())))
+}
+
+fn too_many_devices() -> CoreError {
+    CoreError::invalid(format!("An item can have at most {MAX_TASK_DEVICES} devices."))
 }
 
 /// `WEB-12`, as History names an item.
@@ -1571,6 +1705,8 @@ fn insert_task_in_lane(
         agent_session: AgentSession::None,
         agent_claim: String::new(),
         assignee: String::new(),
+        device: String::new(),
+        devices: Vec::new(),
     }
     .with_status(lane.status);
     let task = fill(task);
@@ -1653,6 +1789,7 @@ fn fire_one(connection: &Connection, reminder: &TaskReminder, today: &str) -> Re
                 ..copy
             })?;
             db::set_task_labels(connection, &copy.id, &task.label_ids)?;
+            db::set_task_devices(connection, &copy.id, &task.devices)?;
             let (old_name, new_name) = (task_name(connection, task), task_name(connection, &copy));
             record(connection, &copy.id, "reminder fired", "", &format!("Created from {old_name}"), actor)?;
             record(connection, &task.id, "reminder fired", "", &format!("Created {new_name}"), actor)?;

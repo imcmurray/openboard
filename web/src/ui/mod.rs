@@ -31,6 +31,7 @@ use crate::address::{self, Address, OrgTab};
 use crate::api::{self, ApiError};
 use crate::appearance::{Appearance, SCHEME_KEY, SURFACE_KEY, Scheme, Surface, html_class};
 use crate::cues;
+use crate::devices::DeviceType;
 use crate::display::{DISPLAY_KEY, Display};
 use crate::filters::{self, Filters};
 use crate::level::{Feature, Level, View};
@@ -365,6 +366,11 @@ impl State {
 
     pub fn my_name(&self) -> String {
         self.me.with(|me| me.as_ref().map(|me| me.name.clone()).unwrap_or_default())
+    }
+
+    /// The device name prefixes and types the server is set up with (tracked).
+    pub fn device_types(&self) -> Vec<DeviceType> {
+        self.me.with(|me| me.as_ref().map(|me| me.device_types.clone()).unwrap_or_default())
     }
 
     /// Any task loaded, on the board or for My work and Team.
@@ -709,6 +715,18 @@ impl State {
         self.selected.set(Some(task.data.id.clone()));
     }
 
+    /// Opens `task` in the panel as an item link does: on a project page, the page and address follow
+    /// the item to its project, as from Ctrl K.
+    pub fn show_task(&self, task: &Task) {
+        let other = self.project_id.get_untracked().as_ref() != Some(&task.data.project_id);
+        if self.page.get_untracked() == Page::Project && other {
+            self.open_project(task.data.project_id.clone());
+            self.selected.set(Some(task.data.id.clone()));
+        } else {
+            self.select_task(task);
+        }
+    }
+
     /// Opens the work item a note names (`WEB-12`, upper-cased) in the panel: from the loaded items
     /// when it is there, else found by search. An id that names no open item says so.
     pub fn open_reference(&self, shown_id: String) {
@@ -719,25 +737,15 @@ impl State {
             .tasks
             .with_untracked(|tasks| tasks.iter().find(|task| named(task)).cloned())
             .or_else(|| self.all_tasks.with_untracked(|tasks| tasks.iter().find(|task| named(task)).cloned()));
-        // On a project page, the page and address follow the item to its project, as from Ctrl K.
-        let show = move |task: &Task| {
-            let other = state.project_id.get_untracked().as_ref() != Some(&task.data.project_id);
-            if state.page.get_untracked() == Page::Project && other {
-                state.open_project(task.data.project_id.clone());
-                state.selected.set(Some(task.data.id.clone()));
-            } else {
-                state.select_task(task);
-            }
-        };
         if let Some(task) = loaded {
-            show(&task);
+            state.show_task(&task);
             return;
         }
         let query = shown_id.clone();
         spawn_local(async move {
             match api::call::<Vec<Task>>("search_tasks", json!({ "query": query, "limit": 20 })).await {
                 Ok(found) => match found.iter().find(|task| named(task)) {
-                    Some(task) => show(task),
+                    Some(task) => state.show_task(task),
                     None => state.notify(format!("{shown_id} isn't open. It may be archived or moved.")),
                 },
                 Err(error) => state.report(error),
@@ -944,7 +952,12 @@ impl State {
             state.scope.set(None);
         }
         let mut filters = state.filters.get_untracked();
-        if filters.retain_labels(&labels) {
+        let mut dropped = filters.retain_labels(&labels);
+        // Only once `me` says which types there are.
+        if let Some(me) = state.me.get_untracked() {
+            dropped |= filters.retain_device_types(&me.device_types);
+        }
+        if dropped {
             state.filters.set(filters);
         }
         state.merge_activity(activity);

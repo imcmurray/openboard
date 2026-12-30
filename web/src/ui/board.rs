@@ -32,6 +32,7 @@ fn visible_columns(state: State) -> Vec<(Column, usize)> {
     let scope = state.scope.get().filter(|_| filtering);
     let filters = if filtering { state.filters.get() } else { Default::default() };
     let display = state.shown_display();
+    let types = state.device_types();
     let tasks: Vec<Task> = state.tasks.with(|tasks| {
         tasks
             .iter()
@@ -39,6 +40,7 @@ fn visible_columns(state: State) -> Vec<(Column, usize)> {
             .filter(|task| mine.as_ref().is_none_or(|name| &task.data.assignee == name))
             .filter(|task| in_scope(task, scope.as_ref()))
             .filter(|task| filters.matches(task))
+            .filter(|task| filters.matches_device(task, &types))
             .cloned()
             .collect()
     });

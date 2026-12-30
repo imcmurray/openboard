@@ -18,6 +18,7 @@ For the board, lanes, and cards, see [Board and List](04-board-and-list.md).
 | Module | One module of the item's project, or none | None |
 | Labels | Any number of the project's labels | None |
 | Assignee | One person on the team, or nobody | Nobody |
+| Devices | The host names of the computers the item is about: none, or up to 50. See [Device](#device). | None |
 
 An item belongs to one project for its whole life. Labels and modules must come from the item's own project.
 
@@ -95,6 +96,7 @@ Each field saves as soon as you change it. There is no Save button, except for n
 | **Priority** | **None**, **Low**, **Medium**, **High**, **Urgent**. |
 | **Type** | **Task**, **Bug**, **Feature**, **Improvement**. |
 | **Due** | Pick a date, or clear the field to remove the due date. Next to it, **Overdue** shows in red when the date has passed and **Due today** on the day, unless the item is Done. |
+| **Devices** | Type a computer's name, or paste many, in **Add device**, then press `Enter`, choose **Add**, or click elsewhere. **×** on a device removes it, and clicking its name lists its other items. See [Device](#device). |
 | **Module** | **None** or one of the project's modules. |
 | Labels | Every label of the project as a chip. Click a chip to add or remove that label; labels on the item are highlighted. If the project has none, it says "No labels in this project." |
 | **Notes** | See [Notes](#notes). |
@@ -203,6 +205,27 @@ If someone leaves the team, items assigned to them keep their name until you cha
 
 Members and admins can both assign items to anyone on the team.
 
+## Device
+
+An item can record which computers it is about, by their device names (host names), such as `ACME-LT-042`. The **Devices** row is in the task panel, after **Due**, in every view. An item has up to 50 devices, shown in the order they were added.
+
+**Add** devices in the **Add device** box:
+
+- Type a name and press `Enter`, choose **Add**, or click elsewhere.
+- To add many at once, paste a list. Commas, spaces, tabs and new lines all separate names, typed or pasted, so `ACME LT` is two names. A paste of two or more names is added at once.
+- A name uses only letters (A to Z), digits and hyphens, at most 63 characters. It is stored in upper case, so `acme-lt-042` and `ACME-LT-042` are the same device. A name the item already has is skipped.
+- The valid names are added. The others stay in the box to be corrected, with a message naming each one and why: "A device name can use only letters (A to Z), digits and hyphens.", "A device name is at most 63 characters." or "An item can have at most 50 devices."
+- `Escape` empties the box without saving.
+- As you type, the box suggests names already used by items on the boards.
+
+**Remove** a device with the **×** beside it.
+
+Click a device's name to list the other items for it, open and closed, newest first, with their counts ("3 open · 5 closed"; closed means Done). Each row shows the item's ID, title, status and created date, and opens the item. One list is open at a time. Archived items, and items of archived projects, are left out of the list, the counts and the suggestions, as they are from the board and search.
+
+An admin can set [device types](10-admin-guide.md#device-types): name prefixes that stand for a kind of computer. The type, such as **Laptop**, then shows beside each matching name, and you can [filter the board](04-board-and-list.md#filters-menu) by it. A name that matches no prefix is accepted and shows no type.
+
+Devices stay with the item when it moves to another lane or project, and through archive and restore. Each device added or removed is recorded in History.
+
 ## Move to another project
 
 The project an item belongs to says which area the work is in, and the assignee says who does it. When you create an item, pick its **Project** in the New Work Item form: the form then offers that project's lanes, modules and labels. If an item ended up in the wrong project, an admin can move it:
@@ -212,7 +235,7 @@ The project an item belongs to says which area the work is in, and the assignee 
 
 The item goes to the top of the first lane in the new project with the same status (Backlog if there is none), and gets that project's next number, so `OB-12` becomes, say, `WEB-31`. A message says "Moved to Website as WEB-31", and the task panel closes, since the item has left the board.
 
-It keeps its title, notes, type, priority, due date, assignee and history. It keeps a label or module only when the new project has one of the same name; the rest are dropped. A pin on it is removed. History adds **Project:** *old ID* → *new ID*. The old ID no longer finds it. Archived items can't be moved: restore them first.
+It keeps its title, notes, type, priority, due date, assignee, devices and history. It keeps a label or module only when the new project has one of the same name; the rest are dropped. A pin on it is removed. History adds **Project:** *old ID* → *new ID*. The old ID no longer finds it. Archived items can't be moved: restore them first.
 
 Moving is for an item that belongs in the other project for good. For a hand-off that comes back, see the next section.
 
@@ -269,7 +292,7 @@ When the date comes:
 
 - **Just remind me** only shows the reminder on Home.
 - **Bring this item back** restores an archived item, then moves a Done item to the top of the project's first To Do lane. An item that is already open stays where it is. Ticked checklist lines stay ticked.
-- **Create a new item** makes a copy at the top of the first To Do lane with the same title, type, priority, labels, module and assignee. Checklist lines are unticked, and the due date, cycle, commit, agent and pins aren't copied. The two items get a **Related to** link.
+- **Create a new item** makes a copy at the top of the first To Do lane with the same title, type, priority, labels, module, assignee and devices. Checklist lines are unticked, and the due date, cycle, commit, agent and pins aren't copied. The two items get a **Related to** link.
 - A repeating reminder is set again for the next date, counted in months from the last one (a 31st becomes the month's last day). With **Create a new item** the reminder moves to the new item, so the old one has none.
 - A project with no To Do lane can't bring an item back or copy it: the reminder still comes, with the error shown on Home.
 - A reminder for an item that was deleted only reminds.
@@ -326,6 +349,8 @@ Each entry shows what changed, then who made the change and when: "just now", "5
 
 The newest entry for each of these fields has an **Undo** button: title, notes, type, priority, due date, module, labels, lane (**Status**) and assignee. **Undo** puts that field back as it was before the change. The undo is a change of its own: History adds a new entry with your name, and you can undo that too.
 
+Devices are undone one by one. A **Device** entry has **Undo** unless a newer entry names the same device. Undo takes off the device the entry added and puts back the one it removed, whatever other devices the item has. It is refused when the added device is already gone or the removed one is already back, and when putting one back would make more than 50.
+
 Undo is refused, with a message, when:
 
 - the field changed again since that entry ("It changed again since; it's now “Printer jam”."), so it never overwrites a newer change;
@@ -350,6 +375,9 @@ Undo is refused, with a message, when:
 | **Labels:** *old list* → *new list* | Labels were added or removed. |
 | **Linked:** *link* / **Unlinked:** *link* | A [link](#links) was added or removed, such as "Linked: blocks OB-9". |
 | **Assignee:** *old* → *new* | The assignee changed. |
+| **Device:** *name* | A device was added. |
+| **Device:** *name* → none | A device was removed. |
+| **Device:** *old* → *new* | A device was replaced by another. |
 | **Project:** *old ID* → *new ID* | An admin moved the item to another project. |
 | **Archived** / **Restored** | The item was archived or restored. |
 | **Agent:** *old* → *new* | An agent claimed, released, or changed its session on the item. |

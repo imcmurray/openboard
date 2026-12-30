@@ -191,7 +191,7 @@ fn export_carries_notes_and_import_is_idempotent() {
     let (store, _) = with_notes();
     let exported = store.export_json().unwrap();
     let file: Value = serde_json::from_str(&exported).unwrap();
-    assert_eq!(file["version"], 16);
+    assert_eq!(file["version"], 18);
     assert_eq!(file["reminders"][0]["notes"].as_array().unwrap().len(), 2);
 
     let target = ProjectStore::open(":memory:".into()).unwrap();
@@ -282,8 +282,8 @@ fn a_store_from_before_notes_migrates_and_lists_reminders_without_notes() {
         // Roll the schema back to just before `add_reminder_notes`.
         let connection = rusqlite::Connection::open(&path).unwrap();
         let version: i64 = connection.query_row("PRAGMA user_version", [], |row| row.get(0)).unwrap();
-        connection.execute_batch("DROP TABLE task_reminder_note;").unwrap();
-        connection.pragma_update(None, "user_version", version - 1).unwrap();
+        connection.execute_batch("DROP TABLE task_device; DROP TABLE task_reminder_note;").unwrap();
+        connection.pragma_update(None, "user_version", version - 3).unwrap();
     }
     let store = ProjectStore::open(path_text).unwrap();
     let reminders = store.reminders().unwrap();

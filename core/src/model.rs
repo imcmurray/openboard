@@ -280,6 +280,46 @@ pub struct TaskItem {
     /// leaves it alone.
     #[serde(default)]
     pub assignee: String,
+    /// The first of `devices`, or empty. For clients that know only one device; never read on a save.
+    #[serde(default)]
+    pub device: String,
+    /// The computers the task is about, by host name, in the order added, upper case, no duplicates.
+    /// Only `ProjectStore::add_task_devices`, `remove_task_device`, `set_task_device`, and an import
+    /// change them.
+    #[serde(default)]
+    pub devices: Vec<String>,
+}
+
+/// The most devices one task can have.
+pub const MAX_TASK_DEVICES: usize = 50;
+
+/// The longest device name, in characters.
+pub const MAX_DEVICE_NAME: usize = 63;
+
+/// A device name in its stored form: trimmed and upper case, at most `MAX_DEVICE_NAME` letters A to
+/// Z, digits, and hyphens. Empty means none.
+pub fn normalize_device(value: &str) -> Result<String, CoreError> {
+    let name = value.trim();
+    if !name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-') {
+        return Err(CoreError::invalid("A device name can use only letters (A to Z), digits and hyphens."));
+    }
+    if name.len() > MAX_DEVICE_NAME {
+        return Err(CoreError::invalid(format!("A device name is at most {MAX_DEVICE_NAME} characters.")));
+    }
+    Ok(name.to_ascii_uppercase())
+}
+
+/// The items for one device that people can see on the boards.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DeviceTasks {
+    /// The device's name as stored.
+    pub device: String,
+    /// How many of the items are not Done.
+    pub open: u32,
+    /// How many of the items are Done.
+    pub done: u32,
+    /// Newest first.
+    pub tasks: Vec<TaskItem>,
 }
 
 /// When a task arrived in its project (created there, or moved in) and who did it.
@@ -304,7 +344,8 @@ pub struct TaskAssignment {
 pub struct TaskChange {
     pub task_id: String,
     pub at: i64,
-    /// `created`, `title`, `notes`, `status`, `type`, `priority`, `due date`, `module`, `labels`, `cycle`.
+    /// `created`, `title`, `notes`, `status`, `type`, `priority`, `due date`, `module`, `labels`, `cycle`,
+    /// `device`.
     pub field: String,
     #[serde(default)]
     pub old_value: String,
@@ -974,6 +1015,21 @@ mod tests {
             reminder_summary("2027-12-01", "Alex Kim", "", ReminderAction::Reopen, 0),
             "2027-12-01 for Alex Kim (bring the item back)"
         );
+    }
+
+    #[test]
+    fn normalizes_device_names() {
+        assert_eq!(normalize_device("  acme-lt-042 ").unwrap(), "ACME-LT-042");
+        assert_eq!(normalize_device("-acme-").unwrap(), "-ACME-");
+        assert_eq!(normalize_device("   ").unwrap(), "");
+        assert_eq!(normalize_device(&"a".repeat(63)).unwrap(), "A".repeat(63));
+        let characters = "A device name can use only letters (A to Z), digits and hyphens.";
+        for bad in ["ACME LT", "ACME_LT", "ACME.LT", "ÄCME", "ACME\u{7}LT", &"_".repeat(64)] {
+            let error = normalize_device(bad).unwrap_err();
+            assert_eq!(error.to_string(), CoreError::invalid(characters).to_string(), "{bad:?}");
+        }
+        let error = normalize_device(&"a".repeat(64)).unwrap_err();
+        assert_eq!(error.to_string(), CoreError::invalid("A device name is at most 63 characters.").to_string());
     }
 
     #[test]

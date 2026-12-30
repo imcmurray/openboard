@@ -37,6 +37,7 @@ struct IndexedTask {
     notes: String,
     labels: Vec<String>,
     module: Option<String>,
+    devices: Vec<String>,
 }
 
 impl SearchIndex {
@@ -110,6 +111,7 @@ impl IndexedProject {
                 notes: task.notes.to_lowercase(),
                 labels: task.label_ids.iter().filter_map(|id| labels.get(id).cloned()).collect(),
                 module: task.module_id.as_deref().and_then(|id| module_names.get(id).cloned()),
+                devices: task.devices.iter().map(|device| device.to_lowercase()).collect(),
                 task,
             })
             .collect();
@@ -134,13 +136,17 @@ impl IndexedTask {
                 100
             } else if self.id.starts_with(word) && word.contains('-') {
                 80
+            } else if self.devices.iter().any(|device| device == word) {
+                70
             } else if self.title.starts_with(word) {
                 40
+            } else if self.devices.iter().any(|device| device.starts_with(word)) {
+                35
             } else if self.title.split(|c: char| !c.is_alphanumeric()).any(|part| part.starts_with(word)) {
                 30
             } else if self.title.contains(word) {
                 20
-            } else if self.labels.iter().any(|label| label.contains(word)) {
+            } else if self.devices.iter().chain(&self.labels).any(|text| text.contains(word)) {
                 12
             } else if self.module.as_ref().is_some_and(|name| name.contains(word)) {
                 10

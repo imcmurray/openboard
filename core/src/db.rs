@@ -31,6 +31,8 @@ const MIGRATIONS: &[Migration] = &[
     add_item_links,
     add_task_reminders,
     add_reminder_notes,
+    add_task_device,
+    add_task_devices,
 ];
 
 pub(crate) const DEFAULT_LANES: [(&str, TaskStatus); 4] = [
@@ -48,7 +50,12 @@ const LANE_COLUMNS: &str = "id, project_id, name, status, sort_order";
 const TASK_COLUMNS: &str = "t.id, t.project_id, t.lane_id, t.title, t.notes, t.status, t.priority, t.due_date, \
      t.sort_order, t.created_at, t.completed_at, t.number, \
      (SELECT group_concat(tl.label_id, ',') FROM task_label tl WHERE tl.task_id = t.id), \
-     t.kind, t.cycle_id, t.module_id, t.archived_at, t.agent, t.agent_session, t.agent_claim, t.commit_id, t.commit_date, t.assignee";
+     t.kind, t.cycle_id, t.module_id, t.archived_at, t.agent, t.agent_session, t.agent_claim, t.commit_id, t.commit_date, t.assignee, \
+     (SELECT group_concat(td.position || ':' || td.device, ',') FROM task_device td WHERE td.task_id = t.id)";
+
+/// The tasks people can see on the boards, as a condition on `task t`: not archived, in a project
+/// that isn't archived either.
+const VISIBLE_TASK: &str = "t.archived_at IS NULL AND t.project_id IN (SELECT id FROM project WHERE archived = 0)";
 
 pub(crate) fn prepare(conn: &Connection) -> Result<(), CoreError> {
     // The app and the `openboard` command can write at once; wait for the other instead of failing.
@@ -331,6 +338,38 @@ fn add_history_actor(conn: &Connection) -> Result<(), CoreError> {
 
 fn add_task_assignee(conn: &Connection) -> Result<(), CoreError> {
     conn.execute_batch("ALTER TABLE task ADD COLUMN assignee TEXT NOT NULL DEFAULT '';")?;
+    Ok(())
+}
+
+/// The computer a task is about, indexed for the list of a device's items.
+fn add_task_device(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        r"
+        ALTER TABLE task ADD COLUMN device TEXT NOT NULL DEFAULT '';
+        CREATE INDEX task_by_device ON task (device) WHERE device != '';
+        ",
+    )?;
+    Ok(())
+}
+
+/// A task can be about several computers, kept in order in a table of their own. The single column
+/// goes, so there is one source of truth.
+fn add_task_devices(conn: &Connection) -> Result<(), CoreError> {
+    conn.execute_batch(
+        r"
+        CREATE TABLE task_device (
+            task_id   TEXT NOT NULL REFERENCES task(id) ON DELETE CASCADE,
+            device    TEXT NOT NULL,
+            position  INTEGER NOT NULL,
+            PRIMARY KEY (task_id, device)
+        );
+        CREATE INDEX task_device_by_device ON task_device (device);
+        INSERT INTO task_device (task_id, device, position)
+            SELECT id, upper(trim(device)), 0 FROM task WHERE trim(device) != '';
+        DROP INDEX task_by_device;
+        ALTER TABLE task DROP COLUMN device;
+        ",
+    )?;
     Ok(())
 }
 
@@ -1074,7 +1113,21 @@ fn lane_from_row(row: &Row) -> rusqlite::Result<Lane> {
     })
 }
 
+/// The `position:device` pairs of a task, comma separated in no set order, as its devices in order.
+fn devices_in_order(joined: Option<String>) -> Vec<String> {
+    let mut numbered: Vec<(i64, &str)> = joined
+        .as_deref()
+        .unwrap_or_default()
+        .split(',')
+        .filter_map(|entry| entry.split_once(':'))
+        .map(|(position, device)| (position.parse().unwrap_or_default(), device))
+        .collect();
+    numbered.sort_unstable();
+    numbered.into_iter().map(|(_, device)| device.to_string()).collect()
+}
+
 fn task_from_row(row: &Row) -> rusqlite::Result<TaskItem> {
+    let devices = devices_in_order(row.get(23)?);
     Ok(TaskItem {
         id: row.get(0)?,
         project_id: row.get(1)?,
@@ -1106,6 +1159,8 @@ fn task_from_row(row: &Row) -> rusqlite::Result<TaskItem> {
         commit_id: row.get(20)?,
         commit_date: row.get(21)?,
         assignee: row.get(22)?,
+        device: devices.first().cloned().unwrap_or_default(),
+        devices,
     })
 }
 
@@ -1491,6 +1546,41 @@ pub(crate) fn upsert_task(conn: &Connection, task: &TaskItem) -> Result<(), Core
         task.assignee
     ])?;
     Ok(())
+}
+
+/// Replaces the computers a task is about with `devices`, in this order. They change only here:
+/// `upsert_task` never writes them.
+pub(crate) fn set_task_devices(conn: &Connection, id: &str, devices: &[String]) -> Result<(), CoreError> {
+    conn.prepare_cached("DELETE FROM task_device WHERE task_id = ?1")?.execute([id])?;
+    let mut statement =
+        conn.prepare_cached("INSERT INTO task_device (task_id, device, position) VALUES (?1, ?2, ?3)")?;
+    for (position, device) in devices.iter().enumerate() {
+        statement.execute(params![id, device, position as i64])?;
+    }
+    Ok(())
+}
+
+/// The visible tasks for `device` (as stored), newest first, leaving out `except`.
+pub(crate) fn device_tasks(conn: &Connection, device: &str, except: Option<&str>) -> Result<Vec<TaskItem>, CoreError> {
+    let sql = format!(
+        "SELECT {TASK_COLUMNS} FROM task t
+         WHERE t.id IN (SELECT task_id FROM task_device WHERE device = ?1) AND {VISIBLE_TASK}
+         AND (?2 IS NULL OR t.id != ?2) ORDER BY t.created_at DESC, t.number DESC"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map(params![device, except], task_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
+/// Each device named by a visible task, once, sorted.
+pub(crate) fn device_names(conn: &Connection) -> Result<Vec<String>, CoreError> {
+    let sql = format!(
+        "SELECT DISTINCT d.device FROM task_device d JOIN task t ON t.id = d.task_id
+         WHERE {VISIBLE_TASK} ORDER BY d.device"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map([], |row| row.get(0))?;
+    Ok(rows.collect::<Result<_, _>>()?)
 }
 
 /// Sets who a task is for. Like the agent fields, the assignee changes only here: `upsert_task`

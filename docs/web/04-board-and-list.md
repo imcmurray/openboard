@@ -14,7 +14,7 @@ These controls show in the page header only while the Board tab is open:
 |---|---|
 | **Filter** box | Shows only items whose ID or title contains every word you type. See [Text filter](#text-filter). |
 | **Mine** | Shows only items assigned to you. Highlighted while on. |
-| **Filters** | Opens the Filters menu (type, priority, labels, module). A number badge shows how many filters are on. |
+| **Filters** | Opens the Filters menu (type, priority, labels, module, device type). A number badge shows how many filters are on. |
 | **Display** | Opens the Display menu (what cards show, Backlog lane, density, how far back Done lanes go). |
 | **Board** / **List** | Switches between the two views. |
 
@@ -216,18 +216,20 @@ Choose **Mine** to show only items assigned to you (by your name on the team). C
 | **Priority** | **None**, **Low**, **Medium**, **High**, **Urgent** |
 | **Labels** ▸ | A checkbox per label of the project. Shown only when the project has labels. |
 | **Module** ▸ | **Any**, then one choice per module. Shown only when the project has modules. |
+| **Device Type** ▸ | A checkbox per [device type](05-work-items.md#device) label, such as **Laptop**. Shown only when the server has [device types](10-admin-guide.md#device-types) set. |
 
 How the choices combine:
 
 - Within one section, an item needs to match any of the choices. Checking **Bug** and **Feature** shows bugs and features.
 - Across sections, an item must match each section in use. Checking **Bug** and **High** shows only high-priority bugs.
 - An item with labels passes the Labels section if it has any of the checked labels.
+- **Device Type** shows items where any of the device names has one of the checked types. An item with no devices, or whose names match none of the checked types, doesn't pass while a type is checked.
 - **Module** picks one module, or **Any**. It is the same setting as choosing a module in the sidebar. Choosing a module here replaces a module or label chosen in the sidebar, and choosing **Any** clears it.
 
 What the header shows while filters are on:
 
-- The **Filters** button gets a badge with the number of Type, Priority, and Labels sections in use, plus one if a module or label is chosen.
-- A chip for each section in use, such as **Type: Bug, Feature**, **Priority: High**, or **Labels: Design, Docs**. Its **×** button clears that section (**Clear type filter**, **Clear priority filter**, **Clear labels filter**).
+- The **Filters** button gets a badge with the number of Type, Priority, Labels, and Device Type sections in use, plus one if a module or label is chosen.
+- A chip for each section in use, such as **Type: Bug, Feature**, **Priority: High**, **Labels: Design, Docs**, or **Device type: Laptop, Server**. Its **×** button clears that section (**Clear type filter**, **Clear priority filter**, **Clear labels filter**, **Clear device type filter**).
 - A chip for the chosen module or label, such as **Module: Board** or **Label: Rust**, with an **×** (**Clear module filter** or **Clear label filter**).
 - **Clear all**, once two or more filters are on (counted as the badge counts them). It clears the Filters sections and the module or label.
 
@@ -236,7 +238,7 @@ What the header shows while filters are on:
 Where filters are kept:
 
 - Filters and the chosen module or label are kept per project, in this browser tab only (the browser's session storage). Each project remembers its own. They survive a reload of the tab and are lost when you close the tab. Other people never see your filters.
-- If a label you filter by is deleted, it drops out of the filter. If the chosen module or label is deleted, that choice is cleared.
+- If a label you filter by is deleted, it drops out of the filter. If the chosen module or label is deleted, that choice is cleared. A device type the server no longer has drops out when the board loads.
 
 ### Display menu
 
