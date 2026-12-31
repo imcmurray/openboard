@@ -220,6 +220,8 @@ An item can record which computers it is about, by their device names (host name
 
 **Remove** a device with the **×** beside it.
 
+A long name is shortened in the panel. Point at it to see the whole name.
+
 Click a device's name to list the other items for it, open and closed, newest first, with their counts ("3 open · 5 closed"; closed means Done). Each row shows the item's ID, title, status and created date, and opens the item. One list is open at a time. Archived items, and items of archived projects, are left out of the list, the counts and the suggestions, as they are from the board and search.
 
 An admin can set [device types](10-admin-guide.md#device-types): name prefixes that stand for a kind of computer. The type, such as **Laptop**, then shows beside each matching name, and you can [filter the board](04-board-and-list.md#filters-menu) by it. A name that matches no prefix is accepted and shows no type.

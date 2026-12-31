@@ -617,16 +617,21 @@ html.lens:not(.solid) :where(.space[aria-current="true"], .page-header .button:n
 .fields select, .fields input { width: 100%; min-height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
 .fields dd.due-field { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
 .fields dd.due-field input { flex: 1; width: auto; min-width: 0; }
-/* The Devices row and a device's other items. A 63-character name wraps instead of widening the panel. */
+/* The Devices row and a device's other items. Each device is one row. The type gives way before the name,
+   because host names differ mostly at the end; its very large shrink value leaves the name none of the
+   shrinking until the type is at its smallest. A device's other items follow. */
 .fields dd.device { min-width: 0; }
+.device-label { align-self: start; display: flex; align-items: center; min-height: 32px; }
 .device-refusal { margin: 4px 0 0; color: var(--red); font-size: 12px; overflow-wrap: anywhere; }
 .device-chips { list-style: none; margin: 0 0 6px; padding: 0; display: flex; flex-direction: column; gap: 4px; }
 .device-chips[hidden] { display: none; }
-.device-chip { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
-.device-remove { flex: none; }
-.device-add { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; min-width: 0; }
-.device-add input { flex: 1 1 140px; width: auto; min-width: 0; }
-.device-name { min-width: 0; min-height: 32px; max-width: 100%; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); text-align: left; overflow-wrap: anywhere; cursor: pointer; }
+.device-chip { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.device-type { flex: 0 100000 auto; min-width: 72px; justify-content: center; }
+.device-remove { flex: none; margin-left: auto; }
+.device-add { display: flex; align-items: center; gap: 8px; min-width: 0; }
+.device-add input { flex: 1; width: auto; min-width: 0; }
+.device-add .button { flex: none; }
+.device-name { flex: 0 1 auto; min-width: 0; min-height: 32px; max-width: 100%; padding: 4px 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; cursor: pointer; }
 .device-items { min-width: 0; }
 .device-items h3 { margin: 0 0 8px; font-size: 13px; color: var(--muted); font-weight: 600; overflow-wrap: anywhere; }
 .device-items p { margin: 0 0 8px; }
