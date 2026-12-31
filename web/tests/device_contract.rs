@@ -335,3 +335,255 @@ fn saving_another_field_sends_the_device_back_as_it_arrived() {
     let arguments = item.with_priority(Priority::Low).edited_arguments(&[]);
     assert_eq!(arguments["base"]["device"], "ACME-LT-042");
 }
+
+// The Devices row of the task panel: what can be read from the stylesheet, the markup and the docs.
+
+const CSS: &str = include_str!("../style.css");
+const PANEL: &str = include_str!("../src/ui/panel.rs");
+const DOCS: &str = include_str!("../../docs/web/05-work-items.md");
+
+fn without_comments(css: &str) -> String {
+    let mut plain = String::new();
+    let mut rest = css;
+    while let Some((before, comment)) = rest.split_once("/*") {
+        plain.push_str(before);
+        rest = comment.split_once("*/").map_or("", |(_, after)| after);
+    }
+    plain.push_str(rest);
+    plain
+}
+
+/// Every block of the stylesheet: its selector after those of the blocks around it, and its body.
+fn rules() -> Vec<(String, String)> {
+    let mut open: Vec<(String, String)> = Vec::new();
+    let mut done = Vec::new();
+    let mut text = String::new();
+    for character in without_comments(CSS).chars() {
+        match character {
+            '{' => {
+                let selector = text.rsplit(';').next().unwrap_or_default().trim().to_string();
+                open.push((selector, String::new()));
+                text.clear();
+            }
+            '}' => {
+                let (selector, mut body) = open.pop().expect("balanced braces");
+                body.push_str(&text);
+                text.clear();
+                let mut path: Vec<&str> = open.iter().map(|(outer, _)| outer.as_str()).collect();
+                path.push(&selector);
+                done.push((path.join(" >> "), body));
+            }
+            _ => text.push(character),
+        }
+    }
+    done
+}
+
+/// The declarations of the top-level rules with exactly this selector, in file order.
+fn declarations(selector: &str) -> Vec<(String, String)> {
+    let found: Vec<(String, String)> = rules()
+        .into_iter()
+        .filter(|(path, _)| path == selector)
+        .flat_map(|(_, body)| {
+            body.split(';')
+                .filter_map(|declaration| declaration.split_once(':'))
+                .map(|(name, value)| (name.trim().to_string(), value.trim().to_string()))
+                .collect::<Vec<_>>()
+        })
+        .collect();
+    assert!(!found.is_empty(), "no rule `{selector}`");
+    found
+}
+
+/// The value that wins for `name` in the rules with this selector.
+fn declared(selector: &str, name: &str) -> Option<String> {
+    declarations(selector).into_iter().rev().find(|(found, _)| found == name).map(|(_, value)| value)
+}
+
+fn assert_declares(selector: &str, expected: &[(&str, &str)]) {
+    for (name, value) in expected {
+        assert_eq!(declared(selector, name).as_deref(), Some(*value), "`{selector}` {name}");
+    }
+}
+
+fn shrink(selector: &str) -> f64 {
+    let flex = declared(selector, "flex").unwrap_or_else(|| panic!("`{selector}` has no flex"));
+    flex.split_whitespace().nth(1).and_then(|n| n.parse().ok()).unwrap_or_else(|| panic!("`{selector}` flex: {flex}"))
+}
+
+/// Source text with runs of white space made one space, and none next to the edge of a tag.
+fn squeezed(text: &str) -> String {
+    text.split_whitespace().collect::<Vec<_>>().join(" ").replace("> ", ">").replace(" <", "<")
+}
+
+/// The one `<li class="device-chip">` of the panel.
+fn chip_markup() -> String {
+    let panel = squeezed(PANEL);
+    let open = "<li class=\"device-chip\">";
+    assert_eq!(panel.matches(open).count(), 1, "one device chip");
+    let from = &panel[panel.find(open).unwrap()..];
+    from[..from.find("</li>").expect("the chip closes")].to_string()
+}
+
+/// The element of `markup` from the last `<tag` before `class` to its closing tag.
+fn element<'a>(markup: &'a str, tag: &str, class: &str) -> &'a str {
+    let at = markup.find(class).unwrap_or_else(|| panic!("no `{class}`"));
+    let start = markup[..at].rfind(&format!("<{tag}")).unwrap_or_else(|| panic!("no <{tag}> for `{class}`"));
+    let close = format!("</{tag}>");
+    let end = markup[at..].find(&close).unwrap_or_else(|| panic!("<{tag}> of `{class}` does not close"));
+    &markup[start..at + end + close.len()]
+}
+
+// Criterion 1, behaviour 1.
+#[test]
+fn a_device_chip_is_one_row() {
+    assert_declares(
+        ".device-chip",
+        &[("display", "flex"), ("align-items", "center"), ("gap", "8px"), ("min-width", "0")],
+    );
+    assert_eq!(declared(".device-chip", "flex-wrap"), None);
+    assert_eq!(declared(".device-chip", "flex-flow"), None);
+}
+
+// Criterion 2, behaviour 2 and 3.
+#[test]
+fn the_remove_button_stays_at_the_right_edge() {
+    assert_declares(".device-remove", &[("flex", "none"), ("margin-left", "auto")]);
+}
+
+// Criterion 3, behaviour 4 and 5.
+#[test]
+fn a_long_device_name_ends_in_an_ellipsis() {
+    assert_declares(
+        ".device-name",
+        &[
+            ("flex", "0 1 auto"),
+            ("min-width", "0"),
+            ("overflow", "hidden"),
+            ("text-overflow", "ellipsis"),
+            ("white-space", "nowrap"),
+            ("min-height", "32px"),
+        ],
+    );
+    assert_eq!(declared(".device-name", "overflow-wrap"), None);
+    assert_eq!(declared(".device-name", "word-break"), None);
+}
+
+// Criterion 4, behaviour 4.
+#[test]
+fn the_type_pill_gives_way_before_the_name() {
+    assert!(shrink(".device-type") >= 1000.0 * shrink(".device-name"));
+    assert!(shrink(".device-name") > 0.0);
+    assert_declares(".device-type", &[("min-width", "72px"), ("justify-content", "center")]);
+    // `.chip` sets the pill's own layout, so the device rule has to come after it.
+    let plain = without_comments(CSS);
+    assert!(plain.find("\n.device-type {").unwrap() > plain.find("\n.chip {").unwrap());
+}
+
+// Criterion 5, behaviour 7.
+#[test]
+fn the_devices_label_is_level_with_the_first_row() {
+    assert_declares(
+        ".device-label",
+        &[("align-self", "start"), ("display", "flex"), ("align-items", "center"), ("min-height", "32px")],
+    );
+    assert!(squeezed(PANEL).contains("<dt class=\"device-label\">\"Devices\"</dt>"));
+}
+
+// Criterion 6.
+#[test]
+fn the_add_button_stays_beside_the_box() {
+    assert_declares(
+        ".device-add",
+        &[("display", "flex"), ("align-items", "center"), ("gap", "8px"), ("min-width", "0")],
+    );
+    assert_eq!(declared(".device-add", "flex-wrap"), None);
+    assert_eq!(declared(".device-add", "flex-flow"), None);
+    assert_declares(".device-add input", &[("flex", "1"), ("width", "auto"), ("min-width", "0")]);
+    assert_declares(".device-add .button", &[("flex", "none")]);
+}
+
+// Criterion 7, behaviour 9.
+#[test]
+fn the_add_device_box_has_a_placeholder_and_keeps_its_name() {
+    let panel = squeezed(PANEL);
+    let at = panel.find("id=\"device-add\"").expect("the Add device box");
+    let start = panel[..at].rfind("<input").expect("an input");
+    // The element ends before the next one starts.
+    let end = panel[at..].find('<').map_or(panel.len(), |next| at + next);
+    let input = &panel[start..end];
+    assert!(input.contains("aria-label=\"Add device\""), "{input}");
+    assert!(input.contains("placeholder=\"Add device\""), "{input}");
+}
+
+// Criteria 8 and 9, behaviour 1, 2 and 6.
+#[test]
+fn a_chip_has_the_name_then_the_type_then_remove_with_full_texts() {
+    let chip = chip_markup();
+    let name = element(&chip, "button", "class=\"device-name\"");
+    let pill = element(&chip, "span", "device-type");
+    let remove = element(&chip, "button", "device-remove");
+    let at = |part: &str| chip.find(part).unwrap();
+    assert!(at(name) < at(pill) && at(pill) < at(remove), "{chip}");
+
+    assert!(name.contains(" title=full_name "), "{name}");
+    assert!(name.ends_with(">{shown}</button>"), "{name}");
+    assert!(name.contains("aria-controls=\"device-items\""), "{name}");
+    assert!(!name.contains("aria-label"), "the name's accessible name is its text: {name}");
+
+    assert!(pill.contains("class=\"chip device-type\""), "{pill}");
+    assert!(pill.contains(" title=full_type>"), "{pill}");
+    // `element` stops at the first closing span, which is the inner one.
+    assert!(pill.ends_with("<span class=\"chip-text\">{kind}</span>"), "{pill}");
+    assert!(chip.contains("<span class=\"chip-text\">{kind}</span></span>"), "{chip}");
+
+    assert!(remove.contains(" aria-label=label.clone() "), "{remove}");
+    assert!(remove.contains(" title=label "), "{remove}");
+    assert!(remove.ends_with(">\"×\"</button>"), "{remove}");
+
+    let panel = squeezed(PANEL);
+    assert!(panel.contains("let full_name = name.clone();"));
+    assert!(panel.contains("let full_type = kind.clone();"));
+    assert!(panel.contains("format!(\"Remove {"), "the remove button says Remove <name>");
+    // The pill's text can only shorten if its span can.
+    assert_declares(".chip-text", &[("min-width", "0"), ("overflow", "hidden"), ("text-overflow", "ellipsis")]);
+}
+
+// Criterion 11, behaviour 12.
+#[test]
+fn the_docs_say_a_long_name_is_shortened_and_can_be_read_in_full() {
+    let from = DOCS.find("\n## Device\n").expect("a Device section") + 1;
+    let section = &DOCS[from..];
+    let section = section[3..].find("\n## ").map_or(section, |end| &section[..end + 3]);
+    let section = squeezed(section).to_lowercase();
+    assert!(["shortened", "cut off", "cut short"].iter().any(|w| section.contains(w)), "{section}");
+    assert!(["whole name", "full name"].iter().any(|w| section.contains(w)), "{section}");
+    assert!(["point", "hover"].iter().any(|w| section.contains(w)), "{section}");
+}
+
+// Criterion 12, behaviour 11.
+#[test]
+fn the_comment_over_the_device_rules_says_each_device_is_one_row() {
+    let first = CSS.find("\n.device").expect("device rules");
+    let start = CSS[..first].rfind("/*").expect("a comment above them");
+    let end = start + CSS[start..].find("*/").expect("the comment ends");
+    let comment = CSS[start + 2..end].split_whitespace().filter(|w| *w != "*").collect::<Vec<_>>().join(" ");
+    let comment = comment.to_lowercase();
+    assert!(!comment.contains("names wrap") && !comment.contains("name wraps"), "{comment}");
+    assert!(comment.contains("one row"), "{comment}");
+}
+
+// Criterion 13.
+#[test]
+fn the_new_device_rules_use_no_literal_colours() {
+    let selectors =
+        [".device-label", ".device-type", ".device-chip", ".device-remove", ".device-add", ".device-add .button"];
+    for selector in selectors {
+        for (name, value) in declarations(selector) {
+            let value = value.to_lowercase();
+            let literal = value.contains('#')
+                || ["rgb", "hsl", "oklch", "white", "black"].iter().any(|colour| value.contains(colour));
+            assert!(!literal, "`{selector}` {name}: {value}");
+        }
+    }
+}

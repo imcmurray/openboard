@@ -228,7 +228,7 @@ fn Device(task: Memo<Option<Task>>, editor: DeviceEditor) -> impl IntoView {
     };
 
     view! {
-        <dt>"Devices"</dt>
+        <dt class="device-label">"Devices"</dt>
         <dd class="device">
             <ul class="device-chips" hidden=move || saved.with(Vec::is_empty)>
                 {move || {
@@ -240,6 +240,7 @@ fn Device(task: Memo<Option<Task>>, editor: DeviceEditor) -> impl IntoView {
                     type="text"
                     id="device-add"
                     aria-label="Add device"
+                    placeholder="Add device"
                     list="device-names"
                     autocomplete="off"
                     spellcheck="false"
@@ -300,6 +301,7 @@ fn DeviceChip(task: Memo<Option<Task>>, editor: DeviceEditor, name: String) -> i
     let state = expect_context::<State>();
     let DeviceEditor { saved, listed, refocus, .. } = editor;
     let shown = name.clone();
+    let full_name = name.clone();
     let expanded = name.clone();
     let toggled = name.clone();
     let typed_by = name.clone();
@@ -329,6 +331,7 @@ fn DeviceChip(task: Memo<Option<Task>>, editor: DeviceEditor, name: String) -> i
             <button
                 type="button"
                 class="device-name"
+                title=full_name
                 aria-expanded=move || listed.with(|listed| listed.as_ref() == Some(&expanded)).to_string()
                 aria-controls="device-items"
                 on:click=move |_| {
@@ -339,9 +342,10 @@ fn DeviceChip(task: Memo<Option<Task>>, editor: DeviceEditor, name: String) -> i
             >{shown}</button>
             {move || {
                 let types = state.device_types();
-                devices::type_of(&types, &typed_by)
-                    .map(str::to_string)
-                    .map(|kind| view! { <span class="chip device-type">{kind}</span> })
+                devices::type_of(&types, &typed_by).map(str::to_string).map(|kind| {
+                    let full_type = kind.clone();
+                    view! { <span class="chip device-type" title=full_type><span class="chip-text">{kind}</span></span> }
+                })
             }}
             <button type="button" class="icon device-remove" id=button_id aria-label=label.clone() title=label on:click=remove>"×"</button>
         </li>
