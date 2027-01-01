@@ -127,6 +127,14 @@ Lane order is board order: Backlog first, then the board lanes from left to righ
 
 ![The palette with OB-8 open in the panel: commands to mark it Done, move it between lanes, set its priority, and assign it](img/palette-item-commands.webp)
 
+#### Sort
+
+These follow the open item's commands, on a project page, in a view that has [Sort](04-board-and-list.md#sort).
+
+| Command | Shown when |
+| --- | --- |
+| **Sort: Manual order**, **Sort: Priority high to low**, **Sort: Priority low to high**, **Sort: Due date**, **Sort: Newest first**, **Sort: Oldest first**, **Sort: Recently updated** | One for each sort except the one in use. It sets the sort and opens the Board tab if you're on another one. Matches "order", "arrange" and "cards" too. |
+
 #### Look and help
 
 | Command | Shortcut | Shown when |
@@ -218,7 +226,7 @@ The New Work Item form has its own keys: <kbd>Enter</kbd> in the title creates t
 
 <kbd>Esc</kbd> closes one thing per press, checking in this order:
 
-1. An open menu (lane, card, project, pinned item, Appearance, Filters, or Display). Focus goes back to the button, card, or row that opened it.
+1. An open menu (lane, card, project, pinned item, Appearance, Filters, Sort, or Display). Focus goes back to the button, card, or row that opened it.
 2. The **All projects** list. Focus goes back to its button.
 3. An open dialog, without saving. In the theme editor, the project's saved look comes back.
 4. The palette.

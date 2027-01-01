@@ -13,7 +13,7 @@ history with the name of the person who made it.
 | [Getting started](01-getting-started.md) | Your personal link, roles, the first visit, browsers and phones |
 | [Home, My work and Team](02-home-my-work-team.md) | The pages that look across every project, and reassigning work by drag and drop |
 | [Projects and the sidebar](03-projects-and-sidebar.md) | Switching projects, pins, module and label rows, the project menu, hiding the sidebar |
-| [Board and List](04-board-and-list.md) | Lanes, cards, dragging, menus, Filters and Display |
+| [Board and List](04-board-and-list.md) | Lanes, cards, dragging, menus, Filters, Sort and Display |
 | [Work items](05-work-items.md) | The New Work Item form, the task panel, notes in Markdown, history, archiving |
 | [Project pages](06-project-pages.md) | Overview, Modules, Labels and Archived Items |
 | [Search, commands and shortcuts](07-search-commands-shortcuts.md) | Ctrl K and every keyboard shortcut |

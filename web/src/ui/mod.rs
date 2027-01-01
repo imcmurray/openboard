@@ -15,6 +15,7 @@ mod people;
 mod planning;
 mod search;
 mod sidebar;
+mod sort;
 
 use std::collections::{HashMap, HashSet};
 use std::time::Duration;
@@ -25,6 +26,8 @@ use leptos::prelude::*;
 use leptos::task::spawn_local;
 use serde_json::{Value, json};
 use wasm_bindgen::{JsCast, JsValue};
+
+use sort::{SortControl, SortHint};
 
 pub use crate::address::Tab;
 use crate::address::{self, Address, OrgTab};
@@ -38,6 +41,7 @@ use crate::level::{Feature, Level, View};
 use crate::model::{Label, Lane, Me, Module, Pin, Project, ProjectPerson, Role, Task, Teammate};
 use crate::reminders;
 use crate::shortcuts::{self, Press, SIDEBAR_KEY, Sequence, Situation};
+use crate::sort::Sort;
 use crate::spaces::{self, Direction, Scope};
 use crate::spring;
 use crate::theme::{self, SpaceTheme, ThemeDraft};
@@ -109,6 +113,8 @@ pub enum MenuKind {
     Filters,
     /// The header's Display menu.
     Display,
+    /// The header's Sort menu.
+    Sort,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -200,6 +206,10 @@ pub struct State {
     pub filters: RwSignal<Filters>,
     /// What cards show and how the board is laid out, as this browser last chose.
     pub display: RwSignal<Display>,
+    /// The order of the cards, as this browser last chose.
+    pub sort: RwSignal<Sort>,
+    /// Some while the hint about sorted dragging shows; the number tells showings apart.
+    pub sort_hint: RwSignal<Option<u64>>,
     /// The theme editor's live preview: (project id, draft). None when the editor is closed.
     pub theme_draft: RwSignal<Option<(String, ThemeDraft)>>,
     /// Each project's stored filters, so they last the visit even when sessionStorage fails.
@@ -288,6 +298,8 @@ impl State {
             scope: RwSignal::new(None),
             filters: RwSignal::new(Filters::default()),
             display: RwSignal::new(stored_display()),
+            sort: RwSignal::new(sort::stored_sort()),
+            sort_hint: RwSignal::new(None),
             theme_draft: RwSignal::new(None),
             session_filters: StoredValue::new(HashMap::new()),
             project_list: RwSignal::new(false),
@@ -510,6 +522,11 @@ impl State {
             display.show_module = false;
         }
         display
+    }
+
+    /// The sort as this page applies it: Manual order in a view without Sort.
+    pub fn shown_sort(&self) -> Sort {
+        if self.shows(Feature::Filters) { self.sort.get() } else { Sort::Manual }
     }
 
     /// The tab drawn: Board in place of one this view doesn't show.
@@ -1376,6 +1393,13 @@ pub fn App() -> impl IntoView {
         }
         display
     });
+    Effect::new(move |previous: Option<Sort>| {
+        let chosen = state.sort.get();
+        if previous.is_some_and(|previous| previous != chosen) {
+            sort::store_sort(chosen);
+        }
+        chosen
+    });
     Effect::new(move |_| {
         let Some(project_id) = state.project_id.get() else { return };
         let text = state.filters.with(|chosen| state.scope.with(|scope| filters::to_stored(chosen, scope.as_ref())));
@@ -1518,6 +1542,7 @@ pub fn App() -> impl IntoView {
             </Show>
             <board_menus::MenuHost />
             <board_menus::DialogHost />
+            <SortHint />
             {move || state.message.get().map(|message| view! {
                 <div class="toast" role="alert">
                     <span>{message}</span>
@@ -1656,6 +1681,7 @@ fn PageHeader() -> impl IntoView {
                         (count > 0).then(|| view! { <span class="filters-badge" aria-hidden="true">{count}</span> })
                     }}
                 </button>
+                <SortControl />
                 </Show>
                 <Show when=move || state.shows(Feature::Display)>
                 <button

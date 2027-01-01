@@ -14,7 +14,7 @@ Besides their role, each member has a **view**, which an admin sets in the **Vie
 | View | What it shows |
 | --- | --- |
 | **Basics** (new members start here) | **Home**, **My work**, **Team**, and each project's board. Cards show the ID, title, priority, assignee and due date. The item panel has the title, notes (tick checklists), assignee, lane, priority, due date and devices. **New Work Item** asks for title, notes, project and assignee, with **More options** for lane, priority and due date. Ctrl K finds work items. |
-| **Everyday** | Adds the **Overview**, **Modules** and **Labels** tabs, the sidebar's **Pinned**, **Modules** and **Labels**, labels, modules and type on cards and in forms, **Filters**, **Mine**, the **Board**/**List** switch, the **History** tab (with **Undo**), **Create Linked Item**, adding and removing **Links**, and **Archived Items**. Everyone sees an item's links and the **Blocked** chip. |
+| **Everyday** | Adds the **Overview**, **Modules** and **Labels** tabs, the sidebar's **Pinned**, **Modules** and **Labels**, labels, modules and type on cards and in forms, **Filters**, **Mine**, **Sort**, the **Board**/**List** switch, the **History** tab (with **Undo**), **Create Linked Item**, adding and removing **Links**, and **Archived Items**. Everyone sees an item's links and the **Blocked** chip. |
 
 Admins always see Everyday.
 
@@ -53,7 +53,7 @@ A third rule applies to everyone: an item can be assigned only to someone on the
 | Overview, Modules, Labels and Archived Items pages | Yes | Yes |
 | A work item's History | Yes | Yes |
 | Search and the Ctrl K palette | Yes | Yes |
-| Text Filter, **Mine**, **Filters** and **Display** menus | Yes | Yes |
+| Text Filter, **Mine**, **Filters**, **Sort** and **Display** menus | Yes | Yes |
 | Module and label rows in the sidebar, **View on Board** | Yes | Yes |
 | Open pinned items | Yes | Yes |
 | Switch projects (space bar, **All projects**, keys, swipe) | Yes | Yes |
@@ -127,6 +127,7 @@ The palette lists only commands your role can run. See [Search, commands and sho
 | On a project page: **Go to Overview/Board/Modules/Labels**, **Archived Items in …**, **Show as Board**, **Show as List** | Everyone |
 | With an item open: **Mark … as Done**, **Move … to …**, **Set … Priority to …**, **Assign … to …**, **Unassign …**, **Rename …**, **Copy …**, **Archive …** | Everyone |
 | **Use Glass/Solid**, **Theme: System/Light/Dark**, **Hide Sidebar**/**Show Sidebar**, **Keyboard Shortcuts** | Everyone |
+| On a project page: **Sort: …** (in views with [Sort](04-board-and-list.md#sort)) | Everyone |
 | **New Project…** | Admins |
 | On a project page: **Project Settings for …**, **Edit Theme of …**, **Rename …**, **New Module in …** | Admins |
 | On a project page: **Export …** | Everyone |

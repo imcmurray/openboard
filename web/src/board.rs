@@ -185,6 +185,14 @@ pub fn is_noop(tasks: &[Task], dragged: &str, target: &Target) -> bool {
     drop_index(&lane, dragged, target.before.as_deref()) as usize == current
 }
 
+/// Where a drop goes in the stored order while the board is sorted. In the card's own lane:
+/// `before = Some(dragged)`, so it keeps its place. In another lane: `before = None`, the end.
+/// `lane_id` and `row` are kept. An unknown card gets `before = None`.
+pub fn stored_target(tasks: &[Task], dragged: &str, target: &Target) -> Target {
+    let own_lane = tasks.iter().any(|task| task.data.id == dragged && task.data.lane_id == target.lane_id);
+    Target { before: own_lane.then(|| dragged.to_string()), ..target.clone() }
+}
+
 /// The tasks as they will be once `dragged` moves to `target`, to show before the server answers:
 /// the task takes the lane and its status, and the lane's order is renumbered from 1 as the store
 /// does, so the server's answer usually matches what's already on screen. `None` when the
@@ -578,6 +586,17 @@ mod tests {
         let moved = apply_move(&tasks, &lanes, "a", &target("doing", None)).unwrap();
 
         assert_eq!(ids_in(&moved, "doing"), vec!["x", "a"]);
+    }
+
+    #[test]
+    fn should_keep_a_sorted_drop_in_place_or_send_it_to_the_end() {
+        let (_, tasks) = board();
+
+        let own = stored_target(&tasks, "b", &target("todo", Some("a")));
+        assert_eq!(own, target("todo", Some("b")));
+        assert!(is_noop(&tasks, "b", &own));
+        assert_eq!(stored_target(&tasks, "b", &target("doing", Some("x"))), target("doing", None));
+        assert_eq!(stored_target(&tasks, "missing", &target("todo", Some("a"))), target("todo", None));
     }
 
     #[test]

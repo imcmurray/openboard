@@ -57,6 +57,7 @@ fn context(state: State) -> Context {
         appearance: state.appearance.get(),
         item: open_item(state),
         sidebar_hidden: state.sidebar_hidden.get(),
+        sort: state.shows(Feature::Filters).then(|| state.shown_sort()),
     }
 }
 
@@ -87,6 +88,12 @@ pub(super) fn run_command(state: State, action: Action) {
                 ShowAs::Board => Layout::Board,
                 ShowAs::List => Layout::List,
             });
+            if state.tab.get_untracked() != Tab::Board {
+                state.open_tab(Tab::Board);
+            }
+        }
+        Action::Sort(sort) => {
+            state.sort.set(sort);
             if state.tab.get_untracked() != Tab::Board {
                 state.open_tab(Tab::Board);
             }

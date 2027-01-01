@@ -15,6 +15,7 @@ These controls show in the page header only while the Board tab is open:
 | **Filter** box | Shows only items whose ID or title contains every word you type. See [Text filter](#text-filter). |
 | **Mine** | Shows only items assigned to you. Highlighted while on. |
 | **Filters** | Opens the Filters menu (type, priority, labels, module, device type). A number badge shows how many filters are on. |
+| **Sort** | Orders the cards in every lane and in the List. See [Sort](#sort). |
 | **Display** | Opens the Display menu (what cards show, Backlog lane, density, how far back Done lanes go). |
 | **Board** / **List** | Switches between the two views. |
 
@@ -86,7 +87,7 @@ Use quick add to create an item from just a title.
 1. Choose the lane header's **+** to add at the top of the lane, or **+ Add item** at the bottom of the lane to add at the bottom.
 2. Type the title (the field says "Title, then Enter") and press `Enter`.
 
-The item is created in that lane, and the field stays open and empty so you can type the next one. Press `Enter` on an empty field, press `Escape`, or click away to close it. A lane has only one quick-add field open at a time.
+The item is created in that lane, and the field stays open and empty so you can type the next one. While a [sort](#sort) is on, the new card appears in its sorted place, which may not be where you added it. Press `Enter` on an empty field, press `Escape`, or click away to close it. A lane has only one quick-add field open at a time.
 
 A quick-added item has type **Task**, no priority, no labels, no module, nobody assigned, and the lane's status. To set more fields as you create an item, use the [New Work Item form](05-work-items.md#the-new-work-item-form).
 
@@ -118,7 +119,7 @@ A card shows one work item. Click it, or focus it and press `Enter`, to open the
 | Module | The item is in a module. Shows a four-squares icon and the module name. |
 | Labels | One colored chip per label. Three or more labels collapse into one chip, such as **3 labels**. Hover it to see the names. |
 | Blocked | An open item [blocks](05-work-items.md#links) it. Orange, until every item blocking it is Done or archived. |
-| Due date | The item has a due date. **Due 2026-12-20** normally. **Due today** on the day it's due. **Overdue 2026-12-10**, in red, when the date has passed. |
+| Due date | The item has a due date. **Due 2026-12-20** normally. **Due today** on the day it's due. **Overdue 2026-12-10**, in red, when the date has passed. Under the [Due date sort](#sort), an item that isn't Done and is due within 7 days shows **Due 2026-12-20** in orange; hover it for "Due within 7 days". |
 | Stale | The item is In Progress and nothing has changed on it for 5 days or more. Shows **stale 6 d**. Hover it for "No change for 6 days". |
 | Agent | An AI agent holds the item. Shows the agent name and its session, such as **claude · working** or **claude · blocked**. See [Agent claims](05-work-items.md#agent-claims). |
 
@@ -148,6 +149,13 @@ Drag a card to move it to another lane or to another place in its lane.
 - With the system's reduced-motion setting on, cards move without gliding.
 
 Members and admins can both drag cards. Cards move only between lanes of the same project.
+
+While a [sort](#sort) is on, the sort decides where cards sit, so dragging works a little differently:
+
+- No gap opens. The outline around a lane shows where the card will go.
+- Dropping a card in another lane moves it there, and it shows at its sorted place. In the stored order it goes to the end of that lane, so it is last there when you return to Manual order. The other cards keep their order.
+- With [rows](#rows), dropping a card in another row still sets the row's value.
+- Dragging within a lane (and row) changes nothing. A short message says "Manual order is off" and names the sort, with a **Use manual order** button and a **×** (**Dismiss**). It goes away by itself after about 6 seconds.
 
 If dragging isn't practical (for example on a touch screen or from the keyboard), change the lane with the card menu's **Status** submenu, the task panel's **Lane** field, or the `]` and `[` keys. See [Work items](05-work-items.md#moving-an-item-between-lanes).
 
@@ -182,6 +190,7 @@ Choose **List** in the header, or run **Show as List** from the `Ctrl K` palette
 ![The List view: rows grouped under Backlog, To Do, In Progress and Review headings, each row showing type, ID, title, priority, assignee and chips](img/list.webp)
 
 - Rows are grouped by lane, in board order. Each group heading shows the status icon, the lane name, and the number of rows.
+- Within a group, rows follow the [sort](#sort), as the board's cards do.
 - Lanes with no matching items are left out. If nothing matches at all, the page says "No work items match."
 - Each row shows the same parts as a card. The Display menu applies to rows too.
 - Click a row, or focus it and press `Enter` or `Space`, to open the item. Right-click, `Shift+F10`, or the `ContextMenu` key opens the [card menu](#the-card-menu).
@@ -191,6 +200,30 @@ Choose **List** in the header, or run **Show as List** from the `Ctrl K` palette
 The **Filter** box, **Mine**, **Filters**, and the Done window of **Display** all apply to the List. The List doesn't show the "older hidden" note that the board shows under a Done lane.
 
 The choice of Board or List isn't saved. It stays as you switch projects, and returns to **Board** when you reload the page. Commands **Show as Board** and **Show as List** are also in the `Ctrl K` palette.
+
+## Sort
+
+Choose **Sort** in the header to order the cards in every lane, in every cell when the board has [rows](#rows), and in the List.
+
+| Choice | Order |
+|---|---|
+| **Manual order** (the default) | The order the cards were dragged into. |
+| **Priority high to low** | Urgent, High, Medium, Low, then no priority. |
+| **Priority low to high** | Low, Medium, High, Urgent, then no priority. |
+| **Due date** | The earliest date first, so overdue items lead, then the soonest. No due date is last. |
+| **Newest first** | By when the item was created, latest first. |
+| **Oldest first** | By when the item was created, earliest first. |
+| **Recently updated** | By the latest History entry, or when the item was created if it has none. Reordering within a lane doesn't count as a change. |
+
+- Items that tie are ordered by due date, with no due date last, and then by their manual order.
+- Items with no priority are last in both priority sorts.
+- Done lanes keep their manual order under both priority sorts and **Due date**. They are sorted under **Newest first**, **Oldest first** and **Recently updated**.
+- While a sort is on, the button names it, such as **Sort: Due date**, and is highlighted. To return to Manual order, choose the **×** beside it (**Back to manual order**), or **Manual order** in the menu.
+- Sort only changes what you see. The stored order stays as it is. See [Dragging cards](#dragging-cards) for what a drag does while a sort is on.
+- The choice is yours alone and is kept in this browser (local storage). It applies to every project, and to the board and List only, not Home, My work or Team.
+- **Sort** shows in the same views as **Mine** and **Filters**. In a view without it (see [Views](09-roles-and-permissions.md)), cards are in manual order and your choice is kept.
+
+With power tools on, the `Ctrl K` palette also has a **Sort:** command for each choice.
 
 ## Narrowing what you see
 
@@ -269,7 +302,7 @@ Notes:
 - **+** or **+ Add item** in a row creates the item with that row's value.
 - Lane counts are per row, and the "older hidden" note doesn't show. **Add lane** appears only without rows.
 
-Rows apply to the Board, not the List.
+Rows apply to the Board, not the List. The [sort](#sort) orders the cards within each lane of each row.
 
 #### Rows by assignee
 
@@ -313,6 +346,7 @@ At 900 px wide or less:
 - The lane **+** and **…** buttons get larger touch targets.
 - The task panel opens over the page from the right, up to 440 px wide.
 - The **Filter** box is narrower.
+- The header controls wrap onto more lines. **Sort** and its **×** stay together, and the Sort menu scrolls if it doesn't fit.
 
 At 600 px wide or less, List rows stack, and **New Work Item** shows only its icon.
 
@@ -323,7 +357,7 @@ At 600 px wide or less, List rows stack, and **New Work Item** shows only its ic
 | Action | Member | Admin |
 |---|---|---|
 | Quick add, drag cards, use the card menu's Open, Status, Priority, Type, Labels, Assign, Copy ID, Archive | Yes | Yes |
-| Text filter, Mine, Filters, Display, Board/List | Yes | Yes |
+| Text filter, Mine, Filters, Sort, Display, Board/List | Yes | Yes |
 | Lane menu (rename, Counts As, move, delete) | No | Yes |
 | Add lane | No | Yes |
 | Pin to Sidebar / Unpin from Sidebar | No | Yes |
