@@ -139,6 +139,7 @@ On a phone:
 | Glass or Solid surfaces, System/Light/Dark | This browser (local storage) | You, in this browser |
 | Display choices (card properties, density, Backlog lane, Done-lane window) | This browser | You, in this browser |
 | Sort | This browser | You, in this browser |
+| Team page choices (Done period, collapsed sections, showing all rows) | This browser | You, under your own name, in this browser |
 | Sidebar hidden or shown, folded sidebar sections | This browser | You, in this browser |
 | Filters and module or label filter for each project | This browser tab, until you close it (session storage) | You, in this tab |
 | Text filter, **Mine**, Board or List layout | This page only, until you reload | You |

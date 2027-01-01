@@ -22,6 +22,12 @@ pub fn relative_local(now: i64, at: i64, offset_minutes: i64) -> String {
     }
 }
 
+/// How long ago, always as a duration: `relative` within a week, then "12 d ago" (never a date).
+pub fn ago(now: i64, at: i64) -> String {
+    let elapsed = now - at;
+    if elapsed < 7 * DAY { relative(now, at) } else { format!("{} d ago", elapsed / DAY) }
+}
+
 /// `YYYY-MM-DD` of `at` where the clock is `offset_minutes` behind UTC (see `relative_local`).
 pub fn local_date(at: i64, offset_minutes: i64) -> String {
     date(at - offset_minutes * MINUTE)
@@ -64,6 +70,14 @@ mod tests {
         assert_eq!(relative(NOW, NOW - 5 * MINUTE), "5 min ago");
         assert_eq!(relative(NOW, NOW - 3 * HOUR - 1), "3 h ago");
         assert_eq!(relative(NOW, NOW - 6 * DAY), "6 d ago");
+    }
+
+    #[test]
+    fn should_stay_a_duration_past_a_week() {
+        assert_eq!(ago(NOW, NOW - 3 * HOUR), "3 h ago");
+        assert_eq!(ago(NOW, NOW - 7 * DAY), "7 d ago");
+        assert_eq!(ago(NOW, NOW - 30 * DAY), "30 d ago");
+        assert_eq!(ago(NOW, NOW + 5_000), "just now");
     }
 
     #[test]

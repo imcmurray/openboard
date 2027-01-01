@@ -44,6 +44,7 @@ use crate::shortcuts::{self, Press, SIDEBAR_KEY, Sequence, Situation};
 use crate::sort::Sort;
 use crate::spaces::{self, Direction, Scope};
 use crate::spring;
+use crate::team_view::{self, DonePeriod, TeamView};
 use crate::theme::{self, SpaceTheme, ThemeDraft};
 
 /// How often the page asks whether someone else changed the board.
@@ -156,6 +157,13 @@ pub enum Dialog {
     },
 }
 
+/// The Team page's items and the period its done items were loaded for.
+#[derive(Clone, PartialEq)]
+pub struct TeamTasks {
+    pub period: DonePeriod,
+    pub tasks: Vec<Task>,
+}
+
 #[derive(Clone, Copy)]
 pub struct State {
     pub me: RwSignal<Option<Me>>,
@@ -167,8 +175,14 @@ pub struct State {
     pub org_tab: RwSignal<OrgTab>,
     /// The project tab shown while the page is a project, and returned to from My work and Team.
     pub tab: RwSignal<Tab>,
-    /// Open items in every project, for My work and Team.
+    /// Every project's items, for Home and My work.
     pub all_tasks: RwSignal<Vec<Task>>,
+    /// The Team page's items; None until first loaded.
+    pub team_tasks: RwSignal<Option<TeamTasks>>,
+    /// This person's choices on the Team page, as this browser last kept them.
+    pub team_view: RwSignal<TeamView>,
+    /// The period whose load last failed, so the page stops saying it is busy.
+    team_failed: RwSignal<Option<DonePeriod>>,
     pub all_labels: RwSignal<Vec<Label>>,
     /// When each loaded task last changed (ms since 1970), from `task_activity`, by task id.
     pub activity: RwSignal<HashMap<String, i64>>,
@@ -275,6 +289,9 @@ impl State {
             org_tab: RwSignal::new(OrgTab::People),
             tab: RwSignal::new(Tab::Board),
             all_tasks: RwSignal::new(Vec::new()),
+            team_tasks: RwSignal::new(None),
+            team_view: RwSignal::new(TeamView::default()),
+            team_failed: RwSignal::new(None),
             all_labels: RwSignal::new(Vec::new()),
             activity: RwSignal::new(HashMap::new()),
             arrivals: RwSignal::new(HashMap::new()),
@@ -387,9 +404,94 @@ impl State {
 
     /// Any task loaded, on the board or for My work and Team.
     pub fn find_task(&self, id: &str) -> Option<Task> {
+        let named = |tasks: &[Task]| tasks.iter().find(|task| task.data.id == id).cloned();
         self.tasks
-            .with(|tasks| tasks.iter().find(|task| task.data.id == id).cloned())
-            .or_else(|| self.all_tasks.with(|tasks| tasks.iter().find(|task| task.data.id == id).cloned()))
+            .with(|tasks| named(tasks))
+            .or_else(|| {
+                if self.page.get() != Page::Team {
+                    return None;
+                }
+                self.team_tasks.with(|loaded| loaded.as_ref().and_then(|loaded| named(&loaded.tasks)))
+            })
+            .or_else(|| self.all_tasks.with(|tasks| named(tasks)))
+    }
+
+    /// Changes this person's Team page choices and keeps them in the browser.
+    pub fn edit_team_view(&self, edit: impl FnOnce(&mut TeamView)) {
+        let mut view = self.team_view.get_untracked();
+        edit(&mut view);
+        let name = self.me.with_untracked(|me| me.as_ref().map(|me| me.name.clone()));
+        if let Some(name) = name {
+            store_team_view(&name, &view);
+        }
+        replace(self.team_view, view);
+    }
+
+    /// Chooses how far back the Team page's Done sections look, and loads that much.
+    pub fn choose_done_period(&self, period: DonePeriod) {
+        self.team_failed.set(None);
+        self.edit_team_view(|view| view.period = period);
+        self.load_team_tasks();
+    }
+
+    /// Whether the chosen period is still on its way (tracked).
+    pub fn team_busy(&self) -> bool {
+        let chosen = self.team_view.with(|view| view.period);
+        let stale = self.team_tasks.with(|loaded| loaded.as_ref().is_some_and(|loaded| loaded.period != chosen));
+        stale && self.team_failed.get() != Some(chosen)
+    }
+
+    /// While a row is dragged, runs `then` a little later and says so: a redraw would drop the drag.
+    fn wait_for_drag(&self, then: fn(&State)) -> bool {
+        if self.dragging.get_untracked().is_none() {
+            return false;
+        }
+        let state = *self;
+        set_timeout(move || then(&state), Duration::from_millis(200));
+        true
+    }
+
+    /// Loads the Team page's items for the chosen period, and nothing else.
+    fn load_team_tasks(&self) {
+        let state = *self;
+        if self.wait_for_drag(State::load_team_tasks) {
+            return;
+        }
+        if self.team_tasks.with_untracked(Option::is_none) {
+            self.reload_all_tasks();
+            return;
+        }
+        let period = self.team_view.with_untracked(|view| view.period);
+        spawn_local(async move {
+            match fetch_team_tasks(period).await {
+                // A drag may have started while this was loading.
+                Ok(_) if state.dragging.get_untracked().is_some() => state.load_team_tasks(),
+                Ok(tasks) => state.take_team_tasks(period, tasks),
+                Err(error) => {
+                    state.team_failed.set(Some(period));
+                    state.report(error);
+                }
+            }
+        });
+    }
+
+    /// Puts loaded Team items on the page, unless another period has been chosen since.
+    fn take_team_tasks(&self, period: DonePeriod, tasks: Vec<Task>) {
+        if self.team_view.with_untracked(|view| view.period) != period {
+            return;
+        }
+        self.team_failed.set(None);
+        replace(self.team_tasks, Some(TeamTasks { period, tasks }));
+    }
+
+    /// When an admin renamed this person, moves the Team page choices to the new name.
+    fn follow_rename(&self, name: &str) {
+        let old = self.me.with_untracked(|me| me.as_ref().map(|me| me.name.clone()));
+        let Some(old) = old.filter(|old| old != name) else { return };
+        self.team_view.with_untracked(|view| store_team_view(name, view));
+        if let Some(storage) = sidebar::storage() {
+            let _ = storage.remove_item(&team_view::storage_key(&old));
+        }
     }
 
     /// A label from the board's project or any other.
@@ -865,6 +967,7 @@ impl State {
             };
             match loaded.await {
                 Ok((projects, people, me, team)) => {
+                    state.follow_rename(&me.name);
                     replace(state.me, Some(me));
                     replace(state.team, team);
                     replace(state.people, people);
@@ -1033,16 +1136,17 @@ impl State {
     /// Loads every project's tasks and labels, for My work and Team.
     pub fn reload_all_tasks(&self) {
         let state = *self;
-        // A redraw would drop a drag in progress on the Team page, so the reload waits.
-        if self.dragging.get_untracked().is_some() {
-            set_timeout(move || state.reload_all_tasks(), Duration::from_millis(200));
+        if self.wait_for_drag(State::reload_all_tasks) {
             return;
         }
         let project_ids: Vec<String> =
             self.projects.with_untracked(|projects| projects.iter().map(|project| project.id.clone()).collect());
+        // The Team page loads only what it shows; elsewhere every item is needed (Home's progress).
+        let team_page = self.page.get_untracked() == Page::Team;
+        let period = self.team_view.with_untracked(|view| view.period);
         spawn_local(async move {
             let loaded = async {
-                let mut tasks = Vec::new();
+                let mut tasks = if team_page { fetch_team_tasks(period).await? } else { Vec::new() };
                 let mut labels = Vec::new();
                 let mut activity = HashMap::new();
                 let mut arrivals = HashMap::new();
@@ -1051,7 +1155,9 @@ impl State {
                 let reminders = api::call::<Vec<reminders::Reminder>>("reminders", json!({})).await?;
                 for project_id in project_ids {
                     let arguments = json!({ "project_id": project_id });
-                    tasks.extend(api::call::<Vec<Task>>("tasks", arguments.clone()).await?);
+                    if !team_page {
+                        tasks.extend(api::call::<Vec<Task>>("tasks", arguments.clone()).await?);
+                    }
                     labels.extend(api::call::<Vec<Label>>("labels", arguments.clone()).await?);
                     activity.extend(api::call::<HashMap<String, i64>>("task_activity", arguments).await?);
                     arrivals.extend(
@@ -1080,10 +1186,19 @@ impl State {
                     state.merge_assignments(&ids, assignments);
                     state.merge_blocked(&ids, blocked);
                     replace(state.all_labels, labels);
-                    replace(state.all_tasks, tasks);
+                    if team_page {
+                        state.take_team_tasks(period, tasks);
+                    } else {
+                        replace(state.all_tasks, tasks);
+                    }
                     state.revision.update(|revision| *revision += 1);
                 }
-                Err(error) => state.report(error),
+                Err(error) => {
+                    if team_page {
+                        state.team_failed.set(Some(period));
+                    }
+                    state.report(error);
+                }
             }
         });
     }
@@ -1193,6 +1308,30 @@ async fn fetch_board(project_id: &str) -> Result<BoardData, ApiError> {
         api::call::<Vec<reminders::Reminder>>("reminders", json!({})),
     )?;
     Ok(BoardData { lanes, tasks, labels, modules, pins, activity, arrivals, assignments, blocked, reminders })
+}
+
+/// The Team page's items, with those finished in `period`.
+async fn fetch_team_tasks(period: DonePeriod) -> Result<Vec<Task>, ApiError> {
+    let since = period.since(js_sys::Date::now() as i64, month_start());
+    api::call::<Vec<Task>>("team_tasks", json!({ "done_since": since })).await
+}
+
+/// Local midnight on the 1st of this month (ms since 1970).
+pub fn month_start() -> i64 {
+    let now = js_sys::Date::new_0();
+    js_sys::Date::new_with_year_month_day(now.get_full_year(), now.get_month() as i32, 1).get_time() as i64
+}
+
+fn stored_team_view(name: &str) -> TeamView {
+    let key = team_view::storage_key(name);
+    let stored = sidebar::storage().and_then(|storage| storage.get_item(&key).ok().flatten());
+    TeamView::from_stored(stored.as_deref())
+}
+
+fn store_team_view(name: &str, view: &TeamView) {
+    if let Some(storage) = sidebar::storage() {
+        let _ = storage.set_item(&team_view::storage_key(name), &view.to_stored());
+    }
 }
 
 /// Now, rounded down to the minute (ms since 1970).
@@ -1413,6 +1552,8 @@ pub fn App() -> impl IntoView {
         match loaded.await {
             Ok((me, team)) => {
                 take_level(state, &me);
+                // Before `me`, so the first load asks for the saved period.
+                state.team_view.set(stored_team_view(&me.name));
                 state.me.set(Some(me));
                 state.team.set(team);
                 state.reload_projects();

@@ -73,6 +73,7 @@ fn dispatch(store: &ProjectStore, method: &str, args: &Value) -> Result<Result<V
         "delete_lane" => to_json(store.delete_lane(a.get("id")?, a.get("move_tasks_to")?)),
 
         "tasks" => to_json(store.tasks(a.get("project_id")?)),
+        "team_tasks" => to_json(store.team_tasks(a.get("done_since")?)),
         "create_task" => to_json(store.create_task(a.get("lane_id")?, a.get("title")?, a.get("at_top")?)),
         "update_task" => {
             // Older clients (including the Windows UI) do not serialize commit fields.
@@ -278,6 +279,21 @@ mod tests {
         let fresh = self::store();
         let summary = ok(call(&fresh, "import_json", &json!({ "json": exported, "mode": "replace" })));
         assert_eq!(summary, json!({ "projects": 1, "tasks": 1 }));
+    }
+
+    #[test]
+    fn lists_the_team_pages_tasks_since_a_time() {
+        let store = store();
+        let project = ok(call(&store, "create_project", &json!({ "name": "Website" })));
+        let lanes = ok(call(&store, "lanes", &json!({ "project_id": project["id"] })));
+        let task =
+            ok(call(&store, "create_task", &json!({ "lane_id": lanes[1]["id"], "title": "Ship", "at_top": false })));
+
+        let listed = ok(call(&store, "team_tasks", &json!({ "done_since": 0 })));
+
+        assert_eq!(listed.as_array().unwrap().len(), 1);
+        assert_eq!(listed[0]["id"], task["id"]);
+        assert_eq!(call(&store, "team_tasks", &json!({}))["error"]["kind"], "bad_call");
     }
 
     #[test]

@@ -7,13 +7,18 @@ use wasm_bindgen::JsCast;
 use super::board::{Avatar, StatusIcon, TaskSummary, fresh_style, new_highlight};
 use super::{State, today};
 use crate::model::{Status, Task};
-use crate::team::{self, Person, RECENT_DAYS};
+use crate::team::{self, Person};
+use crate::team_view::{self, DonePeriod, Part, SHOWN};
 
 /// A task as a row that opens it in the panel, with its project's key. On the Team page
 /// (`draggable`) it can be dropped on a person's card to assign it to them. A `div` and not a
-/// `button`, since Firefox starts no drag on a button.
+/// `button`, since Firefox starts no drag on a button. `finished` adds how long ago that was.
 #[component]
-fn TaskRow(task: Task, #[prop(optional)] draggable: bool) -> impl IntoView {
+fn TaskRow(
+    task: Task,
+    #[prop(optional)] draggable: bool,
+    #[prop(optional_no_strip)] finished: Option<i64>,
+) -> impl IntoView {
     let state = expect_context::<State>();
     let key = state.project_key(&task.data.project_id);
     let (selected_id, dragging_id, drag_id) = (task.data.id.clone(), task.data.id.clone(), task.data.id.clone());
@@ -32,6 +37,7 @@ fn TaskRow(task: Task, #[prop(optional)] draggable: bool) -> impl IntoView {
     view! {
         <div
             class="row"
+            class:done-row=finished.is_some()
             role="button"
             tabindex="0"
             draggable=draggable.then_some("true")
@@ -59,6 +65,9 @@ fn TaskRow(task: Task, #[prop(optional)] draggable: bool) -> impl IntoView {
             }
         >
             <TaskSummary task=task project_key=key />
+            {finished.map(|at| view! {
+                <span class="row-when muted">{move || crate::time::ago(state.minute.get(), at)}</span>
+            })}
         </div>
     }
 }
@@ -67,7 +76,9 @@ fn TaskRow(task: Task, #[prop(optional)] draggable: bool) -> impl IntoView {
 /// changes nothing.
 fn reassignment(state: State, target: &str) -> Option<(String, String)> {
     let id = state.dragging.get_untracked()?;
-    let task = state.all_tasks.with_untracked(|tasks| tasks.iter().find(|task| task.data.id == id).cloned())?;
+    let task = state.team_tasks.with_untracked(|loaded| {
+        loaded.as_ref().and_then(|loaded| loaded.tasks.iter().find(|task| task.data.id == id).cloned())
+    })?;
     let assignee = state.team.with_untracked(|members| team::reassign(&task, target, members))?;
     Some((id, assignee))
 }
@@ -78,8 +89,9 @@ fn drop_on(state: State, target: &str) {
     state.dragging.set(None);
     state.drop_person.set(None);
     let Some((id, assignee)) = change else { return };
-    state.all_tasks.update(|tasks| {
-        if let Some(task) = tasks.iter_mut().find(|task| task.data.id == id) {
+    state.team_tasks.update(|loaded| {
+        let tasks = loaded.iter_mut().flat_map(|loaded| loaded.tasks.iter_mut());
+        for task in tasks.filter(|task| task.data.id == id) {
             task.data.assignee = assignee.clone();
         }
     });
@@ -158,29 +170,105 @@ pub fn MyWork() -> impl IntoView {
     }
 }
 
-/// How many rows each part of a person's card shows before "and N more".
-const SHOWN: usize = 5;
-
+/// A section of a card under a heading that collapses it. `person` is the card's name, empty for
+/// Unassigned. It reads its own choices, so changing one redraws only this section.
 #[component]
-fn Section(title: &'static str, status: Status, tasks: Vec<Task>, empty: &'static str) -> impl IntoView {
-    let hidden = tasks.len().saturating_sub(SHOWN);
+fn Section(
+    person: String,
+    part: Part,
+    status: Status,
+    tasks: Vec<Task>,
+    period: DonePeriod,
+    empty: String,
+) -> impl IntoView {
+    let state = expect_context::<State>();
+    let total = tasks.len();
+    let person = StoredValue::new(person);
+    let (tasks, empty) = (StoredValue::new(tasks), StoredValue::new(empty));
+    let open = Memo::new(move |_| state.team_view.with(|view| person.with_value(|person| view.is_open(person, part))));
     view! {
         <section class=format!("person-section {}", status.css_class())>
-            <h3><StatusIcon status=status />{title}<span class="count">{tasks.len()}</span></h3>
-            {if tasks.is_empty() {
-                view! { <p class="muted">{empty}</p> }.into_any()
-            } else {
-                view! {
-                    {tasks.into_iter().take(SHOWN).map(|task| view! { <TaskRow task=task draggable=true /> }).collect_view()}
-                    {(hidden > 0).then(|| view! { <p class="muted">{format!("and {hidden} more")}</p> })}
-                }.into_any()
-            }}
+            <h3>
+                <button
+                    type="button"
+                    class="section-toggle"
+                    aria-expanded=move || open.get().to_string()
+                    on:click=move |_| state.edit_team_view(|view| person.with_value(|person| view.toggle(person, part)))
+                >
+                    <svg class="chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="M5 6l3 4 3-4" /></svg>
+                    <StatusIcon status=status />
+                    <span class="section-name">{team_view::heading(part, period)}</span>
+                    <span class="count">{total}</span>
+                </button>
+            </h3>
+            {move || open.get().then(|| view! { <SectionRows person=person part=part tasks=tasks empty=empty /> })}
         </section>
     }
 }
 
+/// An open section's rows: the first few, then the button that shows the rest.
 #[component]
-fn PersonCard(person: Person) -> impl IntoView {
+fn SectionRows(
+    person: StoredValue<String>,
+    part: Part,
+    tasks: StoredValue<Vec<Task>>,
+    empty: StoredValue<String>,
+) -> impl IntoView {
+    let state = expect_context::<State>();
+    let total = tasks.with_value(Vec::len);
+    if total == 0 {
+        return view! { <p class="muted">{empty.get_value()}</p> }.into_any();
+    }
+    let all = Memo::new(move |_| state.team_view.with(|view| person.with_value(|person| view.shows_all(person, part))));
+    let label = move || {
+        person.with_value(|person| {
+            let who = if person.is_empty() { "Unassigned" } else { person.as_str() };
+            team_view::rows_button(total, all.get(), part, who)
+        })
+    };
+    let toggle = move |event: web_sys::MouseEvent| {
+        let button = event.current_target().and_then(|target| target.dyn_into::<web_sys::Element>().ok());
+        let collapsing = all.get_untracked();
+        state.edit_team_view(|view| person.with_value(|person| view.toggle_rows(person, part)));
+        if let (true, Some(button)) = (collapsing, button) {
+            // After the redraw, the button may have left the view.
+            request_animation_frame(move || {
+                let options = web_sys::ScrollIntoViewOptions::new();
+                options.set_block(web_sys::ScrollLogicalPosition::Nearest);
+                button.scroll_into_view_with_scroll_into_view_options(&options);
+            });
+        }
+    };
+    view! {
+        {move || {
+            let shown = team_view::rows_shown(total, all.get());
+            tasks.with_value(|tasks| {
+                tasks
+                    .iter()
+                    .take(shown)
+                    .cloned()
+                    .map(|task| {
+                        let finished = task.data.completed_at.filter(|_| part == Part::Done);
+                        view! { <TaskRow task=task draggable=true finished=finished /> }
+                    })
+                    .collect_view()
+            })
+        }}
+        {(total > SHOWN).then(|| view! {
+            <button
+                type="button"
+                class="button subtle rows-button"
+                aria-expanded=move || all.get().to_string()
+                aria-label=move || label().map(|(_, name)| name)
+                on:click=toggle
+            >{move || label().map(|(text, _)| text)}</button>
+        })}
+    }
+    .into_any()
+}
+
+#[component]
+fn PersonCard(person: Person, period: DonePeriod) -> impl IntoView {
     let state = expect_context::<State>();
     let is_me = person.name == state.my_name();
     let status = match (person.doing.len(), person.next.len()) {
@@ -215,89 +303,158 @@ fn PersonCard(person: Person) -> impl IntoView {
                     })}
                 </div>
             </header>
-            <Section title="In progress" status=Status::Doing tasks=person.doing empty="Nothing in progress." />
-            <Section title="Up next" status=Status::Todo tasks=person.next empty="Nothing to do next." />
+            <Section
+                person=person.name.clone()
+                part=Part::Doing
+                status=Status::Doing
+                tasks=person.doing
+                period=period
+                empty="Nothing in progress.".to_string()
+            />
+            <Section
+                person=person.name.clone()
+                part=Part::Next
+                status=Status::Todo
+                tasks=person.next
+                period=period
+                empty="Nothing to do next.".to_string()
+            />
+            <Section
+                person=person.name.clone()
+                part=Part::Done
+                status=Status::Done
+                tasks=person.done
+                period=period
+                empty=team_view::done_empty(period)
+            />
         </DropZone>
     }
 }
 
-/// A finished item: its id, title, and when it was done. Opens it in the panel.
+/// A switch that collapses or opens one kind of section on every card.
 #[component]
-fn DoneEntry(task: Task, now: i64) -> impl IntoView {
+fn SectionSwitch(part: Part) -> impl IntoView {
     let state = expect_context::<State>();
-    let display_id = task.display_id(&state.project_key(&task.data.project_id));
-    let title = task.data.title.clone();
-    let finished = task.data.completed_at.map(|at| super::relative_time(now, at));
-    let selected_id = task.data.id.clone();
+    let on = Memo::new(move |_| state.team_view.with(|view| view.all_open(part)));
     view! {
         <button
-            class="week-entry"
-            class:selected=move || state.selected.get().as_deref() == Some(selected_id.as_str())
-            on:click=move |_| state.select_task(&task)
+            type="button"
+            class="button team-switch"
+            role="switch"
+            aria-checked=move || on.get().to_string()
+            on:click=move |_| state.edit_team_view(|view| view.toggle_all(part))
         >
-            <span class="task-id">{display_id}</span>
-            <span class="week-title">{title}</span>
-            <span class="week-when muted">{finished}</span>
+            // The knob's side says on or off without relying on color.
+            <svg viewBox="0 0 28 16" aria-hidden="true">
+                <rect x="1" y="1" width="26" height="14" rx="7" />
+                <circle cx=move || if on.get() { "20" } else { "8" } cy="8" r="4" />
+            </svg>
+            {part.title()}
         </button>
     }
 }
 
-/// What each person finished in the last `RECENT_DAYS` days, newest first.
+/// The Done period, the section switches, and Show all cards.
 #[component]
-fn DoneThisWeek(people: Vec<(String, Vec<Task>)>, now: i64) -> impl IntoView {
+fn TeamControls() -> impl IntoView {
+    let state = expect_context::<State>();
+    let chosen = state.team_view.with_untracked(|view| view.period);
+    let all_rows = Memo::new(move |_| state.team_view.with(|view| view.all_rows()));
     view! {
-        <section class="week">
-            <h2>"Done this week"</h2>
-            {if people.is_empty() {
-                view! { <p class="muted">{format!("Nothing finished in the last {RECENT_DAYS} days.")}</p> }.into_any()
-            } else {
-                people.into_iter().map(|(name, tasks)| view! {
-                    <div class="week-person">
-                        <h3>{name}<span class="count">{tasks.len()}</span></h3>
-                        {tasks.into_iter().map(|task| view! { <DoneEntry task=task now=now /> }).collect_view()}
+        <div class="team-controls">
+            <label class="team-period">
+                "Done"
+                <select
+                    prop:value=move || state.team_view.with(|view| view.period.word())
+                    on:change=move |event| {
+                        if let Some(period) = DonePeriod::from_word(&event_target_value(&event)) {
+                            state.choose_done_period(period);
+                        }
+                    }
+                >
+                    {DonePeriod::ALL
+                        .into_iter()
+                        .map(|period| view! {
+                            <option value=period.word() selected={period == chosen}>{period.title()}</option>
+                        })
+                        .collect_view()}
+                </select>
+            </label>
+            <div class="team-switches" role="group" aria-label="Show sections">
+                {Part::SWITCHES.into_iter().map(|part| view! { <SectionSwitch part=part /> }).collect_view()}
+            </div>
+            <button type="button" class="button" on:click=move |_| state.edit_team_view(|view| view.toggle_all_rows())>
+                {move || if all_rows.get() { "Show fewer" } else { "Show all cards" }}
+            </button>
+        </div>
+    }
+}
+
+/// Everybody's cards, then Unassigned. Reads no choices, so changing one doesn't redraw the cards.
+#[component]
+fn TeamCards() -> impl IntoView {
+    let state = expect_context::<State>();
+    move || {
+        let now = js_sys::Date::now() as i64;
+        let today = today();
+        let loaded = state.team_tasks.with(|loaded| {
+            let loaded = loaded.as_ref()?;
+            let since = loaded.period.since(now, super::month_start());
+            let summary = state.team.with(|members| {
+                state.activity.with(|activity| team::summary(members, &loaded.tasks, now, since, &today, activity))
+            });
+            Some((loaded.period, summary))
+        });
+        let Some((period, summary)) = loaded else {
+            return view! { <p class="empty">"Loading…"</p> }.into_any();
+        };
+        let unassigned_done = summary.unassigned_done;
+        view! {
+            {summary.people.into_iter().map(|person| view! { <PersonCard person=person period=period /> }).collect_view()}
+            <DropZone target=String::new() class="person unassigned">
+                <header>
+                    <span class="avatar empty-avatar" aria-hidden="true">"?"</span>
+                    <div>
+                        <h2>"Unassigned"</h2>
+                        <p class="muted">"In progress or to do, and nobody has taken it."</p>
                     </div>
-                }).collect_view().into_any()
-            }}
-        </section>
+                </header>
+                <Section
+                    person=String::new()
+                    part=Part::Open
+                    status=Status::Todo
+                    tasks=summary.unassigned
+                    period=period
+                    empty="Everything open has an owner.".to_string()
+                />
+                {(!unassigned_done.is_empty()).then(|| view! {
+                    <Section
+                        person=String::new()
+                        part=Part::Done
+                        status=Status::Done
+                        tasks=unassigned_done
+                        period=period
+                        empty=team_view::done_empty(period)
+                    />
+                })}
+            </DropZone>
+        }
+        .into_any()
     }
 }
 
 #[component]
 pub fn TeamPage() -> impl IntoView {
     let state = expect_context::<State>();
+    // The period on screen, which may trail the one chosen.
+    let loaded = Memo::new(move |_| state.team_tasks.with(|loaded| loaded.as_ref().map(|loaded| loaded.period)));
     view! {
         <div class="team">
-            {move || {
-                let now = js_sys::Date::now() as i64;
-                let today = today();
-                let summary = state.team.with(|members| {
-                    state.all_tasks.with(|tasks| {
-                        state.activity.with(|activity| team::summary(members, tasks, now, &today, activity))
-                    })
-                });
-                let unassigned = summary.unassigned;
-                let finished: Vec<(String, Vec<Task>)> = summary
-                    .people
-                    .iter()
-                    .filter(|person| !person.done_lately.is_empty())
-                    .map(|person| (person.name.clone(), person.done_lately.clone()))
-                    .collect();
-                view! {
-                    {summary.people.into_iter().map(|person| view! { <PersonCard person=person /> }).collect_view()}
-                    <DropZone target=String::new() class="person unassigned">
-                        <header>
-                            <span class="avatar empty-avatar" aria-hidden="true">"?"</span>
-                            <div>
-                                <h2>"Unassigned"</h2>
-                                <p class="muted">"In progress or to do, and nobody has taken it."</p>
-                            </div>
-                        </header>
-                        <Section title="Open" status=Status::Todo tasks=unassigned empty="Everything open has an owner." />
-                    </DropZone>
-                    <DoneThisWeek people=finished now=now />
-                }
-            }}
+            <TeamControls />
+            <div class="team-cards" aria-busy=move || state.team_busy().to_string()>
+                <TeamCards />
+            </div>
+            <p class="team-note muted" role="status">{move || loaded.get().map(team_view::done_note)}</p>
         </div>
-        <p class="team-note muted">{format!("“Done” counts items finished in the last {RECENT_DAYS} days, by assignee.")}</p>
     }
 }

@@ -834,7 +834,18 @@ button.reminder-item:hover { text-decoration: underline; }
 .fields dd.assignee { display: flex; gap: 8px; align-items: center; }
 .fields dd.assignee select { flex: 1; min-width: 0; }
 .fields dd.assignee .button { white-space: nowrap; }
-.team { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; padding: 0 24px 16px; overflow-y: auto; align-items: start; }
+.team { display: flex; flex-direction: column; gap: 16px; min-height: 0; padding: 4px 24px 24px; overflow-y: auto; }
+.team > * { flex: none; }
+.team-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; align-items: start; }
+.team-cards > .empty { grid-column: 1 / -1; }
+.team-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.team-period { display: inline-flex; align-items: center; gap: 8px; }
+.team-period select { min-height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.team-switches { display: flex; flex-wrap: wrap; gap: 8px; }
+.team-switch { gap: 8px; }
+.team-switch svg { flex: none; width: 28px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; color: var(--muted); }
+.team-switch circle { fill: currentColor; stroke: none; }
+.team-switch[aria-checked="true"] svg { color: var(--accent); }
 .person { display: flex; flex-direction: column; gap: 16px; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
 .person.me { border-color: var(--accent); }
 .person { transition: border-color 0.12s, box-shadow 0.12s; }
@@ -847,25 +858,24 @@ button.reminder-item:hover { text-decoration: underline; }
 .person-section { display: flex; flex-direction: column; gap: 4px; }
 .person-section h3 { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .person-section p { margin: 0; font-size: 13px; }
+.section-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: left; cursor: pointer; }
+.section-toggle:hover { color: var(--text); }
+.section-toggle[aria-expanded="false"] .chevron { transform: rotate(-90deg); }
+.section-name { min-width: 0; overflow-wrap: anywhere; }
+.rows-button { align-self: flex-start; }
+.person .row.done-row { grid-template-areas: "top" "title" "chips" "when"; }
+.row-when { grid-area: when; font-size: 12px; }
 .person .row { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "title" "chips"; align-items: start; background: var(--background); }
 .person header .count-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .count-badge { padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; white-space: nowrap; }
 .count-badge.overdue { color: var(--red); font-weight: 600; border-color: color-mix(in srgb, var(--red) 55%, transparent); }
 .count-badge.stale { color: var(--muted); border-style: dashed; }
-.week { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
-.week h2 { font-size: 16px; }
-.week p { margin: 0; font-size: 13px; }
-.week-person { display: flex; flex-direction: column; gap: 4px; }
-.week-person h3 { display: flex; gap: 8px; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-.week-entry { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-height: 36px; padding: 8px 12px; border: 1px solid transparent; border-radius: 8px; background: var(--background); text-align: left; cursor: pointer; }
-.week-entry:hover { border-color: var(--border); }
-.week-entry.selected { border-color: var(--accent); }
-.week-title { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
-.week-when { font-size: 12px; white-space: nowrap; }
-.team-note { padding: 0 24px 24px; margin: 0; font-size: 12px; }
+.team-note { margin: 0; font-size: 12px; }
 @media (max-width: 900px) {
   .views { flex-direction: row; border-bottom: 0; padding-bottom: 0; }
-  .team { grid-template-columns: 1fr; padding: 0 16px 16px; }
+  .team { padding: 4px 16px 16px; }
+  .team-cards { grid-template-columns: minmax(0, 1fr); }
+  .team .button, .team-period select, .section-toggle { min-height: 36px; }
 }
 
 /* Dragging: a gap opens where the card will land, and cards glide into place. */

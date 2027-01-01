@@ -1,8 +1,8 @@
 //! 🦀 OpenBoard in the browser: a Leptos app compiled to WebAssembly, served by `openboard-server`.
 //!
 //! `model`, `address`, `appearance`, `board`, `commands`, `cues`, `devices`, `display`, `draft`, `filters`,
-//! `glass`, `glyphs`, `home`, `icons`, `indicator`, `lens`, `markdown`, `menu`, `planning`, `reminders`, `shortcuts`, `sort`, `spaces`, `spring`, `theme`,
-//! `time`, and `api::decode` are plain Rust, tested with `cargo test`; `ui` draws them.
+//! `glass`, `glyphs`, `home`, `icons`, `indicator`, `lens`, `markdown`, `menu`, `planning`, `reminders`, `shortcuts`, `sort`, `spaces`, `spring`, `team_view`,
+//! `theme`, `time`, and `api::decode` are plain Rust, tested with `cargo test`; `ui` draws them.
 
 pub mod address;
 pub mod api;
@@ -33,6 +33,7 @@ pub mod sort;
 pub mod spaces;
 pub mod spring;
 pub mod team;
+pub mod team_view;
 pub mod theme;
 pub mod time;
 pub mod ui;

@@ -348,6 +348,12 @@ impl ProjectStore {
         db::tasks_in_project(&self.connection(), &project_id)
     }
 
+    /// Every project's tasks for the Team page: those not Done, and those finished at `done_since`
+    /// (ms since 1970) or later. Archived tasks and projects are left out.
+    pub fn team_tasks(&self, done_since: i64) -> Result<Vec<TaskItem>, CoreError> {
+        db::team_tasks(&self.connection(), done_since)
+    }
+
     /// Repository paths belong to this machine and are deliberately excluded from exports.
     pub fn project_repository(&self, project_id: String) -> Result<Option<String>, CoreError> {
         let connection = self.connection();

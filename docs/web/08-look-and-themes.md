@@ -164,6 +164,7 @@ Members don't have **Project Settings…**, and the server refuses these changes
 | Interface (Glass/Solid), Theme (System/Light/Dark) | This browser's local storage | You, in this browser. |
 | **Display** menu (card fields, Backlog, density, Done lanes) | This browser's local storage (`openboard.display`) | You, in this browser, on every project. |
 | **Sort** (the order of cards on the board and List) | This browser's local storage (`openboard.sort`) | You, in this browser, on every project. |
+| Team page: Done period, collapsed sections, showing all rows | This browser's local storage (`openboard.team.<your name>`) | You, in this browser. |
 | Sidebar hidden or shown | This browser's local storage (`openboard.sidebar.hidden`) | You, in this browser. |
 | Folded Pinned, Modules, and Labels sections in the sidebar | This browser's local storage (`openboard.fold.pinned`, `.modules`, `.labels`) | You, in this browser. |
 | **Filters** menu and the module or label filter | This tab's session storage (`openboard.filters.<project>`) | You, in this tab, per project, until the tab closes. |

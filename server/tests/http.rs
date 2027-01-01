@@ -128,6 +128,45 @@ async fn should_answer_not_found_for_an_unknown_token() {
 }
 
 #[tokio::test]
+async fn should_give_members_and_admins_the_same_team_tasks() {
+    let fixture = fixture();
+    let project_id = project(&fixture.app).await;
+    let lane = first_lane(&fixture.app, &project_id).await;
+    let arguments = json!({ "lane_id": lane, "title": "Ship", "at_top": false });
+    call(&fixture.app, ADMIN_TOKEN, "create_task", arguments).await;
+    let since = json!({ "done_since": 0 });
+
+    let (member_status, member) = call(&fixture.app, MEMBER_TOKEN, "team_tasks", since.clone()).await;
+    let (admin_status, admin) = call(&fixture.app, ADMIN_TOKEN, "team_tasks", since.clone()).await;
+    let (unknown_status, _) = call(&fixture.app, "unknown-token-0123456789abcdefghijklmn", "team_tasks", since).await;
+
+    assert_eq!((member_status, admin_status), (StatusCode::OK, StatusCode::OK));
+    assert_eq!(member["ok"].as_array().unwrap().len(), 1);
+    assert_eq!(member, admin);
+    assert_eq!(unknown_status, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn should_narrow_team_tasks_to_the_period_and_leave_out_archived_items() {
+    let fixture = fixture();
+    let project_id = project(&fixture.app).await;
+    let lane = first_lane(&fixture.app, &project_id).await;
+    let arguments = json!({ "lane_id": lane, "title": "Ship", "at_top": false });
+    let (_, created) = call(&fixture.app, ADMIN_TOKEN, "create_task", arguments).await;
+    let id = created["ok"]["id"].clone();
+    call(&fixture.app, ADMIN_TOKEN, "set_task_status", json!({ "id": id, "status": "done" })).await;
+
+    let (_, within) = call(&fixture.app, MEMBER_TOKEN, "team_tasks", json!({ "done_since": 0 })).await;
+    let (_, later) = call(&fixture.app, MEMBER_TOKEN, "team_tasks", json!({ "done_since": i64::MAX })).await;
+    call(&fixture.app, ADMIN_TOKEN, "archive_task", json!({ "id": id })).await;
+    let (_, archived) = call(&fixture.app, MEMBER_TOKEN, "team_tasks", json!({ "done_since": 0 })).await;
+
+    assert_eq!(within["ok"].as_array().unwrap().len(), 1);
+    assert_eq!(later["ok"], json!([]));
+    assert_eq!(archived["ok"], json!([]));
+}
+
+#[tokio::test]
 async fn should_serve_the_page_for_a_known_token_without_leaking_it_as_a_referrer() {
     let fixture = fixture();
 
