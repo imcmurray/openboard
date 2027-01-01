@@ -576,6 +576,8 @@ html.lens:not(.solid) :where(.space[aria-current="true"], .page-header .button:n
 .chip.agent { color: var(--accent); }
 .chip.due.overdue { color: var(--red); font-weight: 600; border-color: color-mix(in srgb, var(--red) 55%, transparent); background: color-mix(in srgb, var(--red) 10%, transparent); }
 .chip.due.today { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 55%, transparent); }
+/* Due within the week, under the due date sort: Due today's colors, with the date as text. */
+.chip.due.soon { color: var(--orange); border-color: color-mix(in srgb, var(--orange) 55%, transparent); }
 .chip.stale { color: var(--muted); border-style: dashed; }
 .chip.blocked { color: var(--orange); font-weight: 600; border-color: color-mix(in srgb, var(--orange) 55%, transparent); }
 .color-indigo { --chip-color: var(--indigo); } .color-blue { --chip-color: var(--blue); }
@@ -791,6 +793,14 @@ button.reminder-item:hover { text-decoration: underline; }
 /* Toast */
 .toast { position: fixed; left: 50%; bottom: 24px; transform: translateX(-50%); z-index: 20; display: flex; align-items: center; gap: 8px; max-width: calc(100% - 32px); padding: 8px 8px 8px 16px; border-radius: 12px; background: var(--text); color: var(--background); box-shadow: 0 8px 24px rgb(0 0 0 / 25%); }
 .toast .icon { color: inherit; }
+/* The sorted-drag hint: a toast with a button. Its own width, or `left: 50%` would cap it at half the window. */
+.sort-hint { flex-wrap: wrap; justify-content: flex-end; width: max-content; }
+.sort-hint > span:first-child { min-width: 0; }
+.sort-hint-actions { display: inline-flex; flex: none; align-items: center; gap: 4px; }
+/* The toast's colors are inverted, so what sits on it takes them too. */
+.sort-hint .button { border-color: color-mix(in srgb, var(--background) 50%, transparent); background: transparent; color: var(--background); }
+.sort-hint .button:hover { border-color: var(--background); }
+.sort-hint .icon:hover { background: color-mix(in srgb, var(--background) 20%, transparent); color: var(--background); }
 
 /* Narrow screens: sidebar on top, panel over the page. */
 @media (max-width: 900px) {
@@ -824,7 +834,18 @@ button.reminder-item:hover { text-decoration: underline; }
 .fields dd.assignee { display: flex; gap: 8px; align-items: center; }
 .fields dd.assignee select { flex: 1; min-width: 0; }
 .fields dd.assignee .button { white-space: nowrap; }
-.team { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; padding: 0 24px 16px; overflow-y: auto; align-items: start; }
+.team { display: flex; flex-direction: column; gap: 16px; min-height: 0; padding: 4px 24px 24px; overflow-y: auto; }
+.team > * { flex: none; }
+.team-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 16px; align-items: start; }
+.team-cards > .empty { grid-column: 1 / -1; }
+.team-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; }
+.team-period { display: inline-flex; align-items: center; gap: 8px; }
+.team-period select { min-height: 32px; padding: 0 8px; border: 1px solid var(--border); border-radius: 8px; background: var(--surface); }
+.team-switches { display: flex; flex-wrap: wrap; gap: 8px; }
+.team-switch { gap: 8px; }
+.team-switch svg { flex: none; width: 28px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; color: var(--muted); }
+.team-switch circle { fill: currentColor; stroke: none; }
+.team-switch[aria-checked="true"] svg { color: var(--accent); }
 .person { display: flex; flex-direction: column; gap: 16px; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
 .person.me { border-color: var(--accent); }
 .person { transition: border-color 0.12s, box-shadow 0.12s; }
@@ -837,25 +858,24 @@ button.reminder-item:hover { text-decoration: underline; }
 .person-section { display: flex; flex-direction: column; gap: 4px; }
 .person-section h3 { display: flex; align-items: center; gap: 8px; font-size: 12px; font-weight: 600; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; }
 .person-section p { margin: 0; font-size: 13px; }
+.section-toggle { display: flex; align-items: center; gap: 8px; width: 100%; min-height: 32px; padding: 0; border: 0; border-radius: 6px; background: none; color: inherit; font: inherit; letter-spacing: inherit; text-transform: inherit; text-align: left; cursor: pointer; }
+.section-toggle:hover { color: var(--text); }
+.section-toggle[aria-expanded="false"] .chevron { transform: rotate(-90deg); }
+.section-name { min-width: 0; overflow-wrap: anywhere; }
+.rows-button { align-self: flex-start; }
+.person .row.done-row { grid-template-areas: "top" "title" "chips" "when"; }
+.row-when { grid-area: when; font-size: 12px; }
 .person .row { grid-template-columns: minmax(0, 1fr); grid-template-areas: "top" "title" "chips"; align-items: start; background: var(--background); }
 .person header .count-badges { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 4px; }
 .count-badge { padding: 0 8px; border: 1px solid var(--border); border-radius: 999px; white-space: nowrap; }
 .count-badge.overdue { color: var(--red); font-weight: 600; border-color: color-mix(in srgb, var(--red) 55%, transparent); }
 .count-badge.stale { color: var(--muted); border-style: dashed; }
-.week { grid-column: 1 / -1; display: flex; flex-direction: column; gap: 16px; min-width: 0; padding: 16px; border: 1px solid var(--border); border-radius: 14px; background: var(--surface); box-shadow: var(--shadow); }
-.week h2 { font-size: 16px; }
-.week p { margin: 0; font-size: 13px; }
-.week-person { display: flex; flex-direction: column; gap: 4px; }
-.week-person h3 { display: flex; gap: 8px; font-size: 13px; font-weight: 600; overflow-wrap: anywhere; }
-.week-entry { display: flex; flex-wrap: wrap; align-items: baseline; gap: 4px 12px; min-height: 36px; padding: 8px 12px; border: 1px solid transparent; border-radius: 8px; background: var(--background); text-align: left; cursor: pointer; }
-.week-entry:hover { border-color: var(--border); }
-.week-entry.selected { border-color: var(--accent); }
-.week-title { flex: 1 1 200px; min-width: 0; overflow-wrap: anywhere; }
-.week-when { font-size: 12px; white-space: nowrap; }
-.team-note { padding: 0 24px 24px; margin: 0; font-size: 12px; }
+.team-note { margin: 0; font-size: 12px; }
 @media (max-width: 900px) {
   .views { flex-direction: row; border-bottom: 0; padding-bottom: 0; }
-  .team { grid-template-columns: 1fr; padding: 0 16px 16px; }
+  .team { padding: 4px 16px 16px; }
+  .team-cards { grid-template-columns: minmax(0, 1fr); }
+  .team .button, .team-period select, .section-toggle { min-height: 36px; }
 }
 
 /* Dragging: a gap opens where the card will land, and cards glide into place. */
@@ -932,6 +952,11 @@ button.reminder-item:hover { text-decoration: underline; }
 
 .stat-value.alert { color: var(--red); }
 @media (max-width: 900px) { .project-tabs button { min-height: 44px; } }
+
+/* Sort: its button and, while a sort is on, the way back to Manual order, kept together. */
+.sort-control { display: inline-flex; align-items: center; gap: 4px; max-width: 100%; }
+.sort-control .button { white-space: nowrap; }
+.sort-control .sort-clear { justify-content: center; flex: none; width: 32px; padding: 0; font-size: 16px; }
 
 /* Filters and Display */
 .filters-badge { display: inline-grid; place-items: center; min-width: 18px; height: 18px; margin-left: 6px; padding: 0 5px; border-radius: 999px; background: var(--accent); color: var(--accent-text); font-size: 11px; font-weight: 700; }

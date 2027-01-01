@@ -4,6 +4,7 @@ use crate::address::Tab;
 use crate::appearance::{Appearance, Scheme, Surface};
 use crate::filters::priority_name;
 use crate::model::{Lane, Priority, Status};
+use crate::sort::Sort;
 
 /// Which way along the lanes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -55,6 +56,8 @@ pub struct Context {
     pub item: Option<OpenItem>,
     /// Whether the sidebar is hidden (picks "Hide Sidebar" or "Show Sidebar").
     pub sidebar_hidden: bool,
+    /// The sort in use; None when this view has no Sort.
+    pub sort: Option<Sort>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -113,6 +116,7 @@ pub enum Action {
     Rename(String),
     ToggleSidebar,
     Shortcuts,
+    Sort(Sort),
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -178,6 +182,12 @@ pub fn available(context: &Context) -> Vec<Command> {
     }
     if let Some(item) = &context.item {
         item_commands(item, &context.team, &context.projects, context.admin, &mut commands);
+    }
+    if let (Some(_), Some(active)) = (&context.project_page, context.sort) {
+        for sort in Sort::ALL.into_iter().filter(|sort| *sort != active) {
+            let title = format!("Sort: {}", sort.title());
+            commands.push(command(title, "order arrange cards", Action::Sort(sort)));
+        }
     }
     for surface in Surface::ALL.into_iter().filter(|surface| *surface != context.appearance.surface) {
         let title = format!("Use {}", surface.title());

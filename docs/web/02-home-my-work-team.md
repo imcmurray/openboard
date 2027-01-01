@@ -6,7 +6,7 @@ Three pages look across every project at once. Open them from the top of the sid
 |---|---|---|
 | **Home** | What's overdue, due this week and in progress for the whole team, and how far each project is | no `#` part |
 | **My work** | Open items assigned to you | `#me` |
-| **Team** | Each person's work in progress and up next, unassigned work, and what was finished this week | `#team` |
+| **Team** | Each person's work in progress, up next and done in a period you choose, and unassigned work | `#team` |
 
 Admins also have **Organization** under Team: who leads and works on each project. See [Organization](#organization-admins) below.
 
@@ -93,11 +93,11 @@ To take an item, open it and click **Assign to me** in the task panel, or right-
 
 ![Team page: cards for Ian (you), Sam Lee and Alex Kim with In progress and Up next sections and overdue counts, and the Unassigned card below](img/team.webp)
 
-The Team page shows one card per person, then an **Unassigned** card, then **Done this week**.
+The Team page shows its controls, one card per person, an **Unassigned** card, and a note about what **Done** counts.
 
 ### Person cards
 
-Cards follow the order of the team file. After them come cards for any other names still found as an assignee on items: people who have since left the team. Their name is followed by **(not on the team)**. Your own card says **(you)** after your name and has an accent-colored border.
+Cards follow the order of the team file. After them come cards for any other names still found as an assignee on open items (Backlog included) or on items finished in the chosen period: people who have since left the team. Their name is followed by **(not on the team)**. Your own card says **(you)** after your name and has an accent-colored border.
 
 Each card shows:
 
@@ -112,31 +112,45 @@ Each card shows:
   - **N stale**: their In Progress items with no change for 5 days or more.
 - **In progress**: their items in In Progress lanes. Empty: **Nothing in progress.**
 - **Up next**: their items in To Do lanes. Empty: **Nothing to do next.**
+- **Done**: the items they finished in the chosen period, newest first. The heading names the period, such as **Done · Last 7 days**, and each row says how long ago it was finished (**3 h ago**, **12 d ago**). Empty: **Nothing finished in the last 7 days.** (or the period chosen; **Nothing finished this month.** for This month).
 
 Backlog items aren't listed on person cards, though they count toward **overdue**.
 
-Within each section, items are in the same order as My work: priority, then due date, then age. Each section shows up to 5 rows, then **and N more**. The count beside the heading is the full number. To see the rest, open the person's work on a board with the **Filters** menu, or (for yourself) use My work.
+Within **In progress** and **Up next**, items are in the same order as My work: priority, then due date, then age. A section with more than 5 items shows 5, then an **and N more** button. Press it to see every row of that section on that card; the button then reads **Show fewer**. The count beside the heading is always the full number.
 
 Click a row, or focus it and press **Enter** or **Space**, to open the item.
 
 ### Unassigned
 
-The **Unassigned** card (*In progress or to do, and nobody has taken it.*) lists, under **Open**, every item in an In Progress or To Do lane that has no assignee. Backlog items aren't included. The same 5-row limit applies. When everything has an owner it says **Everything open has an owner.**
+The **Unassigned** card (*In progress or to do, and nobody has taken it.*) lists, under **Open**, every item in an In Progress or To Do lane that has no assignee. Backlog items aren't included. It has the same **and N more** button. When everything has an owner it says **Everything open has an owner.** When unassigned items were finished in the period, it also has a **Done** section.
 
-### Done this week
+### Done and its period
 
-**Done this week** lists, for each person, the items they finished in the last 7 days, newest first, with how long ago each was finished (**3 h ago**, **2 d ago**). The note at the bottom of the page explains: *"Done" counts items finished in the last 7 days, by assignee.*
+Choose how far back **Done** looks with the **Done** list at the top of the page. The choice applies to every card:
 
-- An item counts for the person it's assigned to, not the person who moved it to Done.
-- Unassigned items aren't listed.
-- People with nothing finished aren't listed. With nothing finished at all, it says **Nothing finished in the last 7 days.**
-- Click an entry to open the item.
+| Period | Counts items finished |
+|---|---|
+| **Last 7 days** (the default) | In the past 7 × 24 hours |
+| **Last 14 days** | In the past 14 × 24 hours |
+| **Last 30 days** | In the past 30 × 24 hours |
+| **This month** | Since midnight on the 1st, by your computer's clock |
+
+The note at the bottom of the page explains, for the chosen period: *"Done" counts items finished in the last 7 days, by assignee.* An item counts for the person it's assigned to, not the person who moved it to Done.
+
+### Collapsing and showing everything
+
+- Click a section heading (or focus it and press **Enter** or **Space**) to collapse or open that section on that card. A collapsed section still shows its count.
+- The **In progress**, **Up next** and **Done** switches at the top do the same for everybody. A switch is on only when the section is open on every card. Turn off **In progress** and **Up next** to see only what was done.
+- The Unassigned card's **Open** section closes when both **In progress** and **Up next** are off.
+- **Show all cards** shows every row of every section; it then reads **Show fewer**. It doesn't open collapsed sections.
+
+The period, what is collapsed and what shows every row are kept in this browser for each person: two people who open their own links in the same browser keep separate choices. They don't follow you to another browser.
 
 ### Reassign work by dragging
 
 You can hand work to someone by dragging it on the Team page. Members and admins can both do this.
 
-1. Point at a row in a person's **In progress** or **Up next** section, or in **Unassigned**. The pointer shows it can be dragged (tooltip: *Drag onto a person to assign it to them*).
+1. Point at any row, in any section of a card, **Done** included. The pointer shows it can be dragged (tooltip: *Drag onto a person to assign it to them*).
 2. Drag it onto another person's card. The card gets an accent outline when a drop there would change something.
 3. Release. The row moves at once, and the change goes to the server.
 
@@ -145,7 +159,7 @@ You can hand work to someone by dragging it on the Team page. Members and admins
 - You can't drop on a **(not on the team)** card: the server accepts only names on the team, or nobody.
 - If the server refuses the change, a message appears and the row goes back.
 - The item keeps its lane. Only the assignee changes, and History records who changed it.
-- Rows past **and N more**, and entries in **Done this week**, can't be dragged.
+- Dragging a **Done** row changes who it counts for.
 
 Dragging uses the browser's drag and drop. If it doesn't work on your device, open the item and set **Assignee** in the task panel instead.
 

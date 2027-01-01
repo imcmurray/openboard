@@ -15,6 +15,7 @@ const MEMBER_METHODS: &[&str] = &[
     "pins",
     "project_people",
     "tasks",
+    "team_tasks",
     "archived_tasks",
     "task_history",
     "task_activity",
@@ -69,6 +70,7 @@ mod tests {
     fn should_let_a_member_work_on_items() {
         for method in [
             "tasks",
+            "team_tasks",
             "create_task",
             "update_task",
             "move_task",

@@ -59,7 +59,7 @@ An admin sets your role in the team file. To change it, ask an admin (see the [A
   - **New Work Item** (shown once at least one project exists). See [Work items](05-work-items.md).
   - **Search** with **Ctrl K**. See [Search, commands and shortcuts](07-search-commands-shortcuts.md).
 
-  On a project's Board tab the header also has **Filter**, **Mine**, **Filters**, **Display** and the **Board** / **List** switch. See [Board and List](04-board-and-list.md).
+  On a project's Board tab the header also has **Filter**, **Mine**, **Filters**, **Sort**, **Display** and the **Board** / **List** switch. See [Board and List](04-board-and-list.md).
 - **The task panel** opens on the right when you click a work item. **Esc** closes it.
 
 If no projects exist yet, Home says **No projects yet**. An admin sees **Create a project to start planning.** and a **New Project** button. A member sees **Ask an admin to create a project for the team.**
@@ -138,6 +138,8 @@ On a phone:
 | Projects, work items, lanes, labels, modules, pins, project order, project themes, History | On the server | The whole team |
 | Glass or Solid surfaces, System/Light/Dark | This browser (local storage) | You, in this browser |
 | Display choices (card properties, density, Backlog lane, Done-lane window) | This browser | You, in this browser |
+| Sort | This browser | You, in this browser |
+| Team page choices (Done period, collapsed sections, showing all rows) | This browser | You, under your own name, in this browser |
 | Sidebar hidden or shown, folded sidebar sections | This browser | You, in this browser |
 | Filters and module or label filter for each project | This browser tab, until you close it (session storage) | You, in this tab |
 | Text filter, **Mine**, Board or List layout | This page only, until you reload | You |

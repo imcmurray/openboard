@@ -42,7 +42,7 @@ pub enum Feature {
     ProjectTabs,
     /// Labels, module and type on cards, in the item panel and in New Work Item.
     Details,
-    /// Filters, Mine, and the Board/List switch.
+    /// Filters, Mine, Sort, and the Board/List switch.
     Filters,
     /// The item panel's History tab.
     History,
@@ -105,7 +105,10 @@ pub fn lines(level: Level) -> &'static [(&'static str, &'static str)] {
                 "Overview, Modules and Labels, and the project's pins, modules and labels in the sidebar.",
             ),
             ("Labels, modules and type", "On cards, in the item panel and in New Work Item."),
-            ("Filters, Mine and List", "Narrow a board, show only your items, or see it as a list."),
+            (
+                "Filters, Mine, Sort and List",
+                "Narrow a board, show only your items, sort the cards, or see it as a list.",
+            ),
             ("History", "Every change to an item, and who made it."),
             ("Linked items and Archived Items", "Create an item linked to another, and find archived ones."),
             ("Reminders", "Set a reminder on an item, to bring it back or create a new one on a date."),

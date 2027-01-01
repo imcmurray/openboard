@@ -2,7 +2,9 @@
 
 use std::collections::HashMap;
 
+use crate::home::WEEK_DAYS;
 use crate::model::{Status, Task};
+use crate::planning::day_number;
 
 const DAY: i64 = 24 * 60 * 60 * 1000;
 
@@ -22,7 +24,7 @@ pub enum DueState {
 }
 
 /// Shaped like `YYYY-MM-DD`, so comparing as text compares the dates.
-fn is_date(text: &str) -> bool {
+pub(crate) fn is_date(text: &str) -> bool {
     text.len() == 10
         && text.bytes().enumerate().all(|(index, byte)| match index {
             4 | 7 => byte == b'-',
@@ -40,6 +42,15 @@ pub fn due_state(due_date: Option<&str>, status: Status, today: &str) -> DueStat
         std::cmp::Ordering::Less => DueState::Overdue,
         std::cmp::Ordering::Equal => DueState::Today,
         std::cmp::Ordering::Greater => DueState::Plain,
+    }
+}
+
+/// Not Done, with a valid due date from today through today + home::WEEK_DAYS, inclusive.
+pub fn is_due_soon(due_date: Option<&str>, status: Status, today: &str) -> bool {
+    let day = |text: &str| is_date(text).then(|| day_number(text)).flatten();
+    match (due_date.and_then(day), day(today)) {
+        (Some(due), Some(today)) => status != Status::Done && (today..=today + WEEK_DAYS).contains(&due),
+        _ => false,
     }
 }
 
@@ -199,6 +210,21 @@ mod tests {
             }
         }
         assert!(is_overdue(&task_with("a", 1, json!({ "due_date": "2026-12-11" })), TODAY));
+    }
+
+    #[test]
+    fn should_call_an_open_item_due_soon_from_today_through_a_week() {
+        for (due, expected) in [
+            (Some("2026-12-11"), false),
+            (Some("2026-12-12"), true),
+            (Some("2026-12-19"), true),
+            (Some("2026-12-20"), false),
+            (Some("soon"), false),
+            (None, false),
+        ] {
+            assert_eq!(is_due_soon(due, Status::Todo, TODAY), expected, "{due:?}");
+        }
+        assert!(!is_due_soon(Some(TODAY), Status::Done, TODAY));
     }
 
     #[test]

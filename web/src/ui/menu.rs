@@ -254,7 +254,7 @@ pub fn PopupMenu(
         let openers = ".menu, [data-lane-options][aria-expanded='true'], \
                        [data-project-options][aria-expanded='true'], .all-projects-button[aria-expanded='true'], \
                        [data-appearance-options][aria-expanded='true'], [data-filters-options][aria-expanded='true'], \
-                       [data-display-options][aria-expanded='true']";
+                       [data-display-options][aria-expanded='true'], [data-sort-options][aria-expanded='true']";
         let inside = target.is_some_and(|target| target.closest(openers).ok().flatten().is_some());
         if !inside {
             on_close.run(false);

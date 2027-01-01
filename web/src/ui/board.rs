@@ -5,24 +5,28 @@ use leptos::prelude::*;
 use serde_json::json;
 
 use super::board_menus::open_menu;
+use super::sort::show_hint;
 use super::{MenuKind, State, today};
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 
 use crate::board::{
     Column, LabelDisplay, RowKey, Target, apply_move, assignee_rows, collapsed_label_text, columns, drop_index,
-    is_noop, label_display, matches, module_rows, priority_rows,
+    is_noop, label_display, matches, module_rows, priority_rows, stored_target,
 };
-use crate::cues::{DueState, assigned_freshness, assigned_title, due_state, freshness, new_title, stale_days};
+use crate::cues::{
+    DueState, assigned_freshness, assigned_title, due_state, freshness, is_due_soon, new_title, stale_days,
+};
 use crate::display::{Density, Display, DoneLanes, Rows, done_cutoff, hidden_text, split_done};
 use crate::glyphs::{self, PriorityGlyph, StatusGlyph};
 use crate::level::Feature;
 use crate::menu::{Anchor, Rect};
 use crate::model::{Kind, Label, Priority, Status, Task};
+use crate::sort::{Sort, sorted};
 use crate::spaces::in_scope;
 use crate::team::initials;
 
-/// The lanes as the filters and Display leave them, each with how many finished tasks the Done
-/// window hides.
+/// The lanes as the filters and Display leave them, in the shown sort, each with how many finished
+/// tasks the Done window hides.
 fn visible_columns(state: State) -> Vec<(Column, usize)> {
     let key = state.project().map(|project| project.key).unwrap_or_default();
     let filter = state.filter.get();
@@ -45,6 +49,9 @@ fn visible_columns(state: State) -> Vec<(Column, usize)> {
             .collect()
     });
     let cutoff = done_cutoff(display.done_window, js_sys::Date::now() as i64);
+    let sort = state.shown_sort();
+    // Read only when it matters, so other sorts don't redraw as change times arrive.
+    let activity = if sort == Sort::Updated { state.activity.get() } else { HashMap::new() };
     state
         .lanes
         .with(|lanes| columns(lanes, &tasks))
@@ -54,6 +61,7 @@ fn visible_columns(state: State) -> Vec<(Column, usize)> {
         .map(|Column { lane, tasks }| {
             let cutoff = cutoff.filter(|_| lane.status == Status::Done);
             let (tasks, hidden) = split_done(tasks, cutoff);
+            let tasks = sorted(tasks, sort, lane.status, &activity);
             (Column { lane, tasks }, hidden)
         })
         .collect()
@@ -63,10 +71,20 @@ fn compact(state: State) -> bool {
     state.shown_display().density == Density::Compact
 }
 
+/// Whether the cards are in an order other than the stored one.
+fn is_sorted(state: State) -> bool {
+    untrack(|| state.shown_sort()) != Sort::Manual
+}
+
 /// Points a drag at `target`, or at nothing when dropping there would leave the card where it is
-/// (so no gap opens next to the card being dragged).
+/// (so no gap opens next to the card being dragged). While sorted, only its lane and row count.
 fn aim(state: State, target: Target) {
     let Some(dragged) = state.dragging.get_untracked() else { return };
+    let target = if is_sorted(state) {
+        state.tasks.with_untracked(|tasks| stored_target(tasks, &dragged, &target))
+    } else {
+        target
+    };
     let aimed = (!state.tasks.with_untracked(|tasks| is_noop(tasks, &dragged, &target))).then_some(target);
     if state.drop_target.with_untracked(|current| *current != aimed) {
         state.drop_target.set(aimed);
@@ -80,7 +98,14 @@ fn finish_drop(state: State, pointer: (f64, f64)) {
     let target = state.drop_target.get_untracked();
     state.dragging.set(None);
     state.drop_target.set(None);
-    let (Some(dragged), Some(target)) = (dragged, target) else { return };
+    let Some(dragged) = dragged else { return };
+    let Some(target) = target else {
+        // Sorted, a drop in the card's own place in the board does nothing, which needs saying.
+        if is_sorted(state) {
+            show_hint(state);
+        }
+        return;
+    };
     let lane_tasks: Vec<Task> = state.tasks.with_untracked(|tasks| {
         let mut lane: Vec<Task> = tasks.iter().filter(|task| task.data.lane_id == target.lane_id).cloned().collect();
         lane.sort_by_key(|task| task.data.sort_order);
@@ -106,6 +131,13 @@ fn finish_drop(state: State, pointer: (f64, f64)) {
     let (grab_x, grab_y) = state.grab.get_untracked();
     first.insert(dragged.clone(), (pointer.0 - grab_x, pointer.1 - grab_y));
     state.settle_until.set(js_sys::Date::now() + motion::GLIDE_MILLISECONDS);
+    // So that under Recently updated the card goes straight to its place; the reload brings the
+    // server's time.
+    if is_sorted(state) {
+        state.activity.update(|activity| {
+            activity.insert(dragged.clone(), js_sys::Date::now() as i64);
+        });
+    }
     state.tasks.set(moved);
     motion::glide(first);
     let set_row = move || {
@@ -569,7 +601,9 @@ fn AddLane() -> impl IntoView {
 fn Slot(lane_id: String, before: Option<String>, row: Option<RowKey>) -> impl IntoView {
     let state = expect_context::<State>();
     let here = Target::new(lane_id, before, row);
-    let open = move || state.drop_target.with(|target| target.as_ref() == Some(&here));
+    // Sorted, a gap would point at the wrong place, so the lane's outline alone shows the target.
+    let open =
+        move || state.shown_sort() == Sort::Manual && state.drop_target.with(|target| target.as_ref() == Some(&here));
     let height = {
         let open = open.clone();
         move || if open() { format!("{}px", state.drag_height.get()) } else { "0px".to_string() }
@@ -888,6 +922,14 @@ pub fn TaskSummary(
         }
         .into_any(),
         DueState::Today => view! { <span class="chip due today">"Due today"</span> }.into_any(),
+        // The due date sort, on the board and the List, also marks what is due within the week.
+        DueState::Plain | DueState::None
+            if apply_display
+                && untrack(|| state.shown_sort()) == Sort::DueDate
+                && is_due_soon(Some(&due), data.status, &today()) =>
+        {
+            view! { <span class="chip due soon" title="Due within 7 days">{format!("Due {due}")}</span> }.into_any()
+        }
         DueState::Plain | DueState::None => view! { <span class="chip due">{format!("Due {due}")}</span> }.into_any(),
     });
     // Reads the change times in its own closure, so the chip appears when they arrive.

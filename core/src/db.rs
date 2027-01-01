@@ -1471,6 +1471,19 @@ pub(crate) fn tasks_in_project(conn: &Connection, project_id: &str) -> Result<Ve
     Ok(rows.collect::<Result<_, _>>()?)
 }
 
+/// What the Team page shows: every visible task that isn't Done, and those finished at `done_since` or later.
+pub(crate) fn team_tasks(conn: &Connection, done_since: i64) -> Result<Vec<TaskItem>, CoreError> {
+    let sql = format!(
+        "SELECT {TASK_COLUMNS} FROM task t
+         WHERE {VISIBLE_TASK} AND (t.status != 'done' OR t.completed_at >= ?1)
+         ORDER BY (SELECT p.sort_order FROM project p WHERE p.id = t.project_id),
+                  (SELECT p.created_at FROM project p WHERE p.id = t.project_id), t.project_id, t.sort_order"
+    );
+    let mut statement = conn.prepare_cached(&sql)?;
+    let rows = statement.query_map([done_since], task_from_row)?;
+    Ok(rows.collect::<Result<_, _>>()?)
+}
+
 /// The project's archived tasks, most recently archived first.
 pub(crate) fn archived_tasks_in_project(conn: &Connection, project_id: &str) -> Result<Vec<TaskItem>, CoreError> {
     let sql = format!(

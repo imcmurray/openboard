@@ -16,8 +16,8 @@ fork.
 - **Home** across every project: overdue, due this week, in progress, and each project's progress.
   **My work** lists what's assigned to you; **Team** shows everyone's load, and dragging a row
   onto a teammate reassigns it.
-- **Board and List** with lane and card menus, drag and drop, overdue and stale cues, **Filters**
-  and **Display**.
+- **Board and List** with lane and card menus, drag and drop, overdue and stale cues, **Filters**,
+  **Sort** and **Display**.
 - **Projects as spaces**: the sidebar shows one project with its Overview, Board, Modules and
   Labels tabs, pins, modules and labels; a space bar switches projects, each with its own theme.
 - **Work items** with Markdown notes (checklists tick from the page), links between items, and

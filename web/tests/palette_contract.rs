@@ -288,6 +288,7 @@ fn context(admin: bool) -> Context {
         appearance: Appearance { surface: Surface::Glass, scheme: Scheme::System },
         item: Some(open_item()),
         sidebar_hidden: false,
+        sort: None,
     }
 }
 

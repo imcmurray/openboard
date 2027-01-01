@@ -1,14 +1,9 @@
 //! 👥 Who is doing what: "My work" and the Team page.
 
-use std::collections::{BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use crate::cues;
 use crate::model::{Status, Task, Teammate};
-
-const DAY: i64 = 24 * 60 * 60 * 1000;
-
-/// "Done lately" looks back this far.
-pub const RECENT_DAYS: i64 = 7;
 
 /// Initials for an avatar: "Sam Lee" is "SL", "Ian" is "I".
 pub fn initials(name: &str) -> String {
@@ -58,7 +53,8 @@ pub struct Person {
     pub on_team: bool,
     pub doing: Vec<Task>,
     pub next: Vec<Task>,
-    pub done_lately: Vec<Task>,
+    /// Finished in the period, newest first.
+    pub done: Vec<Task>,
     /// Their items that are not Done and are overdue (`cues::is_overdue`), any status incl. Backlog.
     pub overdue: usize,
     /// Their In Progress items that are stale (`cues::stale_days` is Some).
@@ -70,52 +66,77 @@ pub struct TeamSummary {
     pub people: Vec<Person>,
     /// Items in progress or to do that nobody has taken.
     pub unassigned: Vec<Task>,
+    /// Items without an assignee finished in the period, newest first.
+    pub unassigned_done: Vec<Task>,
 }
 
-/// Each person's work: in progress, to do next, and done in the last `RECENT_DAYS` days before
-/// `now` (milliseconds since 1970), with how many of their items are overdue on `today` or stale by
-/// `activity`. Team members come in team order, then anyone else named on a task.
+fn done_in_period(task: &Task, done_since: i64) -> bool {
+    task.data.status == Status::Done && task.data.completed_at.is_some_and(|at| at >= done_since)
+}
+
+/// Those of `tasks` in one of `statuses`, in working order.
+fn in_status(tasks: &[&Task], statuses: &[Status]) -> Vec<Task> {
+    let mut picked: Vec<Task> =
+        tasks.iter().filter(|task| statuses.contains(&task.data.status)).map(|task| (*task).clone()).collect();
+    picked.sort_by_key(work_order);
+    picked
+}
+
+/// Those of `tasks` finished at `done_since` or later, newest first.
+fn finished(tasks: &[&Task], done_since: i64) -> Vec<Task> {
+    let mut picked: Vec<Task> =
+        tasks.iter().filter(|task| done_in_period(task, done_since)).map(|task| (*task).clone()).collect();
+    picked.sort_by_key(|task| std::cmp::Reverse(task.data.completed_at));
+    picked
+}
+
+/// Each person's work: in progress, to do next, and done at `done_since` or later, with how many of
+/// their items are overdue on `today` or stale by `activity` at `now` (times in milliseconds since
+/// 1970). Team members come in team order, then anyone else with an open or finished item to show.
 pub fn summary(
     team: &[Teammate],
     tasks: &[Task],
     now: i64,
+    done_since: i64,
     today: &str,
     activity: &HashMap<String, i64>,
 ) -> TeamSummary {
-    let since = now - RECENT_DAYS * DAY;
+    let mut by_assignee: BTreeMap<&str, Vec<&Task>> = BTreeMap::new();
+    for task in tasks {
+        by_assignee.entry(task.data.assignee.as_str()).or_default().push(task);
+    }
     let listed: BTreeSet<&str> = team.iter().map(|teammate| teammate.name.as_str()).collect();
-    let others: BTreeSet<&str> = tasks
+    let others = by_assignee
         .iter()
-        .map(|task| task.data.assignee.as_str())
-        .filter(|name| !name.is_empty() && !listed.contains(name))
-        .collect();
-    let names =
-        team.iter().map(|teammate| (teammate.name.as_str(), true)).chain(others.into_iter().map(|name| (name, false)));
-    let pick = |name: &str, wanted: &dyn Fn(&Task) -> bool| -> Vec<Task> {
-        let mut picked: Vec<Task> =
-            tasks.iter().filter(|task| task.data.assignee == name && wanted(task)).cloned().collect();
-        picked.sort_by_key(work_order);
-        picked
-    };
-    let people = names
+        .filter(|(name, theirs)| {
+            !name.is_empty()
+                && !listed.contains(*name)
+                && theirs.iter().any(|task| task.data.status != Status::Done || done_in_period(task, done_since))
+        })
+        .map(|(name, _)| (*name, false));
+    let people = team
+        .iter()
+        .map(|teammate| (teammate.name.as_str(), true))
+        .chain(others)
         .map(|(name, on_team)| {
-            let mut done_lately = pick(name, &|task| {
-                task.data.status == Status::Done && task.data.completed_at.is_some_and(|at| at >= since)
-            });
-            done_lately.sort_by_key(|task| std::cmp::Reverse(task.data.completed_at));
-            let theirs = || tasks.iter().filter(|task| task.data.assignee == name);
+            let theirs = by_assignee.get(&name).map_or(&[][..], Vec::as_slice);
             Person {
                 name: name.to_string(),
                 on_team,
-                doing: pick(name, &|task| task.data.status == Status::Doing),
-                next: pick(name, &|task| task.data.status == Status::Todo),
-                done_lately,
-                overdue: theirs().filter(|task| cues::is_overdue(task, today)).count(),
-                stale: theirs().filter(|task| cues::stale_days(task, activity, now).is_some()).count(),
+                doing: in_status(theirs, &[Status::Doing]),
+                next: in_status(theirs, &[Status::Todo]),
+                done: finished(theirs, done_since),
+                overdue: theirs.iter().filter(|task| cues::is_overdue(task, today)).count(),
+                stale: theirs.iter().filter(|task| cues::stale_days(task, activity, now).is_some()).count(),
             }
         })
         .collect();
-    TeamSummary { people, unassigned: pick("", &|task| matches!(task.data.status, Status::Doing | Status::Todo)) }
+    let nobodys = by_assignee.get("").map_or(&[][..], Vec::as_slice);
+    TeamSummary {
+        people,
+        unassigned: in_status(nobodys, &[Status::Doing, Status::Todo]),
+        unassigned_done: finished(nobodys, done_since),
+    }
 }
 
 /// The assignee to set when `task` is dropped on `target`'s card on the Team page (an empty
@@ -135,9 +156,10 @@ mod tests {
 
     const NOW: i64 = 1_797_105_339_621;
     const TODAY: &str = "2026-12-12";
+    const DAY: i64 = 24 * 60 * 60 * 1000;
 
     fn summed(team: &[Teammate], tasks: &[Task]) -> TeamSummary {
-        summary(team, tasks, NOW, TODAY, &HashMap::new())
+        summary(team, tasks, NOW, NOW - 7 * DAY, TODAY, &HashMap::new())
     }
 
     fn ids(tasks: &[Task]) -> Vec<&str> {
@@ -196,7 +218,7 @@ mod tests {
 
         assert_eq!(summary.people.iter().map(|person| person.name.as_str()).collect::<Vec<_>>(), vec!["Ian", "Sam"]);
         let sam = &summary.people[1];
-        assert_eq!((ids(&sam.doing), ids(&sam.next), ids(&sam.done_lately)), (vec!["a"], vec!["b"], vec!["c"]));
+        assert_eq!((ids(&sam.doing), ids(&sam.next), ids(&sam.done)), (vec!["a"], vec!["b"], vec!["c"]));
         assert_eq!(summary.people[0].doing, vec![]);
     }
 
@@ -210,7 +232,20 @@ mod tests {
             task_with("unstamped", 4, json!({ "status": "done", "assignee": "Sam", "completed_at": null })),
         ];
 
-        assert_eq!(ids(&summed(&team, &tasks).people[0].done_lately), vec!["new", "edge"]);
+        assert_eq!(ids(&summed(&team, &tasks).people[0].done), vec!["new", "edge"]);
+    }
+
+    #[test]
+    fn should_keep_finished_unassigned_items_apart_and_drop_people_with_only_old_ones() {
+        let tasks = [
+            task_with("nobodys", 1, json!({ "status": "done", "completed_at": NOW })),
+            task_with("old", 2, json!({ "status": "done", "assignee": "Gone", "completed_at": NOW - 8 * DAY })),
+        ];
+
+        let summary = summed(&[], &tasks);
+
+        assert_eq!(summary.people, vec![]);
+        assert_eq!((ids(&summary.unassigned), ids(&summary.unassigned_done)), (vec![], vec!["nobodys"]));
     }
 
     #[test]
@@ -270,7 +305,7 @@ mod tests {
             .map(|(id, days)| (id.to_string(), NOW - days * DAY))
             .collect();
 
-        let summary = summary(&team, &tasks, NOW, TODAY, &activity);
+        let summary = summary(&team, &tasks, NOW, NOW - 7 * DAY, TODAY, &activity);
 
         assert_eq!(summary.people.iter().map(|person| person.stale).collect::<Vec<_>>(), vec![0, 1]);
     }

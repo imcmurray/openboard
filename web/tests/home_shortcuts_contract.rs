@@ -604,6 +604,7 @@ fn context(admin: bool, sidebar_hidden: bool) -> Context {
         appearance: Appearance { surface: Surface::Glass, scheme: Scheme::System },
         item: Some(item("l1", Status::Todo)),
         sidebar_hidden,
+        sort: None,
     }
 }
 

@@ -31,7 +31,7 @@ The server's certificate comes from a certificate authority your computer doesn'
 
 ### Can I use the board on my phone, or in two browsers?
 
-Yes. Open your link in each one. Your Appearance choices, Display menu choices, sidebar folding, and hidden sidebar are saved per browser, so set them up again on each device. See [Look, themes, and project settings](08-look-and-themes.md#what-is-yours-and-what-is-shared).
+Yes. Open your link in each one. Your Appearance choices, Display menu choices, Sort, sidebar folding, and hidden sidebar are saved per browser, so set them up again on each device. See [Look, themes, and project settings](08-look-and-themes.md#what-is-yours-and-what-is-shared).
 
 ## "Refused" changes and error messages
 
@@ -76,6 +76,10 @@ Check these in order:
 5. **It was deleted.** Admins can delete items for good. A deleted item is gone from the board. An admin can find it in a backup made before the deletion.
 
 The item's History tab shows who changed what and when, so check it once you find the item. See [Work items](05-work-items.md).
+
+### My cards aren't in the order I left them.
+
+A [sort](04-board-and-list.md#sort) is probably on: the header button reads, for example, **Sort: Due date**. Choose the **×** beside it (**Back to manual order**). Sorting never changes the stored order, so your order comes back. A card you moved to another lane while sorted is at the end of that lane. Someone else may also have reordered the lane, since the stored order is shared.
 
 ### My filters disappeared.
 

@@ -21,6 +21,7 @@ use crate::filters::priority_name;
 use crate::level::{Feature, Level};
 use crate::menu::{Anchor, CardItem, LaneItem, card_items, lane_items};
 use crate::model::{Edit, Kind, Label, Lane, Module, Priority, Project, Status, Task, Teammate};
+use crate::sort::Sort;
 use crate::spaces::{Scope, is_pinned};
 use crate::theme::{PRESETS, ThemeDraft, ThemeMode};
 
@@ -57,6 +58,7 @@ pub fn close_menu(state: State, return_focus: bool) {
         MenuKind::Appearance => "[data-appearance-options]".to_string(),
         MenuKind::Filters => "[data-filters-options]".to_string(),
         MenuKind::Display => "[data-display-options]".to_string(),
+        MenuKind::Sort => "[data-sort-options]".to_string(),
     };
     let opener = web_sys::window()
         .and_then(|window| window.document())
@@ -104,7 +106,7 @@ pub fn MenuHost() -> impl IntoView {
                 MenuKind::Card(id) => find_task(state, id).is_none(),
                 MenuKind::Project(id) => !state.projects.with(|projects| projects.iter().any(|it| &it.id == id)),
                 MenuKind::Pin(id) => !state.pins.with(|pins| pins.iter().any(|pin| &pin.id == id)),
-                MenuKind::Appearance | MenuKind::Filters | MenuKind::Display => false,
+                MenuKind::Appearance | MenuKind::Filters | MenuKind::Display | MenuKind::Sort => false,
             })
         });
         if gone {
@@ -130,7 +132,7 @@ pub fn MenuHost() -> impl IntoView {
         };
         // The header's menus don't list lanes, so a reload that brings them must not redraw these.
         let lanes = match &open.kind {
-            MenuKind::Filters | MenuKind::Display => Vec::new(),
+            MenuKind::Filters | MenuKind::Display | MenuKind::Sort => Vec::new(),
             _ => state.lanes.get(),
         };
         Some(Shown { open, lanes, task, labels, team, pinned, project, modules })
@@ -165,6 +167,7 @@ pub fn MenuHost() -> impl IntoView {
                     MenuKind::Appearance => ("Appearance".to_string(), appearance_entries(state)),
                     MenuKind::Filters => ("Filters".to_string(), filters_entries(state)),
                     MenuKind::Display => ("Display".to_string(), display_entries(state)),
+                    MenuKind::Sort => ("Sort".to_string(), sort_entries(state)),
                 };
                 view! {
                     <PopupMenu
@@ -347,6 +350,11 @@ fn display_entries(state: State) -> Vec<Entry> {
         })
     }));
     entries
+}
+
+fn sort_entries(state: State) -> Vec<Entry> {
+    let current = state.sort.get_untracked();
+    Sort::ALL.into_iter().map(|sort| radio(sort.title(), sort == current, None, move || state.sort.set(sort))).collect()
 }
 
 fn change(state: State, method: &'static str, arguments: Value) {
